@@ -114,6 +114,19 @@ func (s *Service) Handler(_ string) http.Handler {
 			write(w, result, e)
 		})
 	}
+	if _, ok := s.agent.(core.AgentHost); ok {
+		route("GET", "runtime/{kind}", func(r *http.Request, p *core.Store) (any, error) {
+			return p.RuntimeView(r.PathValue("kind"), r.URL.Query().Get("profile"), s.agent.Name(), s.agents())
+		})
+		route("POST", "runtime", func(r *http.Request, p *core.Store) (any, error) {
+			in, err := decode[core.RuntimeChange](r)
+			if err != nil {
+				return nil, core.ErrInvalid
+			}
+			rev, err := p.ChangeRuntime(in)
+			return map[string]any{"revision": rev, "ok": err == nil}, err
+		})
+	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
 	route("GET", "context", func(r *http.Request, p *core.Store) (any, error) {
 		return p.Context(r.URL.Query().Get("thread"), r.URL.Query().Get("run_id"))

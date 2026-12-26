@@ -13,6 +13,8 @@ import (
 const Lease = 2 * time.Minute
 
 type Run struct {
+	Runtime       *RuntimeReceipt `json:"runtime,omitempty"`
+	plan          *SessionPlan
 	ActionHash    string `json:"action_hash,omitempty"`
 	QuestionID    string `json:"question_id,omitempty"`
 	ScriptID      string `json:"script_id,omitempty"`
@@ -51,6 +53,8 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	Runtime  *RuntimeReceipt   `json:"runtime,omitempty"`
+	Plan     *SessionPlan      `json:"-"`
 	RunID    string            `json:"run_id,omitempty"`
 	Script   *ScriptTurn       `json:"script,omitempty"`
 	Recovery *Recovery         `json:"recovery,omitempty"`
@@ -95,7 +99,7 @@ func (r *Run) observe(out Output) {
 }
 
 // A host may offer several external runtimes. Only the host supplies
-// executables and launch options. Projects store just a provider name.
+// executable paths. Project profiles select a provider, model and effort.
 type AgentInfo struct {
 	Name      string `json:"name"`
 	Available bool   `json:"available"`
@@ -437,17 +441,7 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 			if c.Agent != "" {
 				provider = c.Agent
 			}
-			model, effort := provider, ""
-			for _, choice := range choices {
-				if choice.Name == provider {
-					effort = choice.Effort
-					if choice.Model != "" {
-						model = choice.Model
-					}
-					break
-				}
-			}
-			next := Run{ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: model, Effort: effort, Revision: c.Revision, At: now, State: "running"}
+			next := Run{ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: provider, Revision: c.Revision, At: now, State: "running"}
 			if e.ScriptID != "" {
 				if err = planScript(tx, e, &next); err != nil {
 					if err = quarantine(tx, e, err.Error()); err != nil {
@@ -455,6 +449,9 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 					}
 					continue
 				}
+			}
+			if err = next.selectRuntime(tx, choices); err != nil {
+				return err
 			}
 			c.Epoch++
 			c.Owner = ID("run")
@@ -674,6 +671,7 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	}
 	turn, err := s.hydrate(p, e.Event)
 	turn.Agent = run.Agent
+	turn.Runtime, turn.Plan = run.Runtime, run.plan
 	turn.RunID = run.ID
 	if !external && run.Agent != agent.Name() {
 		err = ErrUnavailable

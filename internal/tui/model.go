@@ -3,8 +3,10 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -458,6 +460,20 @@ func (m *model) choose(key string) tea.Cmd {
 		}
 		if run.Effort != "" {
 			details += "\n推理强度  " + run.Effort
+		}
+		if rt := run.Runtime; rt != nil {
+			if rt.Profile != "" {
+				details += "\n会话配置  " + clean(rt.Profile)
+			}
+			if len(rt.Env) > 0 {
+				details += "\n环境变量  " + clean(strings.Join(rt.Env, ", "))
+			}
+			if len(rt.Skills) > 0 {
+				details += "\nSkill  " + clean(strings.Join(slices.Sorted(maps.Keys(rt.Skills)), ", "))
+			}
+			if len(rt.MCP) > 0 {
+				details += "\nMCP  " + clean(strings.Join(slices.Sorted(maps.Keys(rt.MCP)), ", "))
+			}
 		}
 		if run.ScriptID != "" {
 			details += fmt.Sprintf("\n脚本  %s v%d  %s", run.ScriptID, run.ScriptVersion, run.Phase)

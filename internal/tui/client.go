@@ -128,6 +128,9 @@ func (c client) read(loc location) (snapshot, error) {
 			if p.Agent != "" {
 				s.model = p.Agent
 			}
+			if p.ProfileAgent != "" {
+				s.model = p.ProfileAgent
+			}
 			break
 		}
 	}

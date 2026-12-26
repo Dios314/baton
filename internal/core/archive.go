@@ -93,6 +93,9 @@ func (s *Store) Export() ([]byte, error) {
 	size = len(files["state/snapshot.json"]) + len(files["project.json"])
 	for _, r := range snap.Records {
 		switch r.Kind {
+		case "runtime":
+			files[".baton/runtime.json"] = r.Data
+			size += len(r.Data)
 		case "operation", "message":
 			var item struct {
 				State string `json:"state"`
@@ -239,9 +242,21 @@ func Import(root string, b []byte) (*Store, error) {
 		return nil, err
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
+		_, hasRuntimeView := files[".baton/runtime.json"]
 		for _, r := range snap.Records {
 			switch r.Kind {
 			case "event", "question", "timer", "meta", "message", "operation", "run", "work":
+			case "runtime":
+				hasRuntimeView = false
+				var cfg RuntimeConfig
+				if r.ID != "config" || decodeRuntimeValue(r.Data, &cfg) != nil || cfg.validate() != nil {
+					return invalid("invalid runtime configuration")
+				}
+				// Encoding the snapshot may compact JSON or escape characters.
+				var view RuntimeConfig
+				if decodeRuntimeValue(files[".baton/runtime.json"], &view) != nil || fingerprint(cfg) != fingerprint(view) {
+					return invalid("runtime view mismatch")
+				}
 			case "script", "script_version":
 				var d Script
 				if json.Unmarshal(r.Data, &d) != nil || !d.valid() || r.Kind == "script" && d.ID != r.ID || r.Kind == "script_version" && versionKey(d) != r.ID {
@@ -275,6 +290,9 @@ func Import(root string, b []byte) (*Store, error) {
 			if _, e := tx.Exec("INSERT INTO records(kind,id,data) VALUES(?,?,?)", r.Kind, r.ID, string(r.Data)); e != nil {
 				return invalid("duplicate or invalid record")
 			}
+		}
+		if hasRuntimeView {
+			return invalid("unexpected runtime view")
 		}
 		c, err := control(tx)
 		if err != nil {

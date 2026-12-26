@@ -85,8 +85,19 @@ func (s *Store) Context(thread, run string) (Turn, error) {
 		return Turn{}, err
 	}
 	turn, err := s.hydrate(c.Project, Event{Thread: thread, ProjectID: c.ID})
-	turn.Agent = c.Agent
-	return turn, err
+	if err != nil {
+		return turn, err
+	}
+	cfg, err := loadRuntime(s.db)
+	if err != nil {
+		return turn, err
+	}
+	plan := cfg.plan(cfg.Active, c.Agent, nil)
+	turn.Agent = plan.Agent.Name
+	if cfg.Active != "" || len(cfg.Env) > 0 {
+		turn.Runtime = plan.receipt()
+	}
+	return turn, nil
 }
 
 type RunAction struct {

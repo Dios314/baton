@@ -6,6 +6,8 @@ Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接�
 
 用平台自己的 Bash 执行器从受管源码构建、启动并检验一个独立实例，见[自举验收](docs/SELFHOST.md)。
 
+在真实 CLI 项目中可用 `baton profile inspect PROJECT` 核对会话依赖。配置环境、绑定 Skill 和 MCP、迁移快照见[会话配置](docs/RUNTIME.md)。
+
 ## 本地运行
 
 需要 Go 1.25、支持 CGO 的 C 编译器和 Make。先构建服务端、命令行和终端界面。以下示例只在本机运行离线演示。

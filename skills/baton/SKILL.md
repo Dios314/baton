@@ -65,3 +65,8 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 - 普通任务用 `"$BATON_CLI_PATH" message send --text '已核价'` 发项目内部消息，或 `"$BATON_CLI_PATH" run silent` 静默提交。也可直接回复文字。
 - 有 `work` 时只做一步。除提问外，写入 `work.output` 后用 `"$BATON_CLI_PATH" work checkpoint --summary '已核货款'`。满足 `must_contain` 等条件后改用 `"$BATON_CLI_PATH" work complete --summary '已核总价'` 请求验收。
 - 开发或修复脚本时，有疑问先提问，确认后再改 `script.path`，只改该入口。不要调度任务或调用连接器。离线 `--self-test` 仅输出 `ALWAYSON_OK` 并成功退出。不运行真实业务、不外发、不调其他 Agent。完成后直接简短回复，由宿主验证。
+
+
+## 本轮环境
+
+`context` 的 `runtime` 列出项目注入的变量名、技能、MCP 和指令文件。用 `"$BATON_CLI_PATH" profile inspect` 核对依赖。可按需调用 `env list`、`skill list` 和 `mcp list`。`BATON_PROFILE` 是本轮启用的配置名，`BATON_NATIVE_SKILL_PATH` 是内置技能的原生路径。项目技能位于同级子目录中，按需读取对应的 `SKILL.md` 和引用文件。配置修改只在项目空闲时提交。遇到缺失的宿主依赖请报告名称，不输出变量值或 MCP 配置文件。

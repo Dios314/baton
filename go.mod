@@ -3,6 +3,7 @@ module alwayson
 go 1.25.0
 
 require (
+	github.com/BurntSushi/toml v1.5.0
 	charm.land/bubbles/v2 v2.0.0
 	charm.land/bubbletea/v2 v2.0.2
 	charm.land/huh/v2 v2.0.0

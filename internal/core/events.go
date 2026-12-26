@@ -237,6 +237,8 @@ func (s *Store) Events() ([]Entry, error) {
 func (s *Store) Event(id string) (Entry, error) { return get[Entry](s.db, "event", id) }
 
 type Status struct {
+	ActiveProfile string `json:"active_profile,omitempty"`
+	ProfileAgent  string `json:"profile_agent,omitempty"`
 	Control
 	Pending int        `json:"pending"`
 	Waiting int        `json:"waiting"`
@@ -248,6 +250,13 @@ func (s *Store) Status() (st Status, err error) {
 	err = s.transaction(func(tx *sql.Tx) error {
 		var e error
 		st.Control, e = control(tx)
+		if e == nil {
+			e = tx.QueryRow(`SELECT data->>'active',coalesce(json_extract(data,'$.profiles."' || (data->>'active') || '".provider'),'')
+ FROM records WHERE kind='runtime' AND id='config' AND data->>'active' IS NOT NULL`).Scan(&st.ActiveProfile, &st.ProfileAgent)
+			if errors.Is(e, sql.ErrNoRows) {
+				e = nil
+			}
+		}
 		if e != nil {
 			return e
 		}

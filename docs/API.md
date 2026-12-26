@@ -231,3 +231,21 @@ curl -sS "$p/work"
 ```
 
 下一步事件与检查点在同一事务保存。普通消息优先。每次提交检查点计一个分段，`max_steps` 取 1–100，提问本身不计入。达上限、连续两次无文件进展、取消或关闭所需问题都会停止自动推进。模型声明完成后，后端核对本项工作生成的文件与必需内容，记录内容摘要。该检查只验证明确的文件条件，语义质量仍需按业务另行验收。默认禁用扩展，禁用时保留已有检查点和待续事件。
+
+
+## 项目会话配置
+
+仅真实执行器入口提供。`GET /projects/{id}/runtime/{env|skill|mcp|profile}` 返回 `revision`、`active` 和 `items`。`GET /projects/{id}/runtime/inspect?profile=dev` 查看选定配置的 `agent`、`env_keys`、`skills`、`mcp`、`instructions` 及预检结果。省略查询参数时使用当前配置。
+
+`POST /projects/{id}/runtime` 接受一项变更。所有变更可带项目的 `revision`，成功返回 `ok` 和新的 `revision`。运行中、冻结或版本冲突返回 409，参数不合法返回 400。下表中的名称均使用 `name` 字段。
+
+| op | 其他字段 |
+|---|---|
+| `env.set`、`env.unset` | 键名。set 另传字符串 `value` |
+| `skill.install` | 包名和 `value` 对象，包含 `files` 路径到文本的映射和可选 `version` |
+| `mcp.add`、`profile.put` | 名称和 `value` 配置对象 |
+| `skill.bind`、`skill.unbind`、`mcp.bind`、`mcp.unbind` | 资源名及 `profile` |
+| `skill.remove`、`mcp.remove`、`profile.remove`、`profile.use` | 名称 |
+| `profile.clear` | 无 |
+
+`project status` 会标出 `active_profile` 和显式配置的 `profile_agent`。Agent 运行记录的 `runtime` 只含键名、绑定和版本信息。见[会话配置](RUNTIME.md)。

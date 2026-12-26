@@ -1,0 +1,59 @@
+# 会话配置
+
+环境、技能包、工具声明和执行配置都属于项目。每次领取事件时，Baton 在同一个数据库事务中选定本轮配置。执行器启动前解析宿主依赖并准备一次性工作目录。任务交付后销毁目录。Bash 脚本执行沿用原有独立环境，脚本开发和修复会话使用项目配置。
+
+## 用法
+
+使用已接入原生 CLI 的本机 API。下面的命令只修改示例项目，不触发模型调用。可用 `baton agents` 查看已安装的执行器。
+
+```sh
+p=sample
+baton project create "$p" --title 示例 --goal '按项目约定发布版本' --agent codebuddy
+baton env set "$p" STAGE test
+baton profile put "$p" dev '{"provider":"codebuddy","model":"deepseek-v4.1-flash","effort":"max","instructions":["goal.md"]}'
+baton profile use "$p" dev
+baton profile inspect "$p"
+```
+
+给配置绑定已有的技能目录和本机安装的 MCP 服务。将示例命令替换为宿主实际提供的服务程序。
+
+```sh
+baton skill install "$p" ./release --version 1.0.0
+baton skill bind "$p" dev release
+baton mcp add "$p" docs '{"command":"docs-mcp","args":["--stdio"],"env":{"API_TOKEN":"${secret.DOCS}"}}'
+baton mcp bind "$p" dev docs
+baton profile inspect "$p" dev
+```
+
+`ready` 为真表示找到了 Provider、所需指令文件、引用的宿主变量和本机 stdio 命令。预检不会发起网络连接、启动 MCP 或调用模型。`missing` 逐项指出缺失的依赖。启动前的依赖错误会保留在运行记录中。补齐后用 `baton event retry PROJECT EVENT_ID` 重试。
+
+- `env list` 仅返回键名，`env unset` 删除一个键。项目环境覆盖继承值，Profile 的 `env` 再覆盖项目值。Baton 身份、CLI 路径、HOME、PATH 等保留项不可覆盖。
+- `profile put` 整体替换配置。可设置 `provider`、`model`、`effort`（输入也接受 `reasoning`）、`env`、`instructions`、`skills`、`mcp`。最后三项是有序名称数组。指令指向已有受管文本文件。显式指定的 Provider 优先，省略时跟随 `project agent`。指定推理强度时需要同时指定支持它的 Provider。
+- `profile clear` 停用配置并保留项目环境和内置技能。`profile remove` 删除未启用的配置。使用 `skill unbind` 或 `mcp unbind` 解除引用后才能删除对应资源。
+- `skill install` 上传含非空 `SKILL.md` 和配套资料的目录。可用 `--name` 指定名称，`--version` 指定版本标签。每包最多 256 个普通 UTF-8 文件，共 1 MiB。重装同名包会影响下轮会话。运行回执记录实际版本和内容摘要。项目不维护已覆盖的旧包，需回滚时重新安装或使用更早的快照。
+- `mcp add` 接受 stdio 的 `command / args / env` 或 Streamable HTTP 的 `url / headers`，可显式提供 `type`。不接受 URL 内的认证信息或查询参数。配置更改不会覆盖厂商 CLI 的全局文件。
+- 所有配置写命令支持 `--revision N`。使用项目版本检查并发更新。项目冻结或运行中不可修改配置。`profile inspect` 和四种 `list` 命令在会话中省略项目时使用当前项目。
+
+## 密钥和迁移
+
+在启动 batond 的进程环境中提供 `BATON_SECRET_DOCS`，项目只写 `${secret.DOCS}`。HTTP 认证可用 `{"url":"https://example.org/mcp","headers":{"Authorization":"Bearer ${secret.DOCS}"}}`。宿主变量只在每轮解析时按名称读取。变更宿主进程环境需要重新启动服务。每个 Agent 子进程只收到声明的目标值，不继承 `BATON_SECRET_*`。
+
+项目配置和技能内容随 `project export` 一起进入 ZIP，清单在 `.baton/runtime.json`。同一份声明还保存在逻辑快照中。导入时两者必须相符。旧版未配置运行环境的项目可照常导入。使用 `profile inspect` 核对新宿主依赖后，再按迁移流程接管。
+
+**普通配置值、文件和工具参数按原文保存。** 不要在名称、普通值、URL、命令行参数、Skill、回复、日志或交付物中填写密钥。对常见敏感键的检查只能覆盖一部分误操作。平台按宿主用户权限执行 Agent 和 MCP。导入外部项目后先审查配置、命令和脚本，再激活。Baton 不隔离 Agent 自行启动的子进程。
+
+## 原生适配
+
+| 执行器 | 工作指令 | 项目技能 | MCP |
+|---|---|---|---|
+| CodeBuddy | `CODEBUDDY.md` | `.codebuddy/skills` | `--mcp-config` |
+| Claude Code | `CLAUDE.md` | `.claude/skills` | `--mcp-config` |
+| Qoder CLI | `AGENTS.md` | `.qoder/skills` | `--mcp-config` |
+| Codex | `AGENTS.md` | `.agents/skills` | 绑定 MCP 时使用临时 `CODEX_HOME/config.toml` |
+| agy | `.agents/rules/baton.md` | `.agents/skills` | `--add-dir` 和临时 `.agents/mcp_config.json` |
+
+Codex 在临时配置中合并已有用户配置，保留其他 MCP，同名时使用项目声明，并链接已有的登录文件。其余 CLI 也可能加载自身的本机配置，冲突优先级依厂商而异。Baton 的运行详情只列出平台注入项。内置 `baton` 始终可用，`BATON_SKILL_PATH` 保留兼容路径，`BATON_NATIVE_SKILL_PATH` 指向原生位置。
+
+## 验证
+
+`make e2e` 使用本地替身执行五种 Provider，覆盖完整 CLI 请求、原生文件和参数、配置切换、密钥缺失、Bash 隔离和快照迁移。测试不依赖厂商账号。实际 MCP 工具可用性还受 CLI 版本、登录和服务自身的影响。

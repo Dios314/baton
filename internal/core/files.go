@@ -169,6 +169,9 @@ func (s *Store) render() error {
 	if err := s.renderProject(); err != nil {
 		return err
 	}
+	if err := s.renderRuntime(); err != nil {
+		return err
+	}
 	docs, err := list[Document](s.db, "doc", "")
 	if err != nil {
 		return err
@@ -226,5 +229,26 @@ func (s *Store) renderProject() error {
 	if err != nil {
 		return err
 	}
-	return atomicFile(filepath.Join(s.dir, "project.json"), b)
+	if err = atomicFile(filepath.Join(s.dir, "project.json"), b); err != nil {
+		return err
+	}
+	return nil
+}
+func (s *Store) renderRuntime() error {
+	cfg, err := get[RuntimeConfig](s.db, "runtime", "config")
+	if errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(s.dir, ".baton")
+	if fi, e := os.Lstat(dir); e == nil && !fi.IsDir() {
+		return invalid("unsafe runtime directory")
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicFile(filepath.Join(dir, "runtime.json"), data)
 }

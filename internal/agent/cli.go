@@ -43,15 +43,11 @@ func NewHost(primary string, timeout time.Duration) (*Host, error) {
 		h.bash = bash
 	}
 	h.codexEffort = os.Getenv("ALWAYSON_CODEX_EFFORT")
-	switch h.codexEffort {
-	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
-	default:
+	if !core.ValidEffort("codex", h.codexEffort) {
 		return nil, errors.New("invalid ALWAYSON_CODEX_EFFORT")
 	}
 	h.codebuddyEffort = os.Getenv("ALWAYSON_CODEBUDDY_EFFORT")
-	switch h.codebuddyEffort {
-	case "", "minimal", "low", "medium", "high", "xhigh", "max":
-	default:
+	if !core.ValidEffort("codebuddy", h.codebuddyEffort) {
 		return nil, errors.New("invalid ALWAYSON_CODEBUDDY_EFFORT")
 	}
 	for _, name := range providers {
@@ -177,27 +173,31 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		return core.Output{}, err
 	}
 	prompt := bootstrap
-	env := childEnv(dir)
 	if h.api != "" && h.client != "" {
 		prompt = toolPrompt
-		env, err = h.sessionEnv(env, dir, in)
-		if err != nil {
-			return core.Output{}, err
-		}
 	}
 	if in.Script != nil {
 		prompt += scriptPrompt
 	}
-	args, input := arguments(name, p.model, prompt, h.timeout)
-	if name == "codex" && h.codexEffort != "" {
-		args = append(args[:len(args)-1], "--effort", h.codexEffort, "-")
+	snapshot := in
+	launch, err := h.assemble(dir, &snapshot, prompt)
+	if err != nil {
+		return core.Output{}, err
 	}
-	if name == "codebuddy" && h.codebuddyEffort != "" {
-		args = append(args, "--effort", h.codebuddyEffort)
+	args, input := arguments(name, launch.model, prompt, h.timeout)
+	if launch.effort != "" {
+		launch.flags = append(launch.flags, "--effort", launch.effort)
+	}
+	// Keep Codex's prompt stdin marker last and provider text flags intact.
+	if name == "codex" {
+		args = append(args[:len(args)-1], launch.flags...)
+		args = append(args, "-")
+	} else {
+		args = append(args, launch.flags...)
 	}
 	cmd := exec.CommandContext(ctx, p.path, args...)
 	cmd.Dir = dir
-	cmd.Env = env
+	cmd.Env = launch.env
 	cmd.Stdin = input
 	stdout, stderr := &boundedBuffer{max: 16 << 20}, &boundedBuffer{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -211,7 +211,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 			return err
 		}
 		defer root.Close()
-		return stageMaterials(root, in, tmp)
+		return stageMaterials(root, snapshot, tmp)
 	})
 	execErr := cmd.Run()
 	submitted := closeSession()
@@ -234,7 +234,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if parseErr != nil {
 		return meta, fmt.Errorf("%s: %w", name, parseErr)
 	}
-	out, err := collect(ctx, dir, in, t, res.text)
+	out, err := collect(ctx, dir, snapshot, t, res.text)
 	if err != nil {
 		return meta, fmt.Errorf("%s: %w", name, err)
 	}

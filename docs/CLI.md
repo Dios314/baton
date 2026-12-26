@@ -261,3 +261,8 @@ baton --api http://127.0.0.1:8788/api project import report.zip
 ```sh
 baton --api http://127.0.0.1:8788/api project activate report --source-stopped
 ```
+
+
+## 会话配置
+
+`baton env`、`baton profile`、`baton skill` 和 `baton mcp` 的项目参数紧跟子命令。添加或切换后用 `baton profile inspect PROJECT` 预检。详见[会话配置](RUNTIME.md)。

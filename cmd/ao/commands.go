@@ -23,6 +23,24 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   health | agents                               查看健康状态或可用执行器
   context [PROJECT] [--thread NAME] [--run ID]   本轮输入或项目上下文
   skill show                                    查看宿主分发给会话的 Skill
+  env list PROJECT                              列出项目环境变量名
+  env set PROJECT KEY VALUE [--revision N]      设置环境变量
+  env unset PROJECT KEY [--revision N]          移除环境变量
+  skill list PROJECT                            查看技能
+  skill install PROJECT DIR [--name NAME] [--version VERSION] [--revision N]
+                                                安装目录内技能（含 SKILL.md，最多 1 MiB）
+  skill remove PROJECT NAME [--revision N]      移除技能
+  skill bind|unbind PROJECT PROFILE NAME [--revision N]  绑定或解绑技能
+  mcp list PROJECT                              查看 MCP
+  mcp add PROJECT NAME JSON [--revision N]      添加或更新 MCP（JSON 对象）
+  mcp remove PROJECT NAME [--revision N]        移除 MCP
+  mcp bind|unbind PROJECT PROFILE NAME [--revision N]    绑定或解绑 MCP
+  profile list PROJECT                          查看配置档案
+  profile put PROJECT NAME JSON [--revision N]  写入档案（JSON 对象）
+  profile use PROJECT NAME [--revision N]       启用档案
+  profile clear PROJECT [--revision N]          清除当前档案
+  profile inspect PROJECT [NAME]                预检执行器、Skill、MCP 和宿主依赖
+  profile remove PROJECT NAME [--revision N]    删除档案
   question ask [PROJECT] (--title TEXT [--option LABEL ...] [--multiple] | --file CARD)
       [--thread NAME] [--run ID] [--key KEY] [--content TEXT | --content-file FILE]
       [--attachment PROJECT_PATH ...]            提问并返回问题卡，省略选项为文本题
@@ -152,6 +170,12 @@ func (c *client) command(args []string) error {
 	if len(args) == 2 && args[0] == "project" && args[1] == "list" {
 		return c.send("GET", "/projects", nil)
 	}
+	if len(args) == 2 && env("PROJECT_ID") != "" {
+		switch args[0] + " " + args[1] {
+		case "env list", "skill list", "mcp list", "profile list", "profile inspect":
+			args = append(args, env("PROJECT_ID"))
+		}
+	}
 	if len(args) < 3 {
 		return errUsage
 	}
@@ -163,6 +187,9 @@ func (c *client) command(args []string) error {
 		return fmt.Errorf("无效项目 ID，%w", errUsage)
 	}
 	p := "/projects/" + project
+	if handled, err := c.runtimeCommand(project, cmd, args); handled {
+		return err
+	}
 	if cmd == "question answer" && len(args) > 1 && strings.HasPrefix(args[1], "--") {
 		return c.answer(project, args[0], args[1:])
 	}
