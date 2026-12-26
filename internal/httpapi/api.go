@@ -1,0 +1,244 @@
+package httpapi
+
+import (
+	"alwayson/internal/core"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+type handler func(*http.Request, *core.Store) (any, error)
+
+func decode[T any](r *http.Request) (T, error) {
+	var v T
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(&v); err != nil {
+		return v, fmt.Errorf("%w: %s", core.ErrInvalid, err)
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return v, core.ErrInvalid
+	}
+	return v, nil
+}
+func write(w http.ResponseWriter, v any, err error) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err != nil {
+		status := 500
+		switch {
+		case errors.Is(err, core.ErrMissing):
+			status = 404
+		case errors.Is(err, core.ErrPaused), errors.Is(err, core.ErrConflict), errors.Is(err, core.ErrFenced):
+			status = 409
+		case errors.Is(err, core.ErrInvalid):
+			status = 400
+		}
+		w.WriteHeader(status)
+		v = map[string]string{"error": err.Error()}
+	}
+	if v == nil {
+		v = map[string]bool{"ok": true}
+	}
+	json.NewEncoder(w).Encode(v)
+}
+func (s *Service) Handler(webDir string) http.Handler {
+	api := http.NewServeMux()
+	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "mode": "privileged"}, nil)
+	})
+	api.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) { v, e := s.projects(); write(w, v, e) })
+	api.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {
+		v, e := decode[Create](r)
+		if e != nil {
+			write(w, nil, e)
+			return
+		}
+		c, e := s.create(v, nil)
+		write(w, c, e)
+	})
+	api.HandleFunc("POST /imports", func(w http.ResponseWriter, r *http.Request) {
+		data, e := io.ReadAll(r.Body)
+		if e != nil || len(data) == 0 {
+			write(w, nil, core.ErrInvalid)
+			return
+		}
+		c, e := s.create(Create{}, data)
+		write(w, c, e)
+	})
+	api.HandleFunc("POST /projects/{id}/export", func(w http.ResponseWriter, r *http.Request) {
+		p, e := s.get(r.PathValue("id"))
+		if e != nil {
+			write(w, nil, e)
+			return
+		}
+		b, e := p.Export()
+		if e != nil {
+			write(w, nil, e)
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", "attachment; filename="+r.PathValue("id")+".zip")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(b)
+	})
+	route := func(method, path string, h handler) {
+		api.HandleFunc(method+" /projects/{id}/"+path, func(w http.ResponseWriter, r *http.Request) {
+			p, e := s.get(r.PathValue("id"))
+			if e != nil {
+				write(w, nil, e)
+				return
+			}
+			result, e := h(r, p)
+			write(w, result, e)
+		})
+	}
+	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
+	route("GET", "events", func(_ *http.Request, p *core.Store) (any, error) { return p.Events() })
+	route("POST", "events", func(r *http.Request, p *core.Store) (any, error) {
+		ev, e := decode[core.Event](r)
+		if e != nil {
+			return nil, e
+		}
+		if ev.Source == "" {
+			ev.Source = "local-ui"
+		}
+		if ev.Key == "" {
+			ev.Key = r.Header.Get("Idempotency-Key")
+		}
+		if ev.Type == "" {
+			ev.Type = "user.message"
+		}
+		return p.Enqueue(ev)
+	})
+	route("POST", "events/{event}/retry", func(r *http.Request, p *core.Store) (any, error) { return nil, p.Retry(r.PathValue("event")) })
+	route("GET", "threads/{thread}", func(r *http.Request, p *core.Store) (any, error) { return p.Thread(r.PathValue("thread")) })
+	route("GET", "runs", func(_ *http.Request, p *core.Store) (any, error) { return p.Runs() })
+	route("GET", "runs/{run}", func(r *http.Request, p *core.Store) (any, error) { return p.Run(r.PathValue("run")) })
+	route("GET", "outbox", func(_ *http.Request, p *core.Store) (any, error) { return p.Messages() })
+	route("GET", "operations", func(_ *http.Request, p *core.Store) (any, error) { return p.Operations() })
+	route("POST", "operations/{op}/reconcile", func(r *http.Request, p *core.Store) (any, error) {
+		v, e := decode[struct {
+			Receipt string `json:"receipt"`
+		}](r)
+		if e != nil {
+			return nil, e
+		}
+		return nil, p.Reconcile(r.PathValue("op"), v.Receipt)
+	})
+	route("GET", "questions", func(_ *http.Request, p *core.Store) (any, error) { return p.Questions() })
+	route("POST", "questions/{qid}/answer", func(r *http.Request, p *core.Store) (any, error) {
+		v, e := decode[core.Answer](r)
+		if e != nil {
+			return nil, e
+		}
+		return p.Answer(r.PathValue("qid"), v)
+	})
+	route("POST", "questions/{qid}/dismiss", func(r *http.Request, p *core.Store) (any, error) {
+		var reason string
+		if r.ContentLength != 0 {
+			v, e := decode[struct {
+				Reason string `json:"reason"`
+			}](r)
+			if e != nil {
+				return nil, e
+			}
+			reason = v.Reason
+		}
+		return nil, p.Dismiss(r.PathValue("qid"), reason)
+	})
+	route("GET", "timers", func(_ *http.Request, p *core.Store) (any, error) { return p.Timers() })
+	timer := func(r *http.Request, p *core.Store) (any, error) {
+		v, e := decode[struct {
+			core.Schedule
+			Thread string `json:"thread_id"`
+		}](r)
+		if e != nil {
+			return nil, e
+		}
+		if id := r.PathValue("timer"); id != "" {
+			if v.Version < 1 || v.Key != "" && v.Key != id {
+				return nil, core.ErrInvalid
+			}
+			v.Key = id
+		}
+		return p.SetTimer(v.Thread, v.Schedule)
+	}
+	route("POST", "timers", timer)
+	route("PATCH", "timers/{timer}", timer)
+	route("DELETE", "timers/{timer}", func(r *http.Request, p *core.Store) (any, error) {
+		v, e := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+		if e != nil {
+			return nil, core.ErrInvalid
+		}
+		return nil, p.Cancel(r.PathValue("timer"), v)
+	})
+	route("GET", "files", func(_ *http.Request, p *core.Store) (any, error) { return p.Files() })
+	path := func(r *http.Request) string {
+		if k := r.PathValue("key"); k != "" {
+			return "memory/" + k
+		}
+		return r.URL.Query().Get("path")
+	}
+	read := func(r *http.Request, p *core.Store) (any, error) {
+		d, b, e := p.File(path(r))
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"file": d, "content": b}, nil
+	}
+	edit := func(r *http.Request, p *core.Store) (any, error) {
+		v, e := decode[struct {
+			Text     *string `json:"content"`
+			Expected int64   `json:"expected_revision"`
+		}](r)
+		if e != nil {
+			return nil, e
+		}
+		if v.Text == nil || v.Expected < 1 {
+			return nil, core.ErrInvalid
+		}
+		return nil, p.Edit(path(r), v.Text, v.Expected)
+	}
+	route("GET", "file", read)
+	route("PUT", "file", edit)
+	route("GET", "memories/{key}", read)
+	route("PATCH", "memories/{key}", edit)
+	route("DELETE", "memories/{key}", func(r *http.Request, p *core.Store) (any, error) {
+		rev, e := strconv.ParseInt(r.URL.Query().Get("expected_revision"), 10, 64)
+		if e != nil {
+			return nil, core.ErrInvalid
+		}
+		return nil, p.Edit(path(r), nil, rev)
+	})
+	for _, action := range []string{"pause", "resume", "activate"} {
+		route("POST", action, func(r *http.Request, p *core.Store) (any, error) {
+			if action == "activate" {
+				v, e := decode[struct {
+					Stopped bool `json:"source_stopped"`
+				}](r)
+				if e != nil || !v.Stopped {
+					return nil, fmt.Errorf("%w: confirm source_stopped", core.ErrInvalid)
+				}
+			}
+			return nil, p.Control(action)
+		})
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/", http.StripPrefix("/api", api))
+	if webDir != "" {
+		mux.Handle("/", http.FileServer(http.Dir(webDir)))
+	}
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := int64(4 << 20)
+		if strings.HasSuffix(r.URL.Path, "/imports") {
+			limit = core.MaxArchive
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		mux.ServeHTTP(w, r)
+	}))
+}
