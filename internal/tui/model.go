@@ -20,6 +20,8 @@ import (
 )
 
 type model struct {
+	images               imageDraft
+	thumbs               thumbnails
 	api                  client
 	loc                  location
 	data                 snapshot
@@ -102,6 +104,8 @@ func (m *model) navigate(where location) tea.Cmd {
 	m.file = nil
 	if where.project != m.loc.project || where.page != chatView {
 		m.chatCache = nil
+		m.thumbs = thumbnails{}
+		m.images = imageDraft{}
 	}
 	m.loc = where
 	return m.refresh()
@@ -147,6 +151,10 @@ func (m *model) answerNext(thread string) location {
 }
 
 func (m *model) chatSend() tea.Cmd {
+	if m.data.status.Status == "frozen" {
+		m.images.hint = "项目已冻结"
+		return nil
+	}
 	if !m.data.chat {
 		m.composing = false
 		m.input.Blur()
@@ -154,7 +162,7 @@ func (m *model) chatSend() tea.Cmd {
 		return nil
 	}
 	text := strings.TrimSpace(m.input.Value())
-	if text == "" {
+	if text == "" && len(m.images.files) == 0 {
 		return nil
 	}
 	body := core.ChatInput{Thread: chatThread, Key: core.ID("chat"), Text: text}
@@ -163,6 +171,11 @@ func (m *model) chatSend() tea.Cmd {
 	}
 	m.composing = false
 	m.input.Blur()
+	if len(m.images.files) > 0 {
+		post := imagePost{chat: body, files: m.images.files}
+		m.images.files = nil
+		return m.post("chat", post, m.chatLoc(), "已发送")
+	}
 	return m.post("chat", body, m.chatLoc(), "已发送")
 }
 func (m *model) send(op action) tea.Cmd {
@@ -179,6 +192,9 @@ func (m *model) send(op action) tea.Cmd {
 	m.retry = nil
 	api := m.api
 	return func() tea.Msg {
+		if post, ok := op.body.(imagePost); ok {
+			return result{op, api.postImages(op.next, post)}
+		}
 		err := api.do(context.Background(), op.method, op.path, op.body, nil)
 		return result{op, err}
 	}
@@ -220,11 +236,35 @@ func (m *model) openFile(doc core.Document) tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case stagedImages:
+		m.images.finish(v)
+		return m, nil
+	case galleryDone:
+		if v.err != nil {
+			m.notice = one(v.err.Error())
+		}
+		return m, m.refresh()
+	case thumbsReady:
+		if v.loc == m.loc && v.width == m.thumbs.width {
+			m.thumbs.loading = false
+			if m.thumbs.cards == nil {
+				m.thumbs.cards = map[string]string{}
+			}
+			for id, body := range v.cards {
+				m.thumbs.cards[id] = body
+			}
+			m.layout(false)
+			return m, m.previewImages()
+		}
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.input.SetWidth(max(12, m.width-10))
+		if m.images.picker != nil {
+			m.images.picker.SetHeight(max(2, m.height-11))
+		}
 		m.layout(false)
-		return m, nil
+		return m, m.previewImages()
 	case poll:
 		if m.busy || m.loading || m.form != nil || m.title != "" {
 			return m, tick()
@@ -252,7 +292,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loc.project = v.data.status.ID
 		}
 		m.layout(first)
-		return m, nil
+		return m, m.previewImages()
 	case result:
 		m.busy = false
 		if v.err != nil {
@@ -297,6 +337,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.form, m.finish = nil, nil
 			return m, done()
 		}
+		return m, cmd
+	}
+	if cmd, handled := m.imageKeys(msg); handled {
 		return m, cmd
 	}
 	if m.composing {
@@ -351,6 +394,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.show("键盘操作", func(int) string { return helpText })
 		return m, nil
 	case "r":
+		m.thumbs = thumbnails{}
 		return m, m.refresh()
 	case "p":
 		return m, m.goTo(projects)
@@ -373,6 +417,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.loc.page == chatView && m.data.chat {
 			m.rawChat = !m.rawChat
 			m.layout(false)
+			return m, m.previewImages()
 		}
 		return m, nil
 	case "tab", "right", "shift+tab", "left":

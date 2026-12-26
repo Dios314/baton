@@ -120,6 +120,25 @@ func arguments(name, model, prompt string, timeout time.Duration) ([]string, io.
 	return args, input
 }
 
+// appendCLIArgs preserves provider arguments. Codex additionally receives
+// repeated native -i image flags, with the stdin prompt marker "-" last.
+func appendCLIArgs(name string, args, flags, images []string) []string {
+	if name != "codex" {
+		return append(args, flags...)
+	}
+	base := append([]string{}, args...)
+	if len(base) > 0 && base[len(base)-1] == "-" {
+		base = base[:len(base)-1]
+	}
+	base = append(base, flags...)
+	for _, rel := range images {
+		if trustedImagePath(rel) {
+			base = append(base, "-i", rel)
+		}
+	}
+	return append(base, "-")
+}
+
 func childEnv(dir string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
@@ -169,7 +188,8 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		return core.Output{}, err
 	}
 	defer os.RemoveAll(dir)
-	if err = prepare(dir, in, t); err != nil {
+	prepared, err := prepareWithImages(dir, in, t)
+	if err != nil {
 		return core.Output{}, err
 	}
 	prompt := bootstrap
@@ -182,6 +202,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if in.Management != nil && h.api != "" && h.client != "" {
 		prompt += chatAgentPrompt
 	}
+	prompt += imagePrompt(name, prepared.event, prepared.skipped)
 	snapshot := in
 	launch, err := h.assemble(dir, &snapshot, prompt)
 	if err != nil {
@@ -191,13 +212,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if launch.effort != "" {
 		launch.flags = append(launch.flags, "--effort", launch.effort)
 	}
-	// Keep Codex's prompt stdin marker last and provider text flags intact.
-	if name == "codex" {
-		args = append(args[:len(args)-1], launch.flags...)
-		args = append(args, "-")
-	} else {
-		args = append(args, launch.flags...)
-	}
+	args = appendCLIArgs(name, args, launch.flags, prepared.event)
 	cmd := exec.CommandContext(ctx, p.path, args...)
 	cmd.Dir = dir
 	cmd.Env = launch.env

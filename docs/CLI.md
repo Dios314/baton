@@ -35,6 +35,24 @@ baton api GET '/projects/report/questions?state=open'
 
 按 `2` 查看问题，选中后按 `a` 或 Enter 回答。对话中按 `a` 可直接回答本线程问题，按 `?` 查看帮助。
 
+## 图片操作
+
+在 TUI 按 `c` 进入 Chat。按 `Ctrl+O` 打开文件选择器，方向键浏览，Enter 进入目录或添加图片。空格标记多张后按 `Ctrl+O` 确认。支持括号粘贴的终端还可拖入本地图片路径，含空格时用引号或反斜杠转义。按 `Ctrl+X` 移除最后一张，Esc 放弃编辑，Enter 发送。可以只发图片。单条最多 4 张，每张最多 8 MiB、2000 万像素。支持 PNG、JPEG、GIF 和 WebP，动图按解码器支持的静态帧展示。
+
+`Ctrl+V` 按需从运行 TUI 的机器读取 PNG 截图。Wayland 需要 `wl-paste`，X11 需要 `xclip`，macOS 需要 `pngpaste`，WSL 可回退到 Windows PowerShell。终端若拦截了该键，请用选图或粘贴本地路径。SSH 连接时文件和剪贴板均以 TUI 所在主机为准。
+
+预览仅请求当前项目的图片，支持附件和 Markdown 中的 `![说明](images/<id>.png)`，不会访问外部链接或自动读取本机文件。聊天中按 `m` 查看原始路径，按 `v` 看大图，`n` / `p` 翻页，Esc 或 `q` 返回。默认内嵌彩色字符缩略图。全屏按终端环境选择 Kitty、iTerm2、Sixel 或字符模式。可用 `TERMIMG_BYPASS_DETECTION=kitty|iterm2|sixel|halfblocks` 中的一个值指定协议。tmux 和 screen 中使用字符模式。
+
+```bash
+baton image upload report ./screen.png
+baton image list report
+baton image download report IMAGE_ID --out ./original.png
+baton chat send report --image ./a.png --image ./b.jpg --text '对比两版'
+baton chat send report --image-id IMAGE_ID
+```
+
+同一项目按内容去重。下载会校验摘要并拒绝覆盖现有文件。原图随项目归档，仍受 64 MiB 归档总量限制。会话优先放入当轮图片，连同历史图片最多预置 32 MiB。其余原图可通过 CLI 读取。各 Agent 的视觉能力由实际模型及其工具决定。
+
 ## Agent First Chat
 
 用 `c` 进入项目的 `#chat` 线程，按 `g` 选择管理 Agent，按 `i` 或 Enter 输入，Enter 发送，`a` 回答问题，Esc 退出输入或返回。CLI 对应操作如下。
@@ -42,6 +60,7 @@ baton api GET '/projects/report/questions?state=open'
 ```sh
 baton chat send report --text '目前有哪些工作待验收？'
 baton chat send report --text '请派开发任务整理本周报价' --agent codex --thread chat --key quote-1
+baton chat send report --image ./screen.png --text '请读图确认布局'
 baton chat history report --thread chat
 baton work list report
 ```

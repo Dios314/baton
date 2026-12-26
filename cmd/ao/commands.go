@@ -104,9 +104,13 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   work dispatch [PROJECT] --goal TEXT --output artifacts/FILE --contains TEXT
       [--steps 4] [--id ID] [--thread NAME]      创建异步分段任务（不等待，默认当前同项目线程或 chat）
   work cancel PROJECT WORK_ID                    取消长程工作
-  chat send [PROJECT] (--text TEXT | --file FILE) [--agent NAME] [--thread NAME] [--key KEY]
-                                                发送 Chat 消息（异步入队，默认 chat，key 自动生成）
+  chat send [PROJECT] (--text TEXT | --file FILE | --image FILE | --image-id ID ...)
+      [--agent NAME] [--thread NAME] [--key KEY]
+                                                发送 Chat 消息（最多 4 张图，异步入队，默认 chat，key 自动生成）
   chat history [PROJECT] [--thread NAME]         查看 Chat 线程历史（默认 chat）
+  image upload PROJECT FILE                      上传 PNG/JPEG/GIF/WebP 图片（普通文件，最多 8 MiB）
+  image list PROJECT                             列出项目图片
+  image download PROJECT ID --out FILE           下载原图（独占创建，校验摘要，最多 8 MiB）
   outbox list PROJECT                            查看出站消息
   operation list PROJECT                         核对外部操作
   operation reconcile PROJECT OP_ID --receipt TEXT
@@ -161,6 +165,12 @@ func (c *client) command(args []string) error {
 			return c.chatSend(args[2:])
 		case "chat history":
 			return c.chatHistory(args[2:])
+		case "image upload":
+			return c.imageUpload(args[2:])
+		case "image list":
+			return c.imageList(args[2:])
+		case "image download":
+			return c.imageDownload(args[2:])
 		case "work dispatch":
 			return c.workDispatch(args[2:])
 		case "message send", "run silent", "work checkpoint", "work complete", "operation execute":

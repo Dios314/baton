@@ -130,6 +130,23 @@ func (s *Store) Export() ([]byte, error) {
 				return nil, invalid("archive exceeds limit")
 			}
 			files[path] = []byte(content)
+		case "image":
+			var img Image
+			if err = json.Unmarshal(r.Data, &img); err != nil || r.ID != img.ID || validImageMeta(img) != nil {
+				return nil, invalid("image record")
+			}
+			if _, exists := files[img.Path]; exists {
+				return nil, invalid("duplicate image")
+			}
+			data, err := s.imageBytes(img)
+			if err != nil {
+				return nil, err
+			}
+			size += len(data)
+			if size > MaxArchive {
+				return nil, invalid("archive exceeds limit")
+			}
+			files[img.Path] = data
 		}
 	}
 	m := manifest{Format: 1, ID: p.ID, Revision: p.Revision}
@@ -241,6 +258,7 @@ func Import(root string, b []byte) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	imageFiles := map[string]bool{}
 	err = s.transaction(func(tx *sql.Tx) error {
 		_, hasRuntimeView := files[".baton/runtime.json"]
 		for _, r := range snap.Records {
@@ -284,6 +302,23 @@ func Import(root string, b []byte) (*Store, error) {
 						return err
 					}
 				}
+			case "image":
+				var img Image
+				if json.Unmarshal(r.Data, &img) != nil || r.ID != img.ID || validImageMeta(img) != nil {
+					return invalid("image record")
+				}
+				data, ok := files[img.Path]
+				if !ok || len(data) != img.Bytes || len(data) > MaxImageBytes || digest(data) != img.ID {
+					return invalid("image mismatch")
+				}
+				checked, e := inspectImage(img.Name, data)
+				if e != nil || checked != img {
+					return invalid("image mismatch")
+				}
+				if e = atomicFile(s.object(img.ID), data); e != nil {
+					return e
+				}
+				imageFiles[img.Path] = true
 			default:
 				return invalid("unknown record kind")
 			}
@@ -293,6 +328,26 @@ func Import(root string, b []byte) (*Store, error) {
 		}
 		if hasRuntimeView {
 			return invalid("unexpected runtime view")
+		}
+		for path := range files {
+			if strings.HasPrefix(path, "images/") && !imageFiles[path] {
+				return invalid("unexpected image file")
+			}
+		}
+		events, err := list[Entry](tx, "event", "")
+		if err != nil {
+			return invalid("event")
+		}
+		for _, ev := range events {
+			if len(ev.Images) == 0 {
+				continue
+			}
+			if ev.Source != "chat" || ev.Type != "user.message" {
+				return invalid("event image")
+			}
+			if err := checkEventImages(tx, ev.Images); err != nil {
+				return invalid("event image mismatch")
+			}
 		}
 		c, err := control(tx)
 		if err != nil {

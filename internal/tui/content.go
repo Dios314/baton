@@ -103,6 +103,7 @@ const (
 )
 
 type entry struct {
+	images    []core.Image
 	kind      messageKind
 	at        time.Time
 	who, body string
@@ -113,7 +114,7 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 	return renderConversation(t, width, demo, nil, works...)
 }
 
-func renderConversation(t core.Thread, width int, demo bool, render func(string, bool) string, works ...core.Work) string {
+func renderConversation(t core.Thread, width int, demo bool, render func(string, bool, []core.Image) string, works ...core.Work) string {
 	var rows []entry
 	// Place work at its first visible event. A long-running job must never
 	// push new chat replies off the bottom of the viewport.
@@ -124,7 +125,7 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 				at = e.At
 			}
 		}
-		rows = append(rows, entry{plainBody, at, "任务 · " + one(w.ID), chatWork(w, width-2), aqua})
+		rows = append(rows, entry{nil, plainBody, at, "任务 · " + one(w.ID), chatWork(w, width-2), aqua})
 	}
 	replied := map[string]time.Time{}
 	for _, e := range t.Events {
@@ -157,20 +158,20 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 		if e.Type == "user.message" {
 			kind = userBody
 		}
-		rows = append(rows, entry{kind, e.At, who, text, style})
+		rows = append(rows, entry{e.Images, kind, e.At, who, text, style})
 	}
 	for _, q := range t.Questions {
 		body := questionText(q, width-2)
 		if at, ok := replied[q.ID]; ok && q.Reply != nil {
 			body = strings.TrimSuffix(body, "\n"+fieldBlock("答复", replyText(q), width-2))
-			rows = append(rows, entry{plainBody, at, "你 · 已答复", replyText(q), aqua})
+			rows = append(rows, entry{nil, plainBody, at, "你 · 已答复", replyText(q), aqua})
 		}
 		style := violet
 		if q.State == "open" {
 			style = gold
 			body += "\n按 a 回答，或按 2 查看项目内全部问题"
 		}
-		rows = append(rows, entry{plainBody, q.Asked, "Agent · " + state(q.State), body, style})
+		rows = append(rows, entry{nil, plainBody, q.Asked, "Agent · " + state(q.State), body, style})
 	}
 	for _, m := range t.Messages {
 		if m.Kind != "question" && m.State == "delivered" {
@@ -186,7 +187,7 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 				}
 				kind = agentBody
 			}
-			rows = append(rows, entry{kind, m.At, actor, m.Text, violet})
+			rows = append(rows, entry{nil, kind, m.At, actor, m.Text, violet})
 		}
 	}
 	if len(rows) == 0 {
@@ -208,7 +209,7 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 		var text string
 		switch {
 		case render != nil && r.kind != plainBody:
-			text = render(r.body, r.kind == agentBody)
+			text = render(r.body, r.kind == agentBody, r.images)
 		case r.kind == agentBody:
 			text = formatAgentReply(r.body, width-2)
 		default:
@@ -447,7 +448,13 @@ func (m *model) chatContent(width int) string {
 		next[k] = body
 		return body
 	}
-	content := renderConversation(t, width, false, render, m.data.works...)
+	withImages := func(src string, agent bool, images []core.Image) string {
+		if !m.rawChat && m.data.images {
+			src, images = imageMarkdown(src, images)
+		}
+		return m.imageBody(render(src, agent), images, width-2)
+	}
+	content := renderConversation(t, width, false, withImages, m.data.works...)
 	if !m.rawChat {
 		m.chatCache = next
 	}

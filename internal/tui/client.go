@@ -95,6 +95,7 @@ type snapshot struct {
 	agents    []core.AgentInfo
 	longWork  bool
 	chat      bool
+	images    bool
 	goal      string
 	thread    core.Thread
 	names     []string
@@ -116,7 +117,8 @@ func (c client) read(loc location) (snapshot, error) {
 		Model    string
 		Agents   []core.AgentInfo
 		LongWork *bool `json:"long_work"`
-		Chat     bool  `json:"chat"`
+		Images   bool
+		Chat     bool `json:"chat"`
 	}
 	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
 		return s, err
@@ -124,6 +126,7 @@ func (c client) read(loc location) (snapshot, error) {
 	s.model = health.Model
 	s.agents = health.Agents
 	s.chat = health.Chat
+	s.images = health.Images
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {

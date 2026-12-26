@@ -31,6 +31,11 @@ const bootstrap = `你是 Baton（接力）项目本次事件的执行者。本�
 var materialDirs = []string{"memory", "work", "inputs", "artifacts"}
 
 func prepare(dir string, in core.Turn, t *core.Tools) error {
+	_, err := prepareWithImages(dir, in, t)
+	return err
+}
+
+func prepareMaterials(dir string, in core.Turn, t *core.Tools) error {
 	for _, d := range append([]string{".alwayson"}, materialDirs...) {
 		if err := os.Mkdir(filepath.Join(dir, d), 0700); err != nil {
 			return err

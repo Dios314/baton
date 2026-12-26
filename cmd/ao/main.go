@@ -26,6 +26,11 @@ const (
 
 type object map[string]any
 
+type binaryBody struct {
+	data []byte
+	mime string
+}
+
 type client struct {
 	base string
 	in   io.Reader
@@ -191,6 +196,8 @@ func (c *client) request(ctx context.Context, method, path string, data any) (io
 	case nil:
 	case io.Reader: // ZIP 流由 importZIP 关闭。
 		body, mime = io.NopCloser(v), "application/zip"
+	case binaryBody:
+		body, mime = bytes.NewReader(v.data), v.mime
 	case json.RawMessage:
 		body = bytes.NewReader(v)
 	default:

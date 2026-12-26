@@ -38,7 +38,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "请用 -server 指定 Baton 服务地址，例如 "+defaultServer)
 		os.Exit(2)
 	}
-	if _, err := tea.NewProgram(tui.New(server)).Run(); err != nil {
+	tui.ConfigureImageProtocol()
+ if _, err := tea.NewProgram(tui.New(server)).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -4,8 +4,41 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
+
+type imageRef struct {
+	file string
+	id   string
+	isID bool
+}
+
+// imageRefFlag keeps repeated --image and --image-id flags in command-line
+// order while sharing one slice.
+type imageRefFlag struct {
+	refs *[]imageRef
+	isID bool
+}
+
+func (f imageRefFlag) String() string {
+	if f.refs != nil && len(*f.refs) > 0 {
+		return "image"
+	}
+	return ""
+}
+
+func (f imageRefFlag) Set(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return errUsage
+	}
+	if f.isID {
+		*f.refs = append(*f.refs, imageRef{id: v, isID: true})
+	} else {
+		*f.refs = append(*f.refs, imageRef{file: v})
+	}
+	return nil
+}
 
 // chatSend posts an asynchronous user message to the fixed project chat endpoint.
 // It never waits for a run or an answer.
@@ -20,10 +53,13 @@ func (c *client) chatSend(args []string) error {
 	agent := f.String("agent", "", "")
 	thread := f.String("thread", "chat", "")
 	key := f.String("key", "", "")
+	var refs []imageRef
+	f.Var(imageRefFlag{refs: &refs}, "image", "")
+	f.Var(imageRefFlag{refs: &refs, isID: true}, "image-id", "")
 	if err := parse(f, rest); err != nil {
 		return err
 	}
-	if (*text == "") == (*file == "") || !idPattern.MatchString(*thread) {
+	if *text != "" && *file != "" {
 		return errUsage
 	}
 	if *file != "" {
@@ -33,8 +69,49 @@ func (c *client) chatSend(args []string) error {
 		}
 		*text = string(b)
 	}
-	if strings.TrimSpace(*text) == "" {
+	if *text != "" && strings.TrimSpace(*text) == "" {
 		return errUsage
+	}
+	if !idPattern.MatchString(*thread) {
+		return errUsage
+	}
+	if len(refs) > maxChatImages {
+		return fmt.Errorf("一次最多发送 %d 张图片，%w", maxChatImages, errUsage)
+	}
+	if *text == "" && len(refs) == 0 {
+		return errUsage
+	}
+
+	type upload struct {
+		name string
+		data []byte
+		mime string
+	}
+	uploads := make([]*upload, len(refs))
+	for i, ref := range refs {
+		if ref.isID {
+			if !imageIDPattern.MatchString(ref.id) {
+				return fmt.Errorf("图片 ID 无效，%w", errUsage)
+			}
+			continue
+		}
+		data, mime, err := readImageFile(ref.file)
+		if err != nil {
+			return err
+		}
+		uploads[i] = &upload{name: filepath.Base(ref.file), data: data, mime: mime}
+	}
+	var images []string
+	for i, ref := range refs {
+		if ref.isID {
+			images = append(images, ref.id)
+			continue
+		}
+		info, _, err := c.putImage(project, uploads[i].name, uploads[i].data, uploads[i].mime)
+		if err != nil {
+			return err
+		}
+		images = append(images, info.ID)
 	}
 	if *key == "" {
 		*key = rand.Text()
@@ -42,6 +119,9 @@ func (c *client) chatSend(args []string) error {
 	body := object{"thread_id": *thread, "key": *key, "text": *text}
 	if *agent != "" {
 		body["agent"] = *agent
+	}
+	if len(images) > 0 {
+		body["images"] = images
 	}
 	return c.send("POST", "/projects/"+project+"/chat", body)
 }

@@ -34,6 +34,10 @@ const helpText = `导航
 
   i / Enter   在对话中写消息，Enter 发送
   m           Chat 切换 Markdown / Mermaid 预览和原文
+  Ctrl+O      Chat 选图，空格多选，Enter 添加，Ctrl+O 确认多选
+  Ctrl+V      粘贴 PNG 截图，也可拖入本机图片路径
+  Ctrl+X      移除最后一张待发送图片，Esc 放弃整条消息
+  v           查看对话图片，n / p 翻页，Esc 返回
   g           切换当前项目的 CLI；在 Chat 中只切换本项目的 Chat Agent
   d           触发离线报价演示
   a           在对话中回答本线程的问题
@@ -130,6 +134,9 @@ func (m *model) summary(h int) string {
 	return lipgloss.NewStyle().BorderLeft(true).BorderStyle(lipgloss.NormalBorder()).BorderForeground(lipgloss.Color("#48536A")).PaddingLeft(2).Render(block(strings.Join(rows, "\n"), 29, h))
 }
 func (m *model) body(w, h int) string {
+	if m.images.picker != nil {
+		return m.images.selection(w)
+	}
 	if m.form != nil {
 		return m.form.View()
 	}
@@ -220,6 +227,9 @@ func (m *model) nav(w int) string {
 	return strings.Join(items, "")
 }
 func (m *model) hint() string {
+	if m.images.picker != nil {
+		return "空格 多选   Enter 添加或进入目录   Ctrl+O 确认   ← 上级   Esc 返回"
+	}
 	switch {
 	case m.busy:
 		return gold.Render("正在提交请求…")
@@ -260,7 +270,11 @@ func (m *model) hint() string {
 			prompt += "   a 答复   Esc 返回"
 		}
 		if m.width >= 82 {
-			prompt += "   6 任务   4 文件"
+			if m.data.images {
+				prompt += "   v 看图"
+			} else {
+				prompt += "   6 任务   4 文件"
+			}
 		}
 		if m.notice != "" {
 			prompt += "   " + aqua.Render(one(m.notice))
@@ -334,13 +348,26 @@ func (m *model) View() tea.View {
 	if w >= 94 && m.data.model == "demo" {
 		foot += "     演示模式 · 普通消息仅回显"
 	}
+	if m.loc.page == chatView && m.data.chat && m.data.images && m.title == "" {
+		foot = "Ctrl+O 选图   Ctrl+V 粘图"
+		if w >= 80 {
+			foot += "   6 任务   4 文件"
+		}
+	}
 	if m.composing {
 		foot = "Enter 发送   Esc 放弃"
+		if m.loc.page == chatView && m.data.images {
+			foot = m.images.status()
+		}
 		help = "Ctrl+C 退出"
 	}
 	if m.form != nil || m.retry != nil {
 		foot = "Esc 返回"
 		help = "Ctrl+C 退出"
+	}
+	if m.images.picker != nil {
+		foot = "PNG  JPEG  GIF  WebP"
+		help = "最多 4 张"
 	}
 	body := block(m.body(w, h), w, h)
 	all := strings.Join([]string{header, m.nav(w), rule, body, rule, ansi.Truncate(m.hint(), w, "…"), subtle.Render(pair(foot, help, w))}, "\n")

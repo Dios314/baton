@@ -10,6 +10,7 @@ import (
 )
 
 type Event struct {
+	Images    []Image        `json:"images,omitempty"`
 	ScriptID  string         `json:"script_id,omitempty"`
 	ChatAgent string         `json:"chat_agent,omitempty"`
 	ID        string         `json:"event_id"`
@@ -39,13 +40,19 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	if !identifier.MatchString(e.Thread) || e.Key == "" || e.Source == "" || e.Type == "" || e.Payload == nil {
 		return Entry{}, invalid("thread_id, source, source_event_id, type and payload required")
 	}
+	if len(e.Images) > 0 && (e.Source != "chat" || e.Type != "user.message") {
+		return Entry{}, invalid("images are only allowed on chat messages")
+	}
+	if err := checkEventImages(tx, e.Images); err != nil {
+		return Entry{}, err
+	}
 	prior, err := list[Entry](tx, "event", "AND data->>'source'=? AND data->>'source_event_id'=?", e.Source, e.Key)
 	if err != nil {
 		return Entry{}, err
 	}
 	if len(prior) > 0 {
 		a := prior[0]
-		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
+		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || fingerprint(a.Images) != fingerprint(e.Images) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
 			return Entry{}, ErrConflict
 		}
 		return a, nil
@@ -93,7 +100,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 }
 
 func (s *Store) Enqueue(e Event) (entry Entry, err error) {
-	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" {
+	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" || len(e.Images) > 0 {
 		return entry, invalid("reserved event")
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -149,10 +156,11 @@ func (s *Store) management(developer string) (*Management, error) {
 }
 
 type ChatInput struct {
-	Thread string `json:"thread_id,omitempty"`
-	Key    string `json:"key,omitempty"`
-	Text   string `json:"text"`
-	Agent  string `json:"agent,omitempty"`
+	Images []string `json:"images,omitempty"`
+	Thread string   `json:"thread_id,omitempty"`
+	Key    string   `json:"key,omitempty"`
+	Text   string   `json:"text"`
+	Agent  string   `json:"agent,omitempty"`
 }
 
 // Chat enqueues a project conversation message. The selected provider is
@@ -161,8 +169,23 @@ func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error)
 	if in.Thread == "" {
 		in.Thread = "chat"
 	}
-	if !identifier.MatchString(in.Thread) || strings.TrimSpace(in.Key) == "" || strings.TrimSpace(in.Text) == "" {
-		return entry, invalid("thread_id, key and non-blank text required")
+	if !identifier.MatchString(in.Thread) || strings.TrimSpace(in.Key) == "" || strings.TrimSpace(in.Text) == "" && len(in.Images) == 0 {
+		return entry, invalid("thread_id, key and text or images required")
+	}
+	if len(in.Images) > MaxChatImages {
+		return entry, invalid("at most %d images", MaxChatImages)
+	}
+	ids := make([]string, 0, len(in.Images))
+	seen := map[string]bool{}
+	for _, id := range in.Images {
+		if !validImageID(id) {
+			return entry, invalid("image id")
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
 	}
 	agent := in.Agent
 	if agent == "" {
@@ -181,7 +204,18 @@ func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error)
 		if c.Status == "frozen" {
 			return ErrPaused
 		}
-		entry, e = enqueue(tx, Event{ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message", Payload: map[string]any{"text": in.Text}, ChatAgent: agent}, s.clock())
+		var images []Image
+		for _, id := range ids {
+			img, e := get[Image](tx, "image", id)
+			if e != nil {
+				return e
+			}
+			if _, e = s.imageBytes(img); e != nil {
+				return e
+			}
+			images = append(images, img)
+		}
+		entry, e = enqueue(tx, Event{ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message", Payload: map[string]any{"text": in.Text}, ChatAgent: agent, Images: images}, s.clock())
 		return e
 	})
 	if err == nil {

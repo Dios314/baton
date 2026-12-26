@@ -33,7 +33,9 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 {"thread_id":"chat","key":"quote-1","text":"请派开发任务整理本周报价","agent":"codex"}
 ```
 
-- `text` 不得为空白。线程默认 `chat`。用 `key` 或 HTTP 的 `Idempotency-Key` 标识一次请求，原样重试取得相同事件，换 Agent 或内容须使用新键。
+- 发送图片需要 `GET /health` 返回 `images: true`。以原始文件字节为请求体调用 `POST /projects/{id}/images?name=sample.png`。文件名仅限 URL 编码的基本名。按内容验证 PNG、JPEG、GIF 或 WebP，单张最多 8 MiB、2000 万像素。同项目重复上传相同内容返回首次元数据。上传不增加文本修订号，冻结时禁止写入。
+- 返回 `id`（64 位小写十六进制 SHA-256）、`name`、`mime`、`bytes`、`width`、`height` 和 `path`。将 ID 按顺序放入 Chat 的 `images` 数组，最多 4 个。重复 ID 只保留第一次。图片与事件分步提交，撤销未发出的消息不会删除已经上传的项目图片。查询历史时，事件的 `images` 为完整元数据数组。通用事件接口禁止自行填入图片。
+- `text` 和 `images` 至少提供一项有效内容。线程默认 `chat`。用 `key` 或 HTTP 的 `Idempotency-Key` 标识一次请求，原样重试取得相同事件，换 Agent 或内容须使用新键。
 - `agent` 可省略，默认跟随项目配置。切换到其他执行器时使用宿主为该执行器配置的模型和推理强度，保留项目环境、工作指令、技能和 MCP。项目开发配置保持不变。
 - 成功返回 HTTP 200 和事件回执，包含 `event_id`、`type=user.message`、`source=chat`、`payload.text` 和 `chat_agent`（所选执行器或 `default`）。通用事件接口禁止写入 `chat_agent`。
 - 管理会话的 `context` 与 `.alwayson/turn.json` 提供 `management`。其中 developer 是项目开发执行器，long_work 表示长程能力，recent_work 包含项目最近创建的 8 项任务，目标最多显示 160 个字符。完整信息用工作列表核对。
@@ -159,7 +161,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 
 ## 路由索引
 
-[会话工具接口](#会话工具接口)列出技能、上下文、即时提问、查卡、动作和连接器。下表其余路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode`、`bash`、`chat` 和 `long_work`。
+[会话工具接口](#会话工具接口)列出技能、上下文、即时提问、查卡、动作和连接器。下表其余路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode`、`bash`、`chat`、`images` 和 `long_work`。
 
 | 方法和路径 | 说明 |
 |---|---|
@@ -167,6 +169,9 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 | `GET /status` | 项目版本、活动状态、待处理数、待答数、失败数、下次触发 |
 | `GET /events`、`GET /runs`、`GET /outbox` | 各自最近 100 条，时间倒序 |
 | `POST /events`、`POST /events/{id}/retry` | 接收事件或重试已隔离事件 |
+| `POST /images?name=sample.png` | 上传单张二进制原图，返回元数据 |
+| `GET /images` | 列出本项目图片元数据 |
+| `GET /images/{image_id}` | 返回完整原图及实际 Content-Type |
 | `POST /chat` | 向项目 Chat 线程发送消息，成功返回 `core.Entry` |
 | `GET /events/{id}` | 读取事件状态和最后一次运行的 `last_run_id`，不受列表最近 100 条限制 |
 | `GET /scripts`、`GET /scripts/{name}` | 脚本列表和当前配置，需要宿主开启 Bash |

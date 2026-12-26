@@ -53,6 +53,7 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	Images     []Image           `json:"images,omitempty"`
 	Management *Management       `json:"management,omitempty"`
 	Runtime    *RuntimeReceipt   `json:"runtime,omitempty"`
 	Plan       *SessionPlan      `json:"-"`
@@ -189,6 +190,10 @@ func (s *Store) hydrate(p Project, e Event) (Turn, error) {
 	}
 	turn.Thread.Events = history
 	turn.Files, err = s.Files()
+	if err != nil {
+		return turn, err
+	}
+	turn.Images, err = s.Images()
 	if err != nil {
 		return turn, err
 	}
