@@ -28,7 +28,7 @@ func main() {
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen IP:port (0.0.0.0 for a trusted LAN demo)")
 	data := flag.String("data", "data", "directory containing projects")
-	web := flag.String("web", "web/dist", "compiled console directory, empty for API only")
+	flag.String("web", "", "deprecated, ignored (API only)")
 	longWork := flag.Bool("long-work", false, "enable optional checkpointed work")
 	provider := flag.String("agent", "demo", "default session provider: codex, claude, qodercli, codebuddy, agy or demo")
 	timeout := flag.Duration("session-timeout", 15*time.Minute, "maximum duration of an external CLI session")
@@ -79,7 +79,7 @@ func run() error {
 		return err
 	}
 	defer service.Close()
-	handler := service.Handler(*web)
+	handler := service.Handler("")
 	if *localData != "" {
 		host, err := agent.NewHost("codex", *timeout)
 		if err != nil {

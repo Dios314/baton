@@ -118,3 +118,20 @@ func TestStructuredChoices(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestNoInstanceFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/cli/api/health" {
+			t.Errorf("unexpected request to %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/api/health", http.StatusFound)
+	}))
+	defer server.Close()
+	m := New(server.URL + "/cli").(*model)
+	m.Update(m.refresh()())
+	if m.ready || m.problem == "" {
+		t.Fatal("expected an error on redirect")
+	}
+}

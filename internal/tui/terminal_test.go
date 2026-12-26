@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -35,10 +36,11 @@ func TestTerminal(t *testing.T) {
 		}
 		return string(out)
 	}
-	launch := func(url string) {
-		run("new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "../../bin/baton-tui", "-server", url)
+	launch := func(api string, args ...string) {
+		cmd := []string{"new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "BATON_API=" + api, "../../bin/baton-tui"}
+		run(append(cmd, args...)...)
 	}
-	launch(server.URL)
+	launch(server.URL+"/wrong/api", "-server", server.URL)
 	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
 	wait := func(needle string) {
 		t.Helper()
@@ -65,6 +67,12 @@ func TestTerminal(t *testing.T) {
 	press("d")
 	wait("按 a 回答")
 	press("a")
+	wait("只计货款 8800 元")
+	press("Escape")
+	wait("按 a 回答")
+	press("2")
+	wait("a 或 Enter 回答")
+	press("Enter")
 	wait("只计货款 8800 元")
 	press("Enter")
 	wait("请先选择一项")
@@ -142,10 +150,10 @@ func TestTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	local := httptest.NewServer(cli.Handler(""))
+	local := httptest.NewServer(http.StripPrefix("/cli", cli.Handler("")))
 	defer local.Close()
 	socket = t.TempDir() + "/tmux"
-	launch(local.URL)
+	launch(local.URL + "/cli/api/")
 	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
 	wait("从一个项目开始")
 	press("n")

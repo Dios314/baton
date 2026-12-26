@@ -34,7 +34,8 @@ const helpText = `导航
   i / Enter   在对话中写消息，Enter 发送
   g           切换当前项目的 CLI，影响下一次运行
   d           触发离线报价演示
-  a           回答本线程的问题，或查看待答列表
+  a           在对话中回答本线程的问题
+  2           查看全部问题，选中后按 a 或 Enter 回答
   Space       切换多选项，Enter 确认
   x           关闭选中问题，取消选中跟进或长程任务
   s           暂停或恢复当前项目
@@ -146,7 +147,7 @@ func (m *model) body(w, h int) string {
 		case s.Owner != "":
 			status = aqua.Render("● 执行中")
 		case s.Waiting > 0:
-			status = gold.Render(fmt.Sprintf("● %d 个待答  a 查看", s.Waiting))
+			status = gold.Render(fmt.Sprintf("● %d 个待答  2 查看", s.Waiting))
 		case s.Failed > 0:
 			status = gold.Render("有失败记录  5 查看")
 		}
@@ -220,7 +221,7 @@ func (m *model) hint() string {
 	}
 	switch m.loc.page {
 	case chat:
-		h := aqua.Render("i 写消息") + "   a 回答问题"
+		h := aqua.Render("i 写消息") + "   2 看问题   a 回答"
 		if m.data.model == "demo" {
 			h += "   d 报价演示"
 		} else {
@@ -235,7 +236,7 @@ func (m *model) hint() string {
 	case threads:
 		return "n 新建或打开线程   ↑↓ 选择   Enter 进入"
 	case questions:
-		return "Enter 回答或查看   x 关闭问题"
+		return "a 或 Enter 回答或查看   x 关闭问题"
 	case timers:
 		return "n 添加跟进   Enter 详情   x 取消跟进"
 	case files:
@@ -267,7 +268,7 @@ func (m *model) View() tea.View {
 	} else if !m.ready {
 		link = subtle.Render("连接中")
 	}
-	brand := badge.Render(" Baton 接力 ")
+	brand := badge.Render(" Baton（接力） ")
 	title := strong.Render(one(m.data.status.Title))
 	header := pair(brand+"  "+title, subtle.Render(modelName)+"  "+link, w)
 	rule := line.Render(strings.Repeat("─", w))

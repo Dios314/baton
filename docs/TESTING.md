@@ -1,10 +1,10 @@
 # Baton 验收与边界
 
-`make test` 执行静态分析、Go 功能测试和竞态检查。`make e2e` 构建控制台并启动临时 Go 服务执行 Chromium 脚本。以下默认测试使用隔离目录和本地模拟程序。真实 CLI 验证需要单独设置文末的环境变量，可能消耗额度。
+`make test` 执行静态分析、Go 功能测试和竞态检查。`make e2e` 包含 `cli-e2e`、`recovery-e2e` 和 `tui-e2e`。以下默认测试使用隔离目录和本地模拟程序。真实 CLI 验证需要单独设置文末的环境变量，可能消耗额度。
 
 ## 离线回归
 
-需要 Go 1.25、CGO 编译器及已准备好的依赖。`make cli-e2e` 构建 `batond` 和 `baton`，用 Python 3、Bash、临时目录和模拟执行器运行 `tests/cli_e2e.py` 与 `tests/session_e2e.py`。`make tui-e2e` 额外需要 tmux，启动 `baton-tui`。`make recovery-e2e` 验证长程恢复。浏览器测试另需 Node.js、npm 和 Chromium。
+需要 Go 1.25、CGO 编译器及已准备好的依赖。`make cli-e2e` 构建 `batond` 和 `baton`，用 Python 3、Bash、临时目录和模拟执行器运行 `tests/cli_e2e.py` 与 `tests/session_e2e.py`。`make tui-e2e` 额外需要 tmux，启动 `baton-tui`。`make recovery-e2e` 验证长程恢复。
 
 ### 会话工具验收要点
 
@@ -41,7 +41,7 @@
 | 双入口 | `TestListenNetwork`、`TestDistinctProjectRoots`、`TestLocalAgentsAreSeparate` | 真实 CLI 只接受本机访问，检查来源与 Host，拒绝重叠目录与符号链接别名 |
 | 跨会话交付 | `TestCheckpointQuestionAndModelHandoff` | 使用临时 CLI 脚本，跑完整 HTTP、进程和存储链路。拒绝未达标的草稿，提问后切换 CLI，重开同一目录，核对重复答复、最终 CSV 与文件摘要 |
 | 终端 | `make tui-e2e`、`TestReconnectAndIgnoreOldRead`、`TestAmbiguousRetryRetainsInputKey` | tmux 真实终端运行客户端，创建项目、问答、切换线程、缩至 46 列阅读 CSV、安排和取消提醒、完成两步交付。另测切换 CLI 后手动重试失败事件、重连、过时响应丢弃、原键重试和终端控制字符过滤 |
-| 控制台 | `TestBrowser` | 1280 与 390 像素，建项目、提问、空答校验、刷新恢复、选择货款、暂停恢复、关闭问题、查看记录、切换线程收发消息、核对 CSV 预览和同名更新后的下载内容 |
+| API 与终端入口 | `TestAPIOnly`、`TestServerFromEnv`、`TestNoInstanceFallback`、`make tui-e2e` | 静态路径返回 404，API 可用。核对默认地址、环境变量、显式单入口和拒绝重定向。按 2 查看问题，按 a 或 Enter 回答 |
 
 ## 可选真实 CLI 验证
 
@@ -63,7 +63,7 @@ ALWAYSON_LIVE_RECOVERY=1 \
 ## 范围说明
 
 - 重启、过期和回执丢失测试采用独立临时目录、可控时钟、注入中断记录和模拟服务。未做跨物理机故障或长期负载测试。
-- 本地 UI 的投递凭据代表消息进入项目动态。对外通知渠道需实现支持通知 ID 去重的 `Sink`。外部写工具与用户通知各有独立记录。
+- 本地投递凭据代表消息进入项目动态。对外通知渠道需实现支持通知 ID 去重的 `Sink`。外部写工具与用户通知各有独立记录。
 - 默认会话每次从项目冷启动。大文本按需读取。模型返回格式不匹配、预算耗尽、服务不可用会留下错误记录。查看运行明细后再决定是否重试。
-- 记忆删除移除当前视图和后续上下文，历史文件版本仍可随备份导出。项目只接受自己生成的可信快照。界面依赖项按锁文件安装，Vite 会提示主 JS 包超过 500 kB，当前构建的浏览器路径已实测。
+- 记忆删除移除当前视图和后续上下文，历史文件版本仍可随备份导出。项目只接受自己生成的可信快照。
 - 设计中提及的外部渠道自动重放、通知偏好与静默时段、通用语义评估还需要各自的业务适配。

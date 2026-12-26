@@ -5,12 +5,11 @@ import (
 	"alwayson/internal/core"
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +21,7 @@ func serve(t *testing.T, root string) (string, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(s.Handler("../../web/dist"))
+	server := httptest.NewServer(s.Handler(""))
 	return server.URL, func() { server.Close(); s.Close() }
 }
 func req(t *testing.T, method, url string, body any, want int) []byte {
@@ -169,17 +168,28 @@ func TestControlHTTP(t *testing.T) {
 	req(t, "POST", base+"/resume", nil, 200)
 	idle(t, base, 1)
 }
-func TestBrowser(t *testing.T) {
-	if os.Getenv("ALWAYSON_BROWSER_TEST") != "1" {
-		t.Skip("run make e2e with a Chromium browser")
-	}
-	url, stop := serve(t, t.TempDir())
-	defer stop()
-	cmd := exec.CommandContext(t.Context(), "node", "../../web/tests/e2e.mjs", url)
-	output, err := cmd.CombinedOutput()
-	fmt.Println(string(output))
+
+func TestAPIOnly(t *testing.T) {
+	s, err := New(t.TempDir(), agent.Demo{}, nil, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	defer s.Close()
+	dir := t.TempDir()
+	for _, name := range []string{"index.html", "app.js"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("disabled"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, legacy := range []string{"", dir} {
+		h := s.Handler(legacy)
+		for path, want := range map[string]int{"/": 404, "/index.html": 404, "/app.js": 404, "/assets/app.js": 404, "/api/health": 200, "/api/projects": 200} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+			if w.Code != want {
+				t.Errorf("legacy=%q GET %s: got %d, want %d", legacy, path, w.Code, want)
+			}
+		}
 	}
 }
 

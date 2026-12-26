@@ -65,7 +65,10 @@ func New(server string) tea.Model {
 	input.CharLimit = 16000
 	input.SetVirtualCursor(true)
 	return &model{
-		api: client{strings.TrimRight(server, "/"), &http.Client{Timeout: 5 * time.Second}},
+		api: client{strings.TrimRight(server, "/"), &http.Client{
+			Timeout:       5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}},
 		loc: location{thread: "main"}, width: 80, height: 24,
 		input: input, scroll: viewport.New(),
 	}

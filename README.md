@@ -1,6 +1,6 @@
 # Baton（接力）
 
-Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。命令行、TUI 和 Web 共用 HTTP API。
+Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。交互界面仅使用 Bubble Tea TUI，与命令行共用 HTTP API。服务不再提供浏览器界面。
 
 **版本 0.1.0** · Linux / WSL2 · Go 1.25 + SQLite · Bubble Tea 终端客户端。独立运行，沿用各 CLI 自己的登录状态。
 
@@ -11,8 +11,8 @@ Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接�
 需要 Go 1.25、支持 CGO 的 C 编译器和 Make。先构建服务端、命令行和终端界面。以下示例只在本机运行离线演示。
 
 ```sh
-make server client terminal
-./bin/batond -web="" -data data/demo -long-work
+make all
+./bin/batond -data data/demo -long-work
 # 在另一终端
 export BATON_API=http://127.0.0.1:8787/api
 ./bin/baton health
@@ -20,7 +20,7 @@ export BATON_API=http://127.0.0.1:8787/api
 ./bin/baton-tui
 ```
 
-`baton`、`batond`、`baton-tui` 分别兼容旧命令 `ao`、`alwayson`、`alwayson-tui`。原 Go 包路径、`.alwayson/`、数据目录、快照和 JSON 协议沿用原名。客户端按 `--api`、`BATON_API`、`AO_API`、默认地址的顺序选择服务。TUI 用 `-server` 指定不含 `/api` 的服务地址。
+`baton`、`batond`、`baton-tui` 分别兼容旧命令 `ao`、`alwayson`、`alwayson-tui`。原 Go 包路径、`.alwayson/`、数据目录、快照和 JSON 协议沿用原名。命令行的 `--api` 和 TUI 的 `-server` 各自优先，其次依次读取 `BATON_API`、`AO_API`。环境变量填写完整 API 地址，TUI 自动去掉末尾的 `/api`。
 
 ### 使用本机执行器
 
@@ -28,9 +28,9 @@ export BATON_API=http://127.0.0.1:8787/api
 
 ```sh
 # 终端一，默认监听 127.0.0.1:8787，按需更换默认 CLI
-./bin/batond -web="" -agent codex -data data/agents -long-work
+./bin/batond -agent codex -data data/agents -long-work
 
-# 终端二，连接根路径的后端
+# 终端二，连接单入口后端
 export BATON_API=http://127.0.0.1:8787/api
 ./bin/baton agents
 ./bin/baton-tui
@@ -46,7 +46,9 @@ export BATON_API=http://127.0.0.1:8787/cli/api
 ./bin/baton agents
 ```
 
-双入口模式下，`baton` 默认连接 `http://127.0.0.1:8787/cli/api`，`make cli-tui` 连接同一后端，只接受回环来源与本机 Host。单入口服务使用 `BATON_API=http://127.0.0.1:8787/api`。`make tui` 连接根路径的离线演示，原有示例保留在 `data/preview`。Web 演示需要先运行 `make web`。允许访问该端口的设备都能读写演示数据，限可信网络使用，勿转发本机 CLI 入口。
+默认情况下，`baton` 连接 `http://127.0.0.1:8787/cli/api`，`baton-tui`、`make tui` 和 `make cli-tui` 连接同一真实入口 `http://127.0.0.1:8787/cli`。该入口只接受回环来源与本机 Host。访问单入口服务或双入口中的离线演示时，设置 `BATON_API=http://127.0.0.1:8787/api`，或运行 `./bin/baton-tui -server http://127.0.0.1:8787`。连接失败只重试所选入口。
+
+允许访问该端口的设备都能读写演示数据，限可信网络使用，勿转发本机 CLI 入口。
 
 ### 从命令行执行 Bash
 
@@ -81,7 +83,7 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 | `g` | 切换当前项目的 CLI。等待答复时也可切换，执行中禁止切换 |
 | `1`、`i` | 回到对话、输入消息，Enter 发送，Esc 取消 |
 | `d`、`a` | 在对话中触发离线报价、回答问题。方向键选择，空格切换多选，Enter 确认 |
-| `2`、`3` | 查看所有问题、定时跟进。跟进页按 `n` 安排新提醒，如 `15m` |
+| `2`、`3` | 查看所有问题、定时跟进。问题页按 `a` 或 Enter 回答选中问题。跟进页按 `n` 安排新提醒，如 `15m` |
 | `4`、`5`、`6` | 打开文件、执行记录、长程任务。Enter 查看详情，Esc 返回 |
 | `s`、`x` | 暂停或恢复项目，关闭选中问题或取消选中跟进、任务。需确认 |
 | `y` | 在运行记录或长程任务中，核实外部操作后确认重试失败事件 |
@@ -93,26 +95,21 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 
 | 目标 | 命令 |
 |---|---|
-| 构建后端、命令行和终端 | `make server client terminal` |
+| 构建后端、命令行和终端 | `make all` |
 | 命令行与脚本回归 | `make cli-e2e`，需要 Python 3 和 Bash，使用临时后端和模拟 Codex |
 | 终端交互回归 | `make tui-e2e`，需要 tmux，使用临时项目 |
-| 可选 Web 控制台 | `make run` 后打开 [本地控制台](http://127.0.0.1:8787)。构建 Web 需要 Node.js 24 与 npm |
+| 构建并启动 API 服务 | `make run` |
 | 指定数据目录和端口 | `./bin/batond -data ./data -addr 127.0.0.1:8787` |
 | 开启可选长程执行 | `./bin/batond -long-work` |
-| 开发前端 | 启动后端后执行 `npm --prefix web ci` 和 `npm --prefix web run dev` |
 | 静态分析与竞态检查 | `make test` |
 | 长程恢复回归 | `make recovery-e2e`，Python 3 标准库和模拟 CLI，使用临时端口与数据目录 |
-| 浏览器回归 | `CHROMIUM_PATH=/path/to/chromium make e2e`，临时服务会自行关闭 |
+| 全部端到端回归 | `make e2e` 依次覆盖命令行、恢复和终端交互 |
 
-省略 `-agent` 时根路径使用离线演示器，可回显消息、处理示例报价、触发提醒和演示分段执行。离线长程示例会写入 `DEMO_COMPLETE`。
+省略 `-agent` 时 `/api` 使用离线演示器，可回显消息、处理示例报价、触发提醒和演示分段执行。离线长程示例会写入 `DEMO_COMPLETE`。
 
-## Web 控制台演练
+## 终端演练
 
-1. 新建项目，填写名称和目标。在「收件箱」输入框下方选择「报价演示」，系统收到模拟 T42 报价，生成问题卡。本轮运行随即结束。
-2. 在左侧「对话线程」旁点加号，新建一个线程发送消息。手机上先打开左上角菜单。可停止服务，再用相同数据目录重启。主线程里的问题仍然可见。
-3. 回到主线程，选择「只计货款 8800 元」并提交。含运费 9150 元是推荐选项，系统不会自动采用。
-4. 在回复中预览并下载 `comparison.csv`，比较金额为 8800 元。点文件名查看完整内容，最后一列是答复 ID。再次报价会更新同名文件，只有生成当前版本的回复显示文件卡。「执行记录」可以追溯事件和处理结果。
-5. 可在「定时器」添加跟进，或在等待回答时暂停、导出、停止旧实例。用另一个数据目录启动后导入，核实旧实例已停止再接管。
+连接离线演示，按 `n` 新建项目，按 `d` 触发报价。按 `2` 查看问题，用 `a` 或 Enter 打开答题表单。选择「只计货款 8800 元」后按 Enter 确认。按 `4` 选中 `artifacts/comparison.csv`，按 Enter 预览结果。
 
 ## 把 baton 用作 Agent 工具
 
@@ -124,7 +121,7 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 "$BATON_CLI_PATH" question ask --title '按什么周期汇总？' --option '按周' --option '按月'
 ```
 
-提问立即提交当前材料和问题卡，随后退出。用户可以在 Web、TUI 或另一终端用 `baton question get`、`baton question answer` 查看并回答。普通任务在同一线程收到 `question.answered`，由当时选定的 CLI 开新会话按实际答复接续。等待期间可重启服务或切换执行器。
+提问立即提交当前材料和问题卡，随后退出。用户可以在 TUI 中回答，也可以用 `baton question get`、`baton question answer` 查看并回答。普通任务在同一线程收到 `question.answered`，由当时选定的 CLI 开新会话按实际答复接续。等待期间可重启服务或切换执行器。
 
 普通任务可直接回复，或用 `baton message send` 提交项目内部消息、`baton run silent` 静默提交。分段工作用 `baton work checkpoint` 和 `baton work complete`。收尾命令成功后立即退出，不再提交。Outbox 的本地回执只表示消息进入项目动态。外部写入需另行授权并核对连接器回执。详见[会话命令与注入变量](docs/CLI.md#agent-会话工具)和[会话结果协议](docs/API.md#会话结果协议)。
 
@@ -161,7 +158,6 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 | `internal/core/work.go` | 默认关闭的长程工作扩展 |
 | `internal/agent` | 本机 CLI 适配、项目材料交接、结果解析、可选 HTTP 连接器与离线演示 |
 | `internal/httpapi` | 多项目宿主、HTTP 路由及测试 |
-| `web` | React、Ant Design、Ant Design X、TanStack Query、Papa Parse、Vite 与浏览器测试 |
 
 [原设计和验收编号](docs/design/DESIGN.zh-CN.md) · [HTTP 使用与迁移](docs/API.md) · [验收覆盖及边界](docs/TESTING.md)
 

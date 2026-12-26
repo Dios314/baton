@@ -53,7 +53,9 @@ func write(w http.ResponseWriter, v any, err error) {
 	}
 	json.NewEncoder(w).Encode(v)
 }
-func (s *Service) Handler(webDir string) http.Handler {
+
+// Handler serves only the API. The former static directory argument is ignored for compatibility.
+func (s *Service) Handler(_ string) http.Handler {
 	api := http.NewServeMux()
 	shell, capable := s.agent.(core.ScriptHost)
 	bash := capable && shell.BashAvailable()
@@ -359,9 +361,6 @@ func (s *Service) Handler(webDir string) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", api))
-	if webDir != "" {
-		mux.Handle("/", http.FileServer(http.Dir(webDir)))
-	}
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := int64(4 << 20)
 		if strings.HasSuffix(r.URL.Path, "/imports") {
