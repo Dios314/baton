@@ -1,0 +1,47 @@
+{
+  "format_version": 1,
+  "project_id": "prj-quote",
+  "revision": 12,
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 546,
+      "sha256": "f5d39574211f3014735d5fb3a1ad735eb11f34aeb84db760314f6f5da1bab742"
+    },
+    {
+      "path": "artifacts/calculation.json",
+      "bytes": 201,
+      "sha256": "667bb15776d58b1d67b3dec3e0af8dc56774ae7c50a03454226c1ec42bfaaba8"
+    },
+    {
+      "path": "goal.md",
+      "bytes": 409,
+      "sha256": "79ebbb7809225b3f4691d44eba7cba02813c0228fe7123bc4014e58addeafd2e"
+    },
+    {
+      "path": "inputs/quote.txt",
+      "bytes": 193,
+      "sha256": "87f92be77226f846d506a3b7022ce42893c881263cbe09161dca24eab2b592c2"
+    },
+    {
+      "path": "memory/index.md",
+      "bytes": 400,
+      "sha256": "f15d430b6639a155a3147e4adece34eac104531aebe807f43d759bee2d5c9a73"
+    },
+    {
+      "path": "project.json",
+      "bytes": 298,
+      "sha256": "a1d0ab352f8977a697bce2c2286594834cd8a50a7ad0ee7d9095d8fe38608246"
+    },
+    {
+      "path": "state/snapshot.json",
+      "bytes": 2408,
+      "sha256": "954cdd103f9a8c49e27670a13435fb2ae0abdd969dc5e74c9277f9aa9d5905f1"
+    },
+    {
+      "path": "work/quote-42.json",
+      "bytes": 637,
+      "sha256": "79909e89ad021cc0ad6b60ecdbab725ac790f338683b6a574291867ff357e4e3"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "document_id": "Q42-1",
+  "currency": "CNY",
+  "unit": "yuan",
+  "quantity": 100,
+  "price_per_unit": 88,
+  "shipping": 350,
+  "goods": 8800,
+  "landed": 9150,
+  "source_ref": "inputs/quote.txt"
+}

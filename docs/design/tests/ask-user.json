@@ -1,0 +1,31 @@
+{
+  "tool": "ask_user",
+  "input": {
+    "key": "quote-42/basis/v1",
+    "context": "货款 8800 元，运费 350 元，两种口径相差 350 元。",
+    "questions": [
+      {
+        "id": "basis",
+        "type": "single",
+        "required": true,
+        "title": "对照表采用哪种报价口径？",
+        "options": [
+          {
+            "id": "landed",
+            "label": "含运费 9150 元",
+            "recommended": true
+          },
+          {
+            "id": "goods",
+            "label": "只计货款 8800 元"
+          }
+        ],
+        "allow_other": true
+      }
+    ],
+    "resume": {
+      "work_ref": "work/quote-42.json",
+      "step": "write_table"
+    }
+  }
+}

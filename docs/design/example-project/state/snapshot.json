@@ -1,0 +1,104 @@
+{
+  "format_version": 1,
+  "project_id": "prj-quote",
+  "revision": 12,
+  "export_mode": "simulation",
+  "as_of": "2026-12-26T15:45:00+08:00",
+  "inbox": [],
+  "receipts": [
+    {
+      "event_id": "ev-099",
+      "source": "local-ui",
+      "source_event_id": "msg-401",
+      "status": "consumed"
+    },
+    {
+      "event_id": "ev-100",
+      "source": "mail-main",
+      "source_event_id": "delivery-805",
+      "status": "consumed"
+    }
+  ],
+  "threads": [
+    {
+      "thread_id": "quote-42",
+      "work_ref": "work/quote-42.json",
+      "state": "waiting_human"
+    }
+  ],
+  "timers": [
+    {
+      "timer_id": "tm-16",
+      "version": 2,
+      "kind": "follow_up",
+      "thread_id": "quote-42",
+      "scheduled_at": "2026-12-26T16:00:00+08:00",
+      "condition": "原始报价尚未到达",
+      "state": "cancelled",
+      "cancelled_by": "ev-100"
+    }
+  ],
+  "questions": [
+    {
+      "question_id": "q-17",
+      "question_rev": 1,
+      "thread_id": "quote-42",
+      "work_rev": 3,
+      "input_rev": "Q42-1",
+      "asked_at": "2026-12-26T15:41:00+08:00",
+      "state": "open",
+      "request": {
+        "key": "quote-42/basis/v1",
+        "context": "货款 8800 元，运费 350 元，两种口径相差 350 元。",
+        "questions": [
+          {
+            "id": "basis",
+            "type": "single",
+            "required": true,
+            "title": "对照表采用哪种报价口径？",
+            "options": [
+              {
+                "id": "landed",
+                "label": "含运费 9150 元",
+                "recommended": true
+              },
+              {
+                "id": "goods",
+                "label": "只计货款 8800 元"
+              }
+            ],
+            "allow_other": true
+          }
+        ],
+        "resume": {
+          "work_ref": "work/quote-42.json",
+          "step": "write_table"
+        }
+      },
+      "reply_to": "msg-401"
+    }
+  ],
+  "operations": [],
+  "outbox": [
+    {
+      "notification_id": "n-17",
+      "kind": "question",
+      "ref": "q-17",
+      "thread_id": "quote-42",
+      "dedupe_key": "prj-quote/owner/ui/q-17/v1",
+      "status": "delivered",
+      "receipt": "ui-17",
+      "at": "2026-12-26T15:41:00+08:00"
+    }
+  ],
+  "bindings": [
+    {
+      "channel": "mail-main",
+      "external_thread": "mail-t42",
+      "thread_id": "quote-42"
+    }
+  ],
+  "unresolved": [
+    "q-17"
+  ]
+}

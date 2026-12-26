@@ -1,0 +1,13 @@
+{
+  "event_id": "ev-101",
+  "project_id": "prj-quote",
+  "thread_id": "quote-42",
+  "source": "scheduler",
+  "source_event_id": "tm-16/v1/2026-12-26T16:00:00+08:00",
+  "type": "timer.due",
+  "occurred_at": "2026-12-26T16:00:00+08:00",
+  "payload": {
+    "timer_id": "tm-16",
+    "version": 1
+  }
+}

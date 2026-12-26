@@ -1,0 +1,21 @@
+{
+  "thread_id": "quote-42",
+  "work_rev": 3,
+  "state": "waiting_human",
+  "request_ref": "goal.md",
+  "input_rev": "Q42-1",
+  "completed": [
+    "收到有效报价，已取消 tm-16。",
+    "核对货款和运费，计算两种口径。",
+    "已投递问题 q-17。"
+  ],
+  "failed_attempts": [],
+  "evidence": [
+    "inputs/quote.txt",
+    "artifacts/calculation.json"
+  ],
+  "open_question": "q-17",
+  "resume_step": "write_table",
+  "next": "对照 q-17 的实际答案和报价版本选择金额。若用户补充了新的口径，先核清含义。写入 CSV 后通知一次。",
+  "deliverable": "artifacts/comparison.csv"
+}

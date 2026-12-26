@@ -1,0 +1,12 @@
+{
+  "event_id": "ev-100",
+  "project_id": "prj-quote",
+  "thread_id": "quote-42",
+  "source": "mail-main",
+  "source_event_id": "delivery-805",
+  "type": "mail.received",
+  "occurred_at": "2026-12-26T15:40:00+08:00",
+  "payload": {
+    "source_ref": "inputs/quote.txt"
+  }
+}

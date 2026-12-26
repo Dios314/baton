@@ -1,0 +1,12 @@
+{
+  "event_id": "ev-099",
+  "project_id": "prj-quote",
+  "thread_id": "quote-42",
+  "source": "local-ui",
+  "source_event_id": "msg-401",
+  "type": "user.message",
+  "occurred_at": "2026-12-26T09:00:00+08:00",
+  "payload": {
+    "source_ref": "goal.md"
+  }
+}

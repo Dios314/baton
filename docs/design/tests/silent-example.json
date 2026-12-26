@@ -1,0 +1,12 @@
+{
+  "outcome": "silent",
+  "changes": [],
+  "timers": [
+    {
+      "op": "set_once",
+      "key": "check-source",
+      "due_at": "2026-12-26T16:10:00+08:00",
+      "instruction": "再次核对来源，仍不可读则报告"
+    }
+  ]
+}

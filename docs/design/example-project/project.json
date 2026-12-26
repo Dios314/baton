@@ -1,0 +1,15 @@
+{
+  "project_id": "prj-quote",
+  "format_version": 1,
+  "revision": 12,
+  "title": "T42 供应商报价核对",
+  "timezone": "Asia/Shanghai",
+  "mode": "privileged",
+  "read_order": [
+    "AGENTS.md",
+    "goal.md",
+    "memory/index.md",
+    "work/quote-42.json",
+    "state/snapshot.json"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "events": [
+    "ev-101",
+    "ev-102",
+    "ev-102"
+  ],
+  "effective_answers": 1,
+  "resumed_runs": 1,
+  "reminders_sent": 0,
+  "questions_resent": 0,
+  "new_notifications": 1,
+  "output": "artifacts/comparison.csv",
+  "basis": "goods",
+  "amount": 8800,
+  "expected": "expected.csv"
+}

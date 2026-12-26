@@ -1,0 +1,22 @@
+{
+  "event_id": "ev-102",
+  "project_id": "prj-quote",
+  "thread_id": "quote-42",
+  "source": "question-service",
+  "source_event_id": "q-17/v1/answered",
+  "type": "question.answered",
+  "occurred_at": "2026-12-26T16:10:00+08:00",
+  "payload": {
+    "answer_id": "ans-17",
+    "question_id": "q-17",
+    "question_rev": 1,
+    "answers": [
+      {
+        "id": "basis",
+        "selected": [
+          "goods"
+        ]
+      }
+    ]
+  }
+}
