@@ -35,6 +35,22 @@ baton api GET '/projects/report/questions?state=open'
 
 按 `2` 查看问题，选中后按 `a` 或 Enter 回答。对话中按 `a` 可直接回答本线程问题，按 `?` 查看帮助。
 
+## Agent First Chat
+
+用 `c` 进入项目的 `#chat` 线程，按 `g` 选择管理 Agent，按 `i` 或 Enter 输入，Enter 发送，`a` 回答问题，Esc 退出输入或返回。CLI 对应操作如下。
+
+```sh
+baton chat send report --text '目前有哪些工作待验收？'
+baton chat send report --text '请派开发任务整理本周报价' --agent codex --thread chat --key quote-1
+baton chat history report --thread chat
+baton work list report
+```
+
+- `chat send [PROJECT]` 接受 `--text TEXT` 或 `--file FILE`，用 `--file -` 读取标准输入。可指定 `--thread`、`--agent`、`--key`。线程默认 `chat`。不传执行器时使用项目配置。重试同一请求请指定相同的键，省略时 CLI 每次生成新键。
+- 发送后返回事件回执。用 `chat history [PROJECT] [--thread NAME]` 查看最近事件、回复和问题。人工答复后由原管理 Agent 接手。按 `6` 或用 `work list PROJECT` 查看任务。
+- `work dispatch [PROJECT] --goal TEXT --output artifacts/FILE --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 把工作交给项目开发配置。项目会话内可省略项目，默认当前线程和按事件派生的任务 ID。外部调用默认线程为 `chat`，未指定 ID 时生成新 ID。多项任务分别指定稳定 ID，重复使用相同 ID 时参数须一致。
+- 派工成功表示已入队。项目内串行执行，当前会话提交后开发会话才能启动。不要在当前会话等待同项目的任务。
+
 ## 项目与执行器
 
 ```sh
@@ -229,11 +245,14 @@ baton timer cancel report morning --version 2
 
 ```sh
 baton work create report '{"work_id":"summary","thread_id":"main","goal":"整理报告","output":"artifacts/report.md","must_contain":"汇总","max_steps":4}'
+baton work dispatch report --goal '整理报告' --output artifacts/report.md --contains '汇总' --steps 4
 baton work list report
 baton work cancel report summary
 baton outbox list report
 baton operation list report
 ```
+
+`work dispatch [PROJECT] --goal TEXT --output artifacts/xxx.md --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 在当前项目、当前线程创建异步任务，由项目当前开发配置执行，不在同项目阻塞等待。Chat Agent 用它派工，并在回执中报告任务 ID 和交付路径。
 
 `outbox list` 查看内部消息、问题和提醒，`local/` 回执只说明进入项目动态。经授权且宿主已配置 HTTP 连接器时，普通或分段会话可用 `baton operation execute report-v1 '{"report":"daily"}'`。参数须为双方约定的 JSON 对象。同项目、同线程以业务键去重，复用键时参数也须一致。该操作立即执行，不随本轮材料提交失败而撤销。
 

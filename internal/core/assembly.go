@@ -15,6 +15,7 @@ import (
 // SessionPlan is a snapshot taken by claimFor, never serialized. No new
 // configuration can race the lookup of the program or its arguments.
 type SessionPlan struct {
+	projectAgent string // configured developer before any per-chat override
 	Profile      string
 	Agent        AgentInfo
 	Env          map[string]string
@@ -211,7 +212,40 @@ func (s *Store) RuntimeView(kind, profile, fallback string, choices []AgentInfo)
 	return
 }
 
-func (r *Run) selectRuntime(tx *sql.Tx, choices []AgentInfo) error {
+func chatProvider(choices []AgentInfo, name string) (AgentInfo, error) {
+	for _, provider := range choices {
+		if provider.Name == name {
+			if !provider.Available {
+				return AgentInfo{}, fmt.Errorf("%w: %s is not installed", ErrUnavailable, name)
+			}
+			return provider, nil
+		}
+	}
+	return AgentInfo{}, invalid("unknown chat agent")
+}
+
+// planForAgent resolves chat selection. "default" (or the same provider as
+// the project plan) keeps the profile's model and effort. A different provider
+// uses the host's model and effort for that installed CLI while retaining the
+// project environment, skills, MCP servers and instructions.
+func (c RuntimeConfig) planForAgent(profile, fallback, chat string, choices []AgentInfo) (SessionPlan, error) {
+	follow := c.plan(profile, fallback, choices)
+	follow.projectAgent = follow.Agent.Name
+	if chat == "" || chat == "default" {
+		return follow, nil
+	}
+	chosen, err := chatProvider(choices, chat)
+	if err != nil {
+		return SessionPlan{}, err
+	}
+	if chat == follow.Agent.Name {
+		return follow, nil
+	}
+	follow.Agent = chosen
+	return follow, nil
+}
+
+func (r *Run) selectRuntime(tx *sql.Tx, choices []AgentInfo, chat string) error {
 	if r.Phase == ExecuteScript || choices == nil {
 		return nil
 	}
@@ -219,7 +253,10 @@ func (r *Run) selectRuntime(tx *sql.Tx, choices []AgentInfo) error {
 	if err != nil {
 		return err
 	}
-	plan := cfg.plan(cfg.Active, r.Agent, choices)
+	plan, err := cfg.planForAgent(cfg.Active, r.Agent, chat, choices)
+	if err != nil {
+		return err
+	}
 	r.Agent, r.Model, r.Effort = plan.Agent.Name, plan.Agent.Model, plan.Agent.Effort
 	if r.Model == "" {
 		r.Model = r.Agent

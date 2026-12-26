@@ -15,6 +15,10 @@ const toolPrompt = `你正在 Baton（接力）项目中工作。本轮只处理
 缺业务决定时用 "$BATON_CLI_PATH" question ask --title "具体问题" 发起提问，禁止代选或等待。ask_user 表示调用这一命令。工作检查点和交付使用本 Skill 中的命令。成功提交后立即结束会话，不做第二次提交。普通任务也可直接回复。不要在后台继续执行。
 `
 
+const chatAgentPrompt = `
+当前是 Agent First Chat 管理会话，复用宿主 CLI、env、Skill 和 MCP。普通聊天直接回应，不为闲聊派工。需求明确授权开发或执行时，首先看当前项目和工作清单，按意图真正用 "$BATON_CLI_PATH" work dispatch、已发布脚本或定时器异步派工，用回执报告任务 ID 和交付路径，不在本会话代做，不操作其他项目，不得阻塞等待、编造完成或递归派工。业务不明确时用 "$BATON_CLI_PATH" question ask。
+`
+
 var ErrNoClient = errors.New("baton or ao CLI unavailable: run make client or set ALWAYSON_AO_BIN to its absolute path")
 
 // Prefer the client shipped alongside this daemon to an unrelated PATH version.

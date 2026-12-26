@@ -69,7 +69,11 @@ const (
 	work
 	projects
 	threads
+	chatView
 )
+
+// chatThread is the fixed project thread shown by the Agent Chat view.
+const chatThread = "chat"
 
 type location struct {
 	project, thread string
@@ -90,6 +94,7 @@ type snapshot struct {
 	model     string
 	agents    []core.AgentInfo
 	longWork  bool
+	chat      bool
 	goal      string
 	thread    core.Thread
 	names     []string
@@ -111,12 +116,14 @@ func (c client) read(loc location) (snapshot, error) {
 		Model    string
 		Agents   []core.AgentInfo
 		LongWork *bool `json:"long_work"`
+		Chat     bool  `json:"chat"`
 	}
 	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
 		return s, err
 	}
 	s.model = health.Model
 	s.agents = health.Agents
+	s.chat = health.Chat
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
@@ -144,7 +151,13 @@ func (c client) read(loc location) (snapshot, error) {
 	get := func(path string, v any) error { return c.do(ctx, "GET", loc.path(path), nil, v) }
 	var err error
 	switch loc.page {
-	case chat:
+	case chat, chatView:
+		if loc.page == chatView {
+			if !s.chat {
+				return s, nil
+			}
+			loc.thread = chatThread
+		}
 		if err = get("threads/"+url.PathEscape(loc.thread), &s.thread); err != nil {
 			return s, err
 		}
@@ -153,7 +166,23 @@ func (c client) read(loc location) (snapshot, error) {
 			return s, err
 		}
 		s.goal = goal.Content
-		err = get("files", &s.docs)
+		if err = get("files", &s.docs); err != nil {
+			return s, err
+		}
+		if loc.page == chatView && s.longWork {
+			var works []core.Work
+			if err = get("work", &works); err != nil {
+				return s, err
+			}
+			for _, w := range works {
+				if w.Thread == loc.thread {
+					s.works = append(s.works, w)
+					if len(s.works) == 3 {
+						break
+					}
+				}
+			}
+		}
 	case threads:
 		var entries []core.Entry
 		if err = get("events", &entries); err != nil {

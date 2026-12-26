@@ -303,7 +303,7 @@ func (s *Store) PostQuestion(in QuestionInput) (Question, error) {
 		} else if err != nil {
 			return err
 		}
-		q, err = createQuestion(tx, in.Thread, in.Ask, s.clock())
+		q, err = createQuestion(tx, in.Thread, in.Ask, s.clock(), "")
 		return err
 	})
 	if err == nil {

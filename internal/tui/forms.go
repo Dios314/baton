@@ -63,6 +63,9 @@ func (m *model) createProject() tea.Cmd {
 func (m *model) newThread() tea.Cmd {
 	var name string
 	return m.dialog([]*huh.Group{huh.NewGroup(field("线程名", &name).Validate(validID).Placeholder("如 follow-up")).Title("新建或打开线程")}, func() tea.Cmd {
+		if name == chatThread && m.data.chat {
+			return m.openChat()
+		}
 		return m.navigate(m.chatAt(name))
 	})
 }
@@ -211,7 +214,49 @@ func (m *model) answer(q core.Question) tea.Cmd {
 				reply.Choices = append(reply.Choices, c)
 			}
 		}
-		return m.post("questions/"+q.ID+"/answer", reply, m.chatAt(q.Thread), "答复已提交")
+		return m.post("questions/"+q.ID+"/answer", reply, m.answerNext(q.Thread), "答复已提交")
+	})
+}
+
+// selectChatAgent changes only this project's Chat view selection. It never
+// writes the project agent setting; an empty value follows project config.
+func (m *model) selectChatAgent() tea.Cmd {
+	options := []huh.Option[string]{}
+	follow := "跟随项目配置"
+	if m.data.model != "" {
+		follow += "（" + one(m.data.model) + "）"
+	}
+	options = append(options, huh.NewOption(follow, ""))
+	current := m.chatAgents[m.loc.project]
+	known := map[string]bool{"": true}
+	for _, a := range m.data.agents {
+		if !a.Available {
+			continue
+		}
+		label := a.Name
+		if a.Model != "" {
+			label += "  · " + one(a.Model)
+		}
+		options = append(options, huh.NewOption(label, a.Name))
+		known[a.Name] = true
+	}
+	if !known[current] {
+		current = ""
+	}
+	sel := huh.NewSelect[string]().Title("选择 Chat Agent").Description("只在本项目的 Chat 视图生效，不修改项目配置。").Options(options...).Value(&current)
+	return m.dialog([]*huh.Group{huh.NewGroup(sel)}, func() tea.Cmd {
+		if m.chatAgents == nil {
+			m.chatAgents = map[string]string{}
+		}
+		if current == "" {
+			delete(m.chatAgents, m.loc.project)
+			m.notice = "Chat 将跟随项目配置"
+		} else {
+			m.chatAgents[m.loc.project] = current
+			m.notice = "Chat Agent 已切换为 " + current
+		}
+		m.layout(false)
+		return nil
 	})
 }
 

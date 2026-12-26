@@ -53,6 +53,7 @@ type Receipt struct {
 type Question struct {
 	ScriptEvent   string           `json:"script_event_id,omitempty"`
 	ScriptVersion int64            `json:"script_version,omitempty"`
+	ChatAgent     string           `json:"chat_agent,omitempty"`
 	WorkID        string           `json:"work_id,omitempty"`
 	ID            string           `json:"question_id"`
 	Thread        string           `json:"thread_id"`
@@ -206,11 +207,11 @@ func priorQuestion(tx *sql.Tx, thread string, a Ask) (Question, error) {
 }
 
 // Both callers validate before staging the resume document.
-func createQuestion(tx *sql.Tx, thread string, a Ask, now time.Time) (Question, error) {
+func createQuestion(tx *sql.Tx, thread string, a Ask, now time.Time, chatAgent string) (Question, error) {
 	if a.Expires != nil && !a.Expires.After(now) {
 		return Question{}, invalid("question expired")
 	}
-	q := Question{ID: ID("q"), Rev: 1, Thread: thread, State: "open", Asked: now, Request: a, Refs: map[string]int64{}}
+	q := Question{ID: ID("q"), Rev: 1, Thread: thread, ChatAgent: chatAgent, State: "open", Asked: now, Request: a, Refs: map[string]int64{}}
 	for _, path := range append([]string{a.Resume.Work, "goal.md"}, a.Attachments...) {
 		d, err := get[Document](tx, "doc", path)
 		if err != nil {
@@ -288,7 +289,7 @@ func (s *Store) Answer(id string, a Answer) (reply Receipt, err error) {
 		if e = saveQuestion(tx, q); e != nil {
 			return e
 		}
-		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
+		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", ChatAgent: q.ChatAgent, Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
 		if e == nil && q.ScriptEvent != "" {
 			// saveQuestion already woke the script's original event.
 			entry.State = "consumed"

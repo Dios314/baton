@@ -11,6 +11,7 @@ import (
 
 type Event struct {
 	ScriptID  string         `json:"script_id,omitempty"`
+	ChatAgent string         `json:"chat_agent,omitempty"`
 	ID        string         `json:"event_id"`
 	ProjectID string         `json:"project_id"`
 	Thread    string         `json:"thread_id"`
@@ -44,7 +45,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	}
 	if len(prior) > 0 {
 		a := prior[0]
-		if a.ScriptID != e.ScriptID || a.Type != e.Type || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
+		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
 			return Entry{}, ErrConflict
 		}
 		return a, nil
@@ -92,7 +93,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 }
 
 func (s *Store) Enqueue(e Event) (entry Entry, err error) {
-	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" {
+	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" {
 		return entry, invalid("reserved event")
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -114,6 +115,99 @@ func (s *Store) Enqueue(e Event) (entry Entry, err error) {
 		s.signal()
 	}
 	return
+}
+
+// Management is a bounded project overview for the manager. The complete
+// ledger remains available via work list. Worker turns do not carry this view.
+type Management struct {
+	Developer string      `json:"developer"`
+	LongWork  bool        `json:"long_work"`
+	Recent    []WorkBrief `json:"recent_work"`
+}
+
+type WorkBrief struct {
+	ID       string `json:"work_id"`
+	Thread   string `json:"thread_id"`
+	State    string `json:"state"`
+	Goal     string `json:"goal"`
+	Output   string `json:"output"`
+	Version  int    `json:"version"`
+	MaxSteps int    `json:"max_steps"`
+}
+
+func (s *Store) management(developer string) (*Management, error) {
+	recent, err := list[WorkBrief](s.db, "work", "ORDER BY seq DESC LIMIT 8")
+	if err != nil {
+		return nil, err
+	}
+	for i := range recent {
+		if goal := []rune(recent[i].Goal); len(goal) > 160 {
+			recent[i].Goal = string(goal[:160]) + "…"
+		}
+	}
+	return &Management{Developer: developer, LongWork: s.workEnabled.Load(), Recent: recent}, nil
+}
+
+type ChatInput struct {
+	Thread string `json:"thread_id,omitempty"`
+	Key    string `json:"key,omitempty"`
+	Text   string `json:"text"`
+	Agent  string `json:"agent,omitempty"`
+}
+
+// Chat enqueues a project conversation message. The selected provider is
+// validated against the host's installed list; "default" follows the project.
+func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error) {
+	if in.Thread == "" {
+		in.Thread = "chat"
+	}
+	if !identifier.MatchString(in.Thread) || strings.TrimSpace(in.Key) == "" || strings.TrimSpace(in.Text) == "" {
+		return entry, invalid("thread_id, key and non-blank text required")
+	}
+	agent := in.Agent
+	if agent == "" {
+		agent = "default"
+	}
+	if agent != "default" {
+		if _, e := chatProvider(choices, agent); e != nil {
+			return entry, e
+		}
+	}
+	err = s.transaction(func(tx *sql.Tx) error {
+		c, e := control(tx)
+		if e != nil {
+			return e
+		}
+		if c.Status == "frozen" {
+			return ErrPaused
+		}
+		entry, e = enqueue(tx, Event{ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message", Payload: map[string]any{"text": in.Text}, ChatAgent: agent}, s.clock())
+		return e
+	})
+	if err == nil {
+		s.signal()
+	}
+	return
+}
+
+// chatChoice returns the per-run provider chosen by a chat message or by the
+// answer to a question originally asked in chat. Scripts, work.continue and
+// ordinary events never apply this override.
+func chatChoice(e Entry) string {
+	if e.ScriptID != "" {
+		return ""
+	}
+	switch e.Type {
+	case "user.message":
+		if e.Source == "chat" && e.ChatAgent != "" {
+			return e.ChatAgent
+		}
+	case "question.answered":
+		if e.Source == "question-service" && e.ChatAgent != "" {
+			return e.ChatAgent
+		}
+	}
+	return ""
 }
 
 func (s *Store) Retry(id string) error {

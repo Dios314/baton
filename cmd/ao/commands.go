@@ -101,7 +101,12 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   run draft PROJECT RUN_ID PATH                  读取草稿
   work list PROJECT                              查看长程工作
   work create PROJECT JSON                       创建长程工作
+  work dispatch [PROJECT] --goal TEXT --output artifacts/FILE --contains TEXT
+      [--steps 4] [--id ID] [--thread NAME]      创建异步分段任务（不等待，默认当前同项目线程或 chat）
   work cancel PROJECT WORK_ID                    取消长程工作
+  chat send [PROJECT] (--text TEXT | --file FILE) [--agent NAME] [--thread NAME] [--key KEY]
+                                                发送 Chat 消息（异步入队，默认 chat，key 自动生成）
+  chat history [PROJECT] [--thread NAME]         查看 Chat 线程历史（默认 chat）
   outbox list PROJECT                            查看出站消息
   operation list PROJECT                         核对外部操作
   operation reconcile PROJECT OP_ID --receipt TEXT
@@ -152,6 +157,12 @@ func (c *client) command(args []string) error {
 			return c.send("GET", "/skill", nil)
 		case "question ask":
 			return c.ask(args[2:])
+		case "chat send":
+			return c.chatSend(args[2:])
+		case "chat history":
+			return c.chatHistory(args[2:])
+		case "work dispatch":
+			return c.workDispatch(args[2:])
 		case "message send", "run silent", "work checkpoint", "work complete", "operation execute":
 			return c.submit(cmd, args[2:])
 		}

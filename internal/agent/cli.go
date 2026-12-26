@@ -179,6 +179,9 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if in.Script != nil {
 		prompt += scriptPrompt
 	}
+	if in.Management != nil && h.api != "" && h.client != "" {
+		prompt += chatAgentPrompt
+	}
 	snapshot := in
 	launch, err := h.assemble(dir, &snapshot, prompt)
 	if err != nil {

@@ -78,6 +78,20 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 
 脚本可通过标准输入读取 JSON，标准输出写入运行记录及项目动态。只有能安全重复的操作才应开启 `--retry-safe`。详见[命令行手册](docs/CLI.md)与[脚本执行协议](docs/API.md#bash-执行器)。
 
+## Agent First Chat
+
+Baton 让 Agent 通过 HTTP API、CLI 和内置 Skill 管理开发。按 `c` 进入当前项目的 `#chat` 线程，按 `g` 为 Chat 选择 Agent，按 `i` 或 Enter 输入。普通讨论直接回复。明确要求执行时，管理 Agent 可以安排开发、调脚本或定时跟进。需要你决定时按 `a` 答复。
+
+例如，在 Chat 里选 Codex 讨论需求，让它把开发工作派给项目的 CodeBuddy。Chat 的选择不修改项目的开发配置。任务排队后由新会话执行，进度与交付记录保存在项目中。按 `6` 查看任务，按 `4` 查看文件。
+
+```sh
+baton chat send report --agent codex --key quotation-1 --text '请派开发任务，整理本周报价并交付 artifacts/summary.md'
+baton chat history report
+baton work list report
+```
+
+使用本机执行入口并安装配套 CLI。派发长程任务需启用 `-long-work`。详见[HTTP 接口](docs/API.md#agent-first-chat)和[命令行指南](docs/CLI.md#agent-first-chat)。
+
 ## 终端操作
 
 构建后直接运行 `./bin/baton-tui`。可用 `-server http://主机地址:8787` 指向其他可信服务。终端只访问 HTTP API，按 `q` 退出不会中断服务。客户端每两秒刷新当前页面，断开后自动重连。后端单独管理项目数据，避免对同一个目录再次启动服务。
@@ -87,6 +101,7 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 | `p`、`t` | 选择项目、线程。按 `n` 新建，按 Enter 进入。线程首次收到事件后持久化 |
 | `g` | 切换当前项目的 CLI。等待答复时也可切换，执行中禁止切换 |
 | `1`、`i` | 回到对话、输入消息，Enter 发送，Esc 取消 |
+| `c` | 进入项目内固定 `#chat` 线程的 Chat 视图。`g` 选择本 Chat Agent，`Enter`/`i` 输入，`Enter` 发送，`a` 答复，`Esc` 返回。旧“对话”和原有快捷键仍保留 |
 | `d`、`a` | 在对话中触发离线报价、回答问题。方向键选择，空格切换多选，Enter 确认 |
 | `2`、`3` | 查看所有问题、定时跟进。问题页按 `a` 或 Enter 回答选中问题。跟进页按 `n` 安排新提醒，如 `15m` |
 | `4`、`5`、`6` | 打开文件、执行记录、长程任务。Enter 查看详情，Esc 返回 |

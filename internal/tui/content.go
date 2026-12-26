@@ -83,13 +83,13 @@ func questionText(q core.Question) string {
 	}
 	lines = append(lines, q.Request.Context)
 	if len(q.Request.Attachments) > 0 {
-		lines = append(lines, "附件  "+strings.Join(q.Request.Attachments, "  "))
+		lines = append(lines, fieldRow("附件", strings.Join(q.Request.Attachments, "  ")))
 	}
 	if q.Reply != nil {
-		lines = append(lines, "答复  "+replyText(q))
+		lines = append(lines, fieldRow("答复", replyText(q)))
 	}
 	if q.Reason != "" {
-		lines = append(lines, q.Reason)
+		lines = append(lines, fieldRow("原因", q.Reason))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -100,8 +100,19 @@ type entry struct {
 	style     lipgloss.Style
 }
 
-func conversation(t core.Thread, width int, demo bool) string {
+func conversation(t core.Thread, width int, demo bool, works ...core.Work) string {
 	var rows []entry
+	// Place work at its first visible event. A long-running job must never
+	// push new chat replies off the bottom of the viewport.
+	for _, w := range works {
+		var at time.Time
+		for _, e := range t.Events {
+			if e.WorkID == w.ID && (at.IsZero() || e.At.Before(at)) {
+				at = e.At
+			}
+		}
+		rows = append(rows, entry{at, "任务 · " + one(w.ID), chatWork(w, width-2), aqua})
+	}
 	replied := map[string]time.Time{}
 	for _, e := range t.Events {
 		var text string
@@ -134,7 +145,7 @@ func conversation(t core.Thread, width int, demo bool) string {
 	for _, q := range t.Questions {
 		body := questionText(q)
 		if at, ok := replied[q.ID]; ok && q.Reply != nil {
-			body = strings.TrimSuffix(body, "\n答复  "+replyText(q))
+			body = strings.TrimSuffix(body, "\n"+fieldRow("答复", replyText(q)))
 			rows = append(rows, entry{at, "你 · 已答复", replyText(q), aqua})
 		}
 		style := violet
@@ -146,7 +157,14 @@ func conversation(t core.Thread, width int, demo bool) string {
 	}
 	for _, m := range t.Messages {
 		if m.Kind != "question" && m.State == "delivered" {
-			rows = append(rows, entry{m.At, "Agent", m.Text, violet})
+			actor := "Agent"
+			if m.Agent != "" {
+				actor += " · " + one(m.Agent)
+			}
+			if strings.HasPrefix(m.ID, "work-") {
+				actor = "Baton · 任务回执"
+			}
+			rows = append(rows, entry{m.At, actor, m.Text, violet})
 		}
 	}
 	if len(rows) == 0 {
@@ -159,7 +177,10 @@ func conversation(t core.Thread, width int, demo bool) string {
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.Before(rows[j].at) })
 	var out []string
 	for _, r := range rows {
-		heading := r.style.Render("▌ "+r.who) + "   " + subtle.Render(stamp(r.at))
+		heading := r.style.Render("▌ " + ansi.Truncate(r.who, max(8, width-16), "…"))
+		if !r.at.IsZero() {
+			heading += "   " + subtle.Render(stamp(r.at))
+		}
 		text := ansi.Hardwrap(clean(r.body), width-2, true)
 		out = append(out, heading+"\n  "+strings.ReplaceAll(text, "\n", "\n  "))
 	}
@@ -191,6 +212,78 @@ func fileText(f document, width int) string {
 		grid.Row(row[:count]...)
 	}
 	return grid.String() + "\n\n" + subtle.Render("CSV 原文") + "\n" + ansi.Hardwrap(body, width, true)
+}
+
+// fieldBlock aligns a label in the shared fixed-width column and wraps a long
+// value under it, keeping the value column intact.
+func fieldBlock(label, value string, width int) string {
+	prefix := fieldRow(label, "")
+	value = strings.TrimSpace(clean(value))
+	if value == "" {
+		return strings.TrimRight(prefix, " ")
+	}
+	avail := max(8, width-ansi.StringWidth(prefix))
+	parts := strings.Split(ansi.Hardwrap(value, avail, true), "\n")
+	pad := strings.Repeat(" ", ansi.StringWidth(prefix))
+	for i := range parts {
+		if i == 0 {
+			parts[i] = prefix + parts[i]
+		} else {
+			parts[i] = pad + parts[i]
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func chatUnsupported(w int) string {
+	return strings.Join([]string{
+		"\n" + gold.Render("Agent Chat 未启用"),
+		"",
+		ansi.Hardwrap("当前后端 GET /health 未返回 chat: true，不支持 POST /projects/{id}/chat。", w, true),
+		"",
+		ansi.Hardwrap("为避免误发或离线回显，此视图不会改走普通 /events，发送已禁用。", w, true),
+		"",
+		ansi.Hardwrap("请升级或重启后端后按 r 刷新，再选择 c 进入 Agent Chat。", w, true),
+	}, "\n")
+}
+
+func chatEmpty(w int) string {
+	var lines = []string{
+		strong.Render("用 Chat 管理当前项目"), "",
+		"按 i 或 Enter 输入。可以先讨论需求，也可以直接派工。", "",
+		violet.Render("查进度"), "  现在有哪些任务在等我确认？", "",
+		violet.Render("派开发"), "  请派开发给库存模块补边界测试，交付 artifacts/stock_test.go。", "",
+		subtle.Render("用 g 选择对话 Agent。派出的任务仍按项目的开发配置执行。"),
+	}
+	return ansi.Hardwrap(strings.Join(lines, "\n"), w, true)
+}
+
+func chatWork(w core.Work, width int) string {
+	lines := []string{
+		fieldBlock("目标", ansi.Truncate(one(w.Goal), max(12, width-10), "…"), width),
+		fieldBlock("状态", fmt.Sprintf("%s  ·  %d / %d 步", state(w.State), w.Version, w.MaxSteps), width),
+		fieldBlock("交付", w.Output, width),
+	}
+	if w.State == "completed" {
+		lines = append(lines, fieldBlock("回执", "工作已完成  ·  "+ansi.Truncate(one(w.Evidence), 12, "…"), width))
+	} else if w.Progress != "" {
+		lines = append(lines, fieldBlock("进度", ansi.Truncate(one(w.Progress), max(14, width-10), "…"), width))
+	}
+	if w.Error != "" {
+		lines = append(lines, fieldBlock("错误", one(w.Error), width))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *model) chatContent(width int) string {
+	if !m.data.chat {
+		return chatUnsupported(width)
+	}
+	t := m.data.thread
+	if len(t.Events)+len(t.Messages)+len(t.Questions)+len(m.data.works) == 0 {
+		return chatEmpty(width)
+	}
+	return conversation(t, width, false, m.data.works...)
 }
 
 func (m *model) buildTable(w, h int, reset bool) {

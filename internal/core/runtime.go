@@ -53,19 +53,20 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
-	Runtime  *RuntimeReceipt   `json:"runtime,omitempty"`
-	Plan     *SessionPlan      `json:"-"`
-	RunID    string            `json:"run_id,omitempty"`
-	Script   *ScriptTurn       `json:"script,omitempty"`
-	Recovery *Recovery         `json:"recovery,omitempty"`
-	Agent    string            `json:"agent,omitempty"`
-	Work     *Work             `json:"work,omitempty"`
-	Now      time.Time         `json:"now"`
-	Project  Project           `json:"project"`
-	Event    Event             `json:"event"`
-	Thread   Thread            `json:"thread"`
-	Files    []Document        `json:"files"`
-	Context  map[string]string `json:"context"`
+	Management *Management       `json:"management,omitempty"`
+	Runtime    *RuntimeReceipt   `json:"runtime,omitempty"`
+	Plan       *SessionPlan      `json:"-"`
+	RunID      string            `json:"run_id,omitempty"`
+	Script     *ScriptTurn       `json:"script,omitempty"`
+	Recovery   *Recovery         `json:"recovery,omitempty"`
+	Agent      string            `json:"agent,omitempty"`
+	Work       *Work             `json:"work,omitempty"`
+	Now        time.Time         `json:"now"`
+	Project    Project           `json:"project"`
+	Event      Event             `json:"event"`
+	Thread     Thread            `json:"thread"`
+	Files      []Document        `json:"files"`
+	Context    map[string]string `json:"context"`
 }
 type Output struct {
 	ShellResult
@@ -450,7 +451,13 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 					continue
 				}
 			}
-			if err = next.selectRuntime(tx, choices); err != nil {
+			if err = next.selectRuntime(tx, choices, chatChoice(e)); err != nil {
+				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalid) {
+					if err = quarantine(tx, e, err.Error()); err != nil {
+						return err
+					}
+					continue
+				}
 				return err
 			}
 			c.Epoch++
@@ -554,12 +561,16 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 			if prior.ID != "" {
 				return ErrConflict
 			}
-			if question, err = createQuestion(tx, e.Thread, *out.Request, now); err != nil {
+			chatAgent := ""
+			if chatChoice(e) != "" {
+				chatAgent = run.Agent
+			}
+			if question, err = createQuestion(tx, e.Thread, *out.Request, now, chatAgent); err != nil {
 				return err
 			}
 			run.QuestionID = question.ID
 		case "send":
-			if err = queueMessage(tx, Message{ID: "msg-" + e.ID, EventID: e.ID, Thread: e.Thread, Text: out.Message, Kind: "message", At: now}); err != nil {
+			if err = queueMessage(tx, Message{ID: "msg-" + e.ID, Agent: run.Agent, EventID: e.ID, Thread: e.Thread, Text: out.Message, Kind: "message", At: now}); err != nil {
 				return err
 			}
 		}
@@ -673,6 +684,9 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	turn.Agent = run.Agent
 	turn.Runtime, turn.Plan = run.Runtime, run.plan
 	turn.RunID = run.ID
+	if err == nil && chatChoice(e) != "" && run.plan != nil {
+		turn.Management, err = s.management(run.plan.projectAgent)
+	}
 	if !external && run.Agent != agent.Name() {
 		err = ErrUnavailable
 	}

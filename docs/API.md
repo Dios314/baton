@@ -25,6 +25,20 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 - `usage_reported=true` 表示收到用量，此时省略 `tokens` 代表明确的零。两者都缺失表示未知。旧记录中的正数仍有效，过去缺失的回执无法补填。CLI 数据仅用于追踪，不作账单。
 - 已进入外部执行阶段的事件在异常退出、暂停、超时或崩溃后不会自动重放。核实 CLI 原生工具已产生的外部效果后，再用 `POST /events/{id}/retry` 手动重试。只有通过宿主连接器的写入有可核对的操作回执。
 
+## Agent First Chat
+
+`GET /health` 返回 `chat` 能力。使用真实 CLI 入口的项目，向 `POST /projects/{id}/chat` 提交以下 JSON。
+
+```json
+{"thread_id":"chat","key":"quote-1","text":"请派开发任务整理本周报价","agent":"codex"}
+```
+
+- `text` 不得为空白。线程默认 `chat`。用 `key` 或 HTTP 的 `Idempotency-Key` 标识一次请求，原样重试取得相同事件，换 Agent 或内容须使用新键。
+- `agent` 可省略，默认跟随项目配置。切换到其他执行器时使用宿主为该执行器配置的模型和推理强度，保留项目环境、工作指令、技能和 MCP。项目开发配置保持不变。
+- 成功返回 HTTP 200 和事件回执，包含 `event_id`、`type=user.message`、`source=chat`、`payload.text` 和 `chat_agent`（所选执行器或 `default`）。通用事件接口禁止写入 `chat_agent`。
+- 管理会话的 `context` 与 `.alwayson/turn.json` 提供 `management`。其中 developer 是项目开发执行器，long_work 表示长程能力，recent_work 包含项目最近创建的 8 项任务，目标最多显示 160 个字符。完整信息用工作列表核对。
+- 用 `GET /projects/{id}/threads/{thread}` 读取对话。Chat 提问的人工答复由原执行器继续处理。派工复用 `POST /projects/{id}/work`，任务交付时回执进入任务线程。
+
 ## 会话工具接口
 
 `batond` 将实际监听的完整 API 地址注入 `BATON_API`，保留 `AO_API`。会话优先用 `"$BATON_CLI_PATH"` 调用[命令行工具](CLI.md#agent-会话工具)。以下路径除 `/skill` 外均相对 `/projects/{project_id}`，使用同一个 API 入口。
@@ -145,7 +159,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 
 ## 路由索引
 
-[会话工具接口](#会话工具接口)列出技能、上下文、即时提问、查卡、动作和连接器。下表其余路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode`、`bash` 和 `long_work`。
+[会话工具接口](#会话工具接口)列出技能、上下文、即时提问、查卡、动作和连接器。下表其余路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode`、`bash`、`chat` 和 `long_work`。
 
 | 方法和路径 | 说明 |
 |---|---|
@@ -153,6 +167,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 | `GET /status` | 项目版本、活动状态、待处理数、待答数、失败数、下次触发 |
 | `GET /events`、`GET /runs`、`GET /outbox` | 各自最近 100 条，时间倒序 |
 | `POST /events`、`POST /events/{id}/retry` | 接收事件或重试已隔离事件 |
+| `POST /chat` | 向项目 Chat 线程发送消息，成功返回 `core.Entry` |
 | `GET /events/{id}` | 读取事件状态和最后一次运行的 `last_run_id`，不受列表最近 100 条限制 |
 | `GET /scripts`、`GET /scripts/{name}` | 脚本列表和当前配置，需要宿主开启 Bash |
 | `PUT /scripts/{name}`、`DELETE /scripts/{name}?version=N` | 发布或更新脚本、按版本停用并取消其尚未触发的安排 |
@@ -222,7 +237,7 @@ curl -fsS -H 'Content-Type: application/json' -d '{"source_stopped":true}' http:
 
 ## 可选长程工作
 
-在开启 `-long-work` 的宿主上提交以下示例。离线演示会分两步写入含有 `DEMO_COMPLETE` 的交付文件。真实 CLI 使用 `baton work checkpoint` 保存进度，`baton work complete` 请求验收，或用 `baton question ask` 提问后退出。
+在开启 `-long-work` 的宿主上提交以下示例。离线演示会分两步写入含有 `DEMO_COMPLETE` 的交付文件。真实 CLI 使用 `baton work checkpoint` 保存进度，`baton work complete` 请求验收，或用 `baton question ask` 提问后退出。Chat Agent 通过 `baton work dispatch [PROJECT] --goal TEXT --output artifacts/xxx.md --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 创建同项目同线程的异步任务，由项目当前开发配置执行，不在同项目阻塞等待。
 
 ```sh
 curl -sS "$p/work" -H 'Content-Type: application/json' \

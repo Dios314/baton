@@ -37,6 +37,8 @@ type model struct {
 	detail, title        string
 	file                 *document
 	retry                *action
+	chatAgents           map[string]string
+	chatBack             location
 }
 
 type poll struct{}
@@ -73,7 +75,7 @@ func New(server string) tea.Model {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}},
 		loc: location{thread: "main"}, width: 80, height: 24,
-		input: input, scroll: viewport.New(),
+		input: input, scroll: viewport.New(), chatAgents: map[string]string{},
 	}
 }
 func tick() tea.Cmd {
@@ -100,11 +102,62 @@ func (m *model) navigate(where location) tea.Cmd {
 }
 func (m *model) goTo(p page) tea.Cmd {
 	l := m.loc
+	if l.page == chatView {
+		l.thread = m.chatBack.thread
+		if l.thread == "" || m.chatBack.project != l.project {
+			l.thread = "main"
+		}
+	}
 	l.page = p
 	return m.navigate(l)
 }
 func (m *model) chatAt(thread string) location {
 	return location{m.loc.project, thread, chat}
+}
+func (m *model) openChat() tea.Cmd {
+	if m.loc.page != chatView {
+		m.chatBack = m.loc
+	}
+	return m.navigate(m.chatLoc())
+}
+func (m *model) chatLoc() location {
+	return location{m.loc.project, chatThread, chatView}
+}
+func (m *model) chatAgent() string { return m.chatAgents[m.loc.project] }
+func (m *model) chatAgentLabel() string {
+	if a := m.chatAgent(); a != "" {
+		return one(a)
+	}
+	if m.data.model != "" {
+		return "跟随项目 · " + one(m.data.model)
+	}
+	return "跟随项目"
+}
+func (m *model) answerNext(thread string) location {
+	if m.loc.page == chatView || (thread == chatThread && m.data.chat) {
+		return m.chatLoc()
+	}
+	return m.chatAt(thread)
+}
+
+func (m *model) chatSend() tea.Cmd {
+	if !m.data.chat {
+		m.composing = false
+		m.input.Blur()
+		m.notice = "当前后端未启用 Agent Chat · GET /health 未返回 chat: true"
+		return nil
+	}
+	text := strings.TrimSpace(m.input.Value())
+	if text == "" {
+		return nil
+	}
+	body := core.ChatInput{Thread: chatThread, Key: core.ID("chat"), Text: text}
+	if a := m.chatAgent(); a != "" {
+		body.Agent = a
+	}
+	m.composing = false
+	m.input.Blur()
+	return m.post("chat", body, m.chatLoc(), "已发送")
 }
 func (m *model) send(op action) tea.Cmd {
 	if m.busy {
@@ -244,6 +297,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if pressed {
 			switch key.String() {
 			case "enter":
+				if m.loc.page == chatView {
+					return m, m.chatSend()
+				}
 				return m, m.event(false)
 			case "esc":
 				m.composing = false
@@ -305,15 +361,43 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch k {
 	case "1", "2", "3", "4", "5", "6":
 		return m, m.goTo(page(k[0] - '1'))
-	case "tab", "right":
-		return m, m.goTo((m.loc.page + 1) % 6)
-	case "shift+tab", "left":
-		return m, m.goTo((m.loc.page + 5) % 6)
+	case "c":
+		return m, m.openChat()
+	case "tab", "right", "shift+tab", "left":
+		order := []page{chat, chatView, questions, timers, files, runs, work}
+		at := slices.Index(order, m.loc.page)
+		step := 1
+		if k == "shift+tab" || k == "left" {
+			step = -1
+		}
+		if at < 0 {
+			at = 0
+		}
+		next := order[(at+step+len(order))%len(order)]
+		if next == chatView {
+			return m, m.openChat()
+		}
+		return m, m.goTo(next)
 	case "esc":
+		if m.loc.page == chatView {
+			m.retry = nil
+			back := m.chatBack
+			if back.project != m.loc.project || back.page == chatView || back.project == "" {
+				back = location{m.loc.project, "main", chat}
+			}
+			return m, m.navigate(back)
+		}
 		return m, m.goTo(chat)
 	case "t":
 		return m, m.goTo(threads)
 	case "g":
+		if m.loc.page == chatView {
+			if !m.data.chat {
+				m.notice = "Agent Chat 未启用"
+				return m, nil
+			}
+			return m, m.selectChatAgent()
+		}
 		return m, m.selectAgent()
 	case "s":
 		if m.data.status.ID == "" {
@@ -352,7 +436,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "a":
-		if m.loc.page == chat {
+		if m.loc.page == chat || m.loc.page == chatView {
 			for _, q := range m.data.thread.Questions {
 				if q.State == "open" {
 					return m, m.answer(q)
@@ -379,12 +463,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.newWork()
 		}
 	}
-	if m.loc.page == chat {
+	if m.loc.page == chat || m.loc.page == chatView {
 		switch k {
 		case "i", "enter":
+			if m.loc.page == chatView && !m.data.chat {
+				m.notice = "当前后端未启用 Agent Chat · 无法发送"
+				return m, nil
+			}
 			m.composing = true
 			return m, m.input.Focus()
 		case "d":
+			if m.loc.page != chat {
+				m.scroll, _ = m.scroll.Update(key)
+				return m, nil
+			}
 			return m, m.event(true)
 		default:
 			m.scroll, _ = m.scroll.Update(key)
@@ -436,6 +528,9 @@ func (m *model) choose(key string) tea.Cmd {
 	case projects:
 		return m.navigate(location{m.keys[i], "main", chat})
 	case threads:
+		if m.keys[i] == chatThread && m.data.chat {
+			return m.openChat()
+		}
 		return m.navigate(m.chatAt(m.keys[i]))
 	case files:
 		return m.openFile(m.data.docs[i])
@@ -447,28 +542,66 @@ func (m *model) choose(key string) tea.Cmd {
 		m.show("问题记录 · #"+q.Thread, questionText(q))
 	case timers:
 		t := m.data.timers[i]
-		m.show("定时跟进 · #"+t.Thread, t.Instruction+"\n\n"+t.Due.Local().Format(time.DateTime)+"  "+state(t.State))
+		m.show("定时跟进 · #"+t.Thread, timerDetail(t))
 	case runs:
 		run := m.data.runs[i]
 		m.show("运行记录 · #"+run.Thread, runDetail(run))
 	case work:
 		w := m.data.works[i]
-		m.show("长程任务 · #"+w.Thread, fmt.Sprintf("%s\n\n%s  %d / %d 步\n%s\n\n交付  %s\n验收条件  包含 %s\n摘要  %s\n%s", w.Goal, state(w.State), w.Version, w.MaxSteps, w.Progress, w.Output, w.Contains, w.Evidence, w.Error))
+		m.show("长程任务 · #"+w.Thread, workDetail(w))
 	}
 	return nil
 }
 
-const runLabelWidth = 8
+// Fixed-width label column shared by detail pages, the sidebar and key-value
+// pairs: labels align to an 8-cell left-aligned column using display width
+// (ansi.StringWidth), followed by a 2-cell gap. Longer labels keep the gap.
+const (
+	labelWidth = 8
+	labelGap   = 2
+)
 
-func runField(label, value string) string {
-	gap := runLabelWidth - ansi.StringWidth(label) + 2
-	return label + strings.Repeat(" ", max(2, gap)) + value
+func fieldRow(label, value string) string {
+	gap := labelWidth - ansi.StringWidth(label) + labelGap
+	return label + strings.Repeat(" ", max(labelGap, gap)) + value
+}
+
+func timerDetail(t core.Timer) string {
+	return strings.Join([]string{
+		clean(t.Instruction),
+		"",
+		fieldRow("状态", state(t.State)),
+		fieldRow("时间", t.Due.Local().Format(time.DateTime)),
+	}, "\n")
+}
+
+func workDetail(w core.Work) string {
+	lines := []string{
+		clean(w.Goal),
+		"",
+		fieldRow("状态", state(w.State)),
+		fieldRow("步骤", fmt.Sprintf("%d / %d", w.Version, w.MaxSteps)),
+	}
+	add := func(label, value string) {
+		if clean(value) != "" {
+			lines = append(lines, fieldRow(label, clean(value)))
+		}
+	}
+	add("进度", w.Progress)
+	add("交付", w.Output)
+	add("验收条件", "包含 "+w.Contains)
+	add("证据", w.Evidence)
+	if w.State == "completed" {
+		add("回执", "工作已完成，交付文件通过验收")
+	}
+	add("错误", w.Error)
+	return strings.Join(lines, "\n")
 }
 
 func runDetail(run core.Run) string {
 	lines := []string{fmt.Sprintf("%s  %s  %s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome)), ""}
 	add := func(label, value string) {
-		lines = append(lines, runField(label, value))
+		lines = append(lines, fieldRow(label, value))
 	}
 	if run.Agent == "" {
 		add("模型", run.Model)
@@ -525,7 +658,7 @@ func runDetail(run core.Run) string {
 	if run.RestoredFrom != "" {
 		add("草稿来源", run.RestoredFrom)
 	}
-	lines = append(lines, runField("运行", run.ID), runField("事件", run.EventID), "", run.Error)
+	lines = append(lines, fieldRow("运行", run.ID), fieldRow("事件", run.EventID), "", run.Error)
 	return strings.Join(lines, "\n")
 }
 

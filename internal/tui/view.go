@@ -23,6 +23,7 @@ var (
 const helpText = `导航
 
   1–6         对话、问题、跟进、文件、运行、长程任务
+  c           Agent Chat（固定 #chat 线程），Esc 返回原对话
   Tab / ← →   切换页面
   p / t       项目列表、线程列表
   n           在列表中新建项目、线程、跟进或长程任务
@@ -32,7 +33,7 @@ const helpText = `导航
 工作
 
   i / Enter   在对话中写消息，Enter 发送
-  g           切换当前项目的 CLI，影响下一次运行
+  g           切换当前项目的 CLI；在 Chat 中只切换本项目的 Chat Agent
   d           触发离线报价演示
   a           在对话中回答本线程的问题
   2           查看全部问题，选中后按 a 或 Enter 回答
@@ -55,7 +56,7 @@ func block(s string, w, h int) string {
 	return lipgloss.NewStyle().Width(w).Height(h).MaxWidth(w).MaxHeight(h).Render(s)
 }
 func (m *model) side() bool {
-	return m.width >= 104 && m.loc.page == chat && m.title == "" && m.form == nil
+	return m.width >= 104 && (m.loc.page == chat || m.loc.page == chatView) && m.title == "" && m.form == nil
 }
 func (m *model) layout(reset bool) {
 	w, h := max(32, m.width-4), max(6, m.height-6)
@@ -63,7 +64,7 @@ func (m *model) layout(reset bool) {
 		m.form.WithWidth(w).WithHeight(h)
 		return
 	}
-	if m.title == "" && m.loc.page != chat {
+	if m.title == "" && m.loc.page != chat && m.loc.page != chatView {
 		m.buildTable(w, h, reset)
 		return
 	}
@@ -81,6 +82,8 @@ func (m *model) layout(reset bool) {
 		m.scroll.SetContent(fileText(*m.file, w))
 	case m.title != "":
 		m.scroll.SetContent(ansi.Hardwrap(clean(m.detail), w, true))
+	case m.loc.page == chatView:
+		m.scroll.SetContent(m.chatContent(w))
 	default:
 		m.scroll.SetContent(conversation(m.data.thread, w, m.data.model == "demo"))
 	}
@@ -104,8 +107,12 @@ func (m *model) summary(h int) string {
 	}
 	goal = ansi.Hardwrap(ansi.Truncate(goal, 104, "…"), 27, false)
 	rows := []string{violet.Render("项目目标"), goal, "", line.Render(strings.Repeat("─", 27)),
-		strong.Render("运行状态"), fmt.Sprintf("待处理  %d    待答  %d", p.Pending, p.Waiting), fmt.Sprintf("失败    %d    版本  %d", p.Failed, p.Revision),
-		"", strong.Render("下次跟进"), next, "", strong.Render("交付文件") + "   " + subtle.Render("4 查看")}
+		strong.Render("运行状态"),
+		fieldRow("待处理", fmt.Sprint(p.Pending)),
+		fieldRow("待回答", fmt.Sprint(p.Waiting)),
+		fieldRow("失败", fmt.Sprint(p.Failed)),
+		fieldRow("版本", fmt.Sprint(p.Revision)),
+		"", strong.Render("下次跟进"), fieldRow("时间", next), "", strong.Render("交付文件") + "   " + subtle.Render("4 查看")}
 	n := 0
 	for _, f := range s.docs {
 		if strings.HasPrefix(f.Path, "artifacts/") {
@@ -137,19 +144,28 @@ func (m *model) body(w, h int) string {
 	if len(m.data.projects) == 0 {
 		return "\n" + strong.Render("从一个项目开始") + "\n\n按 n 新建项目，填写名称和目标。"
 	}
-	if m.loc.page == chat {
-		title := violet.Render("# ") + strong.Render(m.loc.thread)
+	if m.loc.page == chat || m.loc.page == chatView {
+		var title string
+		if m.loc.page == chatView {
+			title = violet.Render("# ") + strong.Render(chatThread) + subtle.Render("  Agent ") + gold.Render(m.chatAgentLabel())
+		} else {
+			title = violet.Render("# ") + strong.Render(m.loc.thread)
+		}
 		s := m.data.status
 		status := aqua.Render("● 就绪")
-		switch {
-		case s.Status != "active":
-			status = gold.Render(state(s.Status))
-		case s.Owner != "":
-			status = aqua.Render("● 执行中")
-		case s.Waiting > 0:
-			status = gold.Render(fmt.Sprintf("● %d 个待答  2 查看", s.Waiting))
-		case s.Failed > 0:
-			status = gold.Render("有失败记录  5 查看")
+		if m.loc.page == chatView && !m.data.chat {
+			status = gold.Render("● Chat 未启用")
+		} else {
+			switch {
+			case s.Status != "active":
+				status = gold.Render(state(s.Status))
+			case s.Owner != "":
+				status = aqua.Render("● 执行中")
+			case s.Waiting > 0:
+				status = gold.Render(fmt.Sprintf("● %d 个待答  2 查看", s.Waiting))
+			case s.Failed > 0:
+				status = gold.Render("有失败记录  5 查看")
+			}
 		}
 		main := pair(title, status, m.scroll.Width()) + "\n\n" + m.scroll.View()
 		if !m.side() {
@@ -173,27 +189,34 @@ func (m *model) nav(w int) string {
 	if m.form != nil {
 		return violet.Render("填写信息") + "  " + subtle.Render("Esc 取消")
 	}
-	var tabs []string
-	for i, label := range []string{"对话", "问题", "跟进", "文件", "运行", "长程", "项目", "线程"} {
-		key := []string{"1", "2", "3", "4", "5", "6", "p", "t"}[i]
-		if i == 1 && m.data.status.Waiting > 0 && w >= 80 {
-			label += fmt.Sprintf(" %d", m.data.status.Waiting)
+	tabs := []struct {
+		key, label string
+		pg         page
+	}{
+		{"1", "对话", chat}, {"c", "Chat", chatView}, {"2", "问题", questions}, {"3", "跟进", timers},
+		{"4", "文件", files}, {"5", "运行", runs}, {"6", "长程", work}, {"p", "项目", projects}, {"t", "线程", threads},
+	}
+	var items []string
+	for _, tab := range tabs {
+		label := tab.label
+		if tab.pg == questions && m.data.status.Waiting > 0 && w >= 80 {
+			label += fmt.Sprintf(" %d", min(999, m.data.status.Waiting))
 		}
-		item := " " + key + " " + label + " "
-		if w < 68 {
-			item = key + label + " "
+		item := " " + tab.key + " " + label + " "
+		if w < 74 {
+			item = tab.key + label + " "
 		}
-		if w < 48 && page(i) != m.loc.page {
-			item = key + " "
+		if w < 56 && tab.pg != m.loc.page {
+			item = tab.key + " "
 		}
-		if page(i) == m.loc.page {
+		if tab.pg == m.loc.page {
 			item = active.Render(item)
 		} else {
 			item = subtle.Render(item)
 		}
-		tabs = append(tabs, item)
+		items = append(items, item)
 	}
-	return strings.Join(tabs, "")
+	return strings.Join(items, "")
 }
 func (m *model) hint() string {
 	switch {
@@ -212,12 +235,27 @@ func (m *model) hint() string {
 		return "↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"
 	case m.composing:
 		return m.input.View()
-	case m.notice != "":
+	case m.notice != "" && m.loc.page != chatView:
 		return aqua.Render("› ") + one(m.notice)
 	case !m.ready:
 		return subtle.Render(m.api.base)
 	case len(m.data.projects) == 0:
 		return "n 新建项目"
+	case m.loc.page == chatView:
+		if !m.data.chat {
+			return gold.Render("› ") + "Agent Chat 未启用 · 后端 /health 需返回 chat: true"
+		}
+		prompt := aqua.Render("› ") + strong.Render("i / Enter 聊天") + "   g 选 Agent"
+		if m.width >= 58 {
+			prompt += "   a 答复   Esc 返回"
+		}
+		if m.width >= 80 {
+			prompt += "   6 任务   4 文件"
+		}
+		if m.notice != "" {
+			prompt += "   " + aqua.Render(one(m.notice))
+		}
+		return ansi.Truncate(prompt, m.width-4, "…")
 	}
 	switch m.loc.page {
 	case chat:
@@ -270,6 +308,9 @@ func (m *model) View() tea.View {
 	}
 	brand := badge.Render(" Baton（接力） ")
 	title := strong.Render(one(m.data.status.Title))
+	if m.loc.page == chatView {
+		modelName = "开发 · " + modelName
+	}
 	header := pair(brand+"  "+title, subtle.Render(modelName)+"  "+link, w)
 	rule := line.Render(strings.Repeat("─", w))
 	help := "Tab 切换   ? 帮助   q 退出"
@@ -292,7 +333,7 @@ func (m *model) View() tea.View {
 		help = "Ctrl+C 退出"
 	}
 	body := block(m.body(w, h), w, h)
-	all := strings.Join([]string{header, m.nav(w), rule, body, rule, m.hint(), subtle.Render(pair(foot, help, w))}, "\n")
+	all := strings.Join([]string{header, m.nav(w), rule, body, rule, ansi.Truncate(m.hint(), w, "…"), subtle.Render(pair(foot, help, w))}, "\n")
 	v := tea.NewView(lipgloss.NewStyle().Padding(0, 2).MaxWidth(m.width).MaxHeight(m.height).Render(all))
 	v.AltScreen = true
 	return v

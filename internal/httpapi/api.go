@@ -59,8 +59,9 @@ func (s *Service) Handler(_ string) http.Handler {
 	api := http.NewServeMux()
 	shell, capable := s.agent.(core.ScriptHost)
 	bash := capable && shell.BashAvailable()
+	host, agentHost := s.agent.(core.AgentHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	api.HandleFunc("GET /skill", func(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +115,7 @@ func (s *Service) Handler(_ string) http.Handler {
 			write(w, result, e)
 		})
 	}
-	if _, ok := s.agent.(core.AgentHost); ok {
+	if agentHost {
 		route("GET", "runtime/{kind}", func(r *http.Request, p *core.Store) (any, error) {
 			return p.RuntimeView(r.PathValue("kind"), r.URL.Query().Get("profile"), s.agent.Name(), s.agents())
 		})
@@ -125,6 +126,16 @@ func (s *Service) Handler(_ string) http.Handler {
 			}
 			rev, err := p.ChangeRuntime(in)
 			return map[string]any{"revision": rev, "ok": err == nil}, err
+		})
+		route("POST", "chat", func(r *http.Request, p *core.Store) (any, error) {
+			in, err := decode[core.ChatInput](r)
+			if err != nil {
+				return nil, err
+			}
+			if in.Key == "" {
+				in.Key = r.Header.Get("Idempotency-Key")
+			}
+			return p.Chat(in, host.Agents())
 		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })

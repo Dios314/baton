@@ -9,6 +9,7 @@ import (
 )
 
 type Message struct {
+	Agent      string    `json:"agent,omitempty"`
 	ID         string    `json:"notification_id"`
 	Thread     string    `json:"thread_id"`
 	Kind       string    `json:"kind"`
