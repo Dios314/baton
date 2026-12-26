@@ -81,7 +81,11 @@ const threadRule = {
   pattern: /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,40}$/,
   message: "请输入英文、数字、下划线或短横线",
 };
-const uid = () => crypto.randomUUID();
+// Plain HTTP on a LAN is not a secure context, so randomUUID can be absent.
+const uid = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 function FileDrawer({
   base,
   path,

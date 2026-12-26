@@ -25,15 +25,11 @@ func main() {
 	}
 }
 func run() error {
-	addr := flag.String("addr", "127.0.0.1:8787", "loopback address")
+	addr := flag.String("addr", "127.0.0.1:8787", "listen IP:port (0.0.0.0 for a trusted LAN demo)")
 	data := flag.String("data", "data", "directory containing projects")
 	web := flag.String("web", "web/dist", "compiled console directory, empty for API only")
 	longWork := flag.Bool("long-work", false, "enable optional checkpointed work")
 	flag.Parse()
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return fmt.Errorf("use a loopback IP address for privileged mode")
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var a core.Agent = agent.Demo{}
@@ -45,7 +41,14 @@ func run() error {
 		}
 		a = agent.Chat{Endpoint: url, Model: model, APIKey: os.Getenv("ALWAYSON_API_KEY"), EnableConnector: tool != nil}
 	}
-	l, err := net.Listen("tcp", *addr)
+	network, err := listenNetwork(*addr, model == "" && tool == nil)
+	if err != nil {
+		return err
+	}
+	if network == "tcp4" {
+		log.Printf("LAN demo enabled: anyone able to reach this port can read and change demo projects")
+	}
+	l, err := net.Listen(network, *addr)
 	if err != nil {
 		return err
 	}
@@ -67,4 +70,20 @@ func run() error {
 		defer cancel()
 		return server.Shutdown(wait)
 	}
+}
+
+// Keep privileged host integrations on loopback. Explicit IPv4 wildcard
+// binding is for an isolated offline preview.
+func listenNetwork(addr string, demo bool) (string, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	if net.ParseIP(host).IsLoopback() {
+		return "tcp", nil
+	}
+	if host == "0.0.0.0" && demo {
+		return "tcp4", nil
+	}
+	return "", fmt.Errorf("use a loopback IP, or 0.0.0.0 for demo mode without external integrations")
 }
