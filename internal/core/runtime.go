@@ -297,6 +297,19 @@ func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error)
 				return err
 			}
 			if !ok {
+				if e.WorkID != "" && e.Type == "question.answered" {
+					w, err := get[Work](tx, "work", e.WorkID)
+					if err != nil {
+						return err
+					}
+					if w.State == "ready" && w.Question == e.Payload["question_id"] {
+						w.State = "blocked"
+						w.Progress = "答复所依赖的材料已更新"
+						if err = put(tx, "work", w.ID, w); err != nil {
+							return err
+						}
+					}
+				}
 				e.State = "suppressed"
 				if err = put(tx, "event", e.ID, e); err != nil {
 					return err
@@ -375,6 +388,17 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 			}
 		}
 		for _, sch := range t.schedules {
+			// A reply may have arrived during inference, before the timer existed.
+			if sch.CancelOn != "" {
+				var satisfied bool
+				err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records WHERE kind='event' AND data->>'thread_id'=? AND data->>'type'=? AND seq>(SELECT seq FROM records WHERE kind='event' AND id=?))`, e.Thread, sch.CancelOn, e.ID).Scan(&satisfied)
+				if err != nil {
+					return err
+				}
+				if satisfied {
+					continue
+				}
+			}
 			if _, err = setTimer(tx, e.Thread, sch, now); err != nil {
 				return err
 			}
@@ -474,6 +498,10 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	}
 	if len(t.docs) > 0 {
 		err = s.render()
+	} else {
+		s.renderMu.Lock()
+		err = s.renderProject()
+		s.renderMu.Unlock()
 	}
 	return true, err
 }

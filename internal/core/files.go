@@ -166,19 +166,11 @@ func (s *Store) Edit(path string, text *string, expected int64) error {
 func (s *Store) render() error {
 	s.renderMu.Lock()
 	defer s.renderMu.Unlock()
-	info, err := s.Info()
-	if err != nil {
+	if err := s.renderProject(); err != nil {
 		return err
 	}
 	docs, err := list[Document](s.db, "doc", "")
 	if err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(info.Project, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err = atomicFile(filepath.Join(s.dir, "project.json"), data); err != nil {
 		return err
 	}
 	for _, d := range docs {
@@ -223,4 +215,16 @@ func (s *Store) render() error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) renderProject() error {
+	info, err := s.Info()
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(info.Project, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicFile(filepath.Join(s.dir, "project.json"), b)
 }

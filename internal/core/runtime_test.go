@@ -371,3 +371,62 @@ func TestVersionAndPath(t *testing.T) {
 		t.Fatal("second writer accepted")
 	}
 }
+
+func TestReplyDuringModelAndLatestProjectRevision(t *testing.T) {
+	s, now := testStore(t)
+	push(t, s, "a", "start")
+	step(t, s, func(_ Turn, tools *Tools) (Output, error) {
+		mail := input("a", "reply")
+		mail.Type = "mail.received"
+		_, err := s.Enqueue(mail)
+		check(t, err)
+		return Output{Outcome: "silent"}, tools.Follow(Schedule{Key: "watch", Due: now.Add(time.Hour), Instruction: "check", CancelOn: "mail.received"})
+	})
+	ts, err := s.Timers()
+	check(t, err)
+	if len(ts) != 0 {
+		t.Fatal("stale follow-up", ts)
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, "project.json"))
+	check(t, err)
+	if !strings.Contains(string(data), `"revision": 2`) {
+		t.Fatal("stale project.json")
+	}
+}
+func TestQuestionExpiryAndReminder(t *testing.T) {
+	s, now := testStore(t)
+	push(t, s, "q", "x")
+	step(t, s, func(_ Turn, tools *Tools) (Output, error) {
+		a := askCard()
+		exp := now.Add(2 * time.Minute)
+		due := now.Add(time.Minute)
+		a.RemindAt = &due
+		a.Expires = &exp
+		return Output{Outcome: "ask", Request: &a}, nil
+	})
+	for range 2 {
+		*now = now.Add(time.Minute)
+		ok, e := s.Step(t.Context(), agentFunc(send), nil)
+		check(t, e)
+		if ok {
+			t.Fatal("unexpected run")
+		}
+	}
+	qs, e := s.Questions()
+	check(t, e)
+	if qs[0].State != "expired" {
+		t.Fatal(qs)
+	}
+	if _, e = s.Answer(qs[0].ID, reply(qs[0], "goods")); !errors.Is(e, ErrConflict) {
+		t.Fatal(e)
+	}
+	for range 2 {
+		_, e = s.Deliver(t.Context(), nil)
+		check(t, e)
+	}
+	msgs, e := s.Messages()
+	check(t, e)
+	if len(msgs) != 2 || msgs[0].Kind != "reminder" || msgs[0].State != "suppressed" || msgs[1].State != "suppressed" {
+		t.Fatal(msgs)
+	}
+}

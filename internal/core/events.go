@@ -63,7 +63,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 		return entry, err
 	}
 	// An event can satisfy a reminder even while the model is busy.
-	if e.Type != "timer.due" {
+	if e.Type != "timer.due" && e.Type != "work.continue" {
 		timers, err := list[Timer](tx, "timer", "AND data->>'thread_id'=? AND data->>'cancel_on'=? AND data->>'state'!='cancelled'", e.Thread, e.Type)
 		if err != nil {
 			return entry, err

@@ -83,7 +83,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS source_key ON records(data->>'source',data->>'
 CREATE UNIQUE INDEX IF NOT EXISTS question_key ON records(data->>'thread_id',data->>'$.request.key') WHERE kind='question';
 CREATE INDEX IF NOT EXISTS queue ON records(kind,data->>'state',seq);
 CREATE INDEX IF NOT EXISTS threads ON records(kind,data->>'thread_id',seq);
-CREATE INDEX IF NOT EXISTS due ON records(kind,data->>'state',data->>'due_at');
+CREATE INDEX IF NOT EXISTS due ON records(kind,data->>'state',data->>'due_ms');
 PRAGMA user_version=1;
 `
 
@@ -206,6 +206,20 @@ func New(dir, id, title, goal, zone string) (*Store, error) {
 	}
 	if !identifier.MatchString(id) || strings.TrimSpace(title) == "" {
 		return nil, invalid("project_id or title")
+	}
+	if fi, e := os.Lstat(dir); e == nil {
+		if !fi.IsDir() {
+			return nil, ErrConflict
+		}
+		items, e := os.ReadDir(dir)
+		if e != nil {
+			return nil, e
+		}
+		if len(items) != 0 {
+			return nil, ErrConflict
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
 	}
 	s, err := openStore(dir)
 	if err != nil {
