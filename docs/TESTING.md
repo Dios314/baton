@@ -1,6 +1,18 @@
-# 验收与边界
+# Baton 验收与边界
 
 `make test` 执行静态分析、Go 功能测试和竞态检查。`make e2e` 构建控制台并启动临时 Go 服务执行 Chromium 脚本。以下默认测试使用隔离目录和本地模拟程序。真实 CLI 验证需要单独设置文末的环境变量，可能消耗额度。
+
+## 离线回归
+
+需要 Go 1.25、CGO 编译器及已准备好的依赖。`make cli-e2e` 构建 `batond` 和 `baton`，用 Python 3、Bash、临时目录和模拟执行器运行 `tests/cli_e2e.py` 与 `tests/session_e2e.py`。`make tui-e2e` 额外需要 tmux，启动 `baton-tui`。`make recovery-e2e` 验证长程恢复。浏览器测试另需 Node.js、npm 和 Chromium。
+
+### 会话工具验收要点
+
+1. 在临时端口核对 `baton skill show`、`GET /skill` 与两份会话 Skill 内容一致。`baton context` 应与 `.alwayson/turn.json` 的事件和运行 ID 一致。核对[注入变量](CLI.md#agent-会话工具)的两套名称、`BATON_API` 优先级及旧 `ao` 入口。
+2. 模拟 CLI 写材料后调用 `question ask`。确认退出前已能查卡和材料，迟到的最终回复不产生第二条消息。重启后用 `question get` 和 `question answer` 核对新会话取得实际选择。相同答复只产生一个答复 ID。
+3. 检查普通回复与静默提交、分段检查点与验收、脚本问题恢复和同项目排队。核对 `outbox list` 内部消息与 `operation list` 的外部回执，分别测试重复动作和不同内容冲突。旧 JSON 保持 `alwayson` 字段，脚本自测仍输出 `ALWAYSON_OK`。
+
+## 用例索引
 
 | 设计用例 | 主要自动测试 | 实际验证 |
 |---|---|---|

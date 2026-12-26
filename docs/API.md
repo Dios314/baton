@@ -1,4 +1,4 @@
-# HTTP 接口
+# Baton HTTP 接口
 
 基础地址为 `http://127.0.0.1:8787/api`。请求和响应默认使用 JSON。成功一般返回 200，参数错误为 400，找不到对象为 404，重复键异文、冻结或版本冲突为 409。不同业务项目互相隔离。默认入口只在可信的本机使用。
 
@@ -17,15 +17,77 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
   -d '{"source":"client","source_event_id":"report-1","thread_id":"main","type":"user.message","payload":{"text":"请先问我按周还是按月汇总，在收到答复前不要代选。"}}'
 ```
 
-- `GET /agents` 返回程序名、`available` 和可选的模型配置。可用表示服务启动时找到了程序。登录、配额和联网情况由实际调用确认。Codex 可在宿主设置 `ALWAYSON_CODEX_MODEL=gpt-6.3-astra`、`ALWAYSON_CODEX_EFFORT=max`，实际调用带 `--model`、`--effort`，运行记录保留配置。
+- `GET /agents` 返回程序名、`available` 和可选的模型配置。可用表示服务启动时找到了程序。登录、配额和联网情况由实际调用确认。Codex 可在宿主设置 `ALWAYSON_CODEX_MODEL`、`ALWAYSON_CODEX_EFFORT=max`，实际调用带 `--model`、`--effort`，运行记录保留配置。
 - 支持 `codex`、`claude`、`qodercli`、`codebuddy`、`agy`。创建时省略 `agent` 会沿用宿主默认值。显式选择会持久化到项目，执行中切换返回 409，不支持的名称返回 400，程序缺失返回 503。
 - `GET /runs` 记录执行器 `agent`、是否进入外部执行阶段 `external`。启动时先记宿主配置的 `model`，未指定时用执行器名。CLI 返回实际模型时优先采用返回值。成功、失败和暂停中断都会尽量保留已解析的 `session_id` 与用量。
 - `usage_reported=true` 表示收到用量，此时省略 `tokens` 代表明确的零。两者都缺失表示未知。旧记录中的正数仍有效，过去缺失的回执无法补填。CLI 数据仅用于追踪，不作账单。
 - 已进入外部执行阶段的事件在异常退出、暂停、超时或崩溃后不会自动重放。核实 CLI 原生工具已产生的外部效果后，再用 `POST /events/{id}/retry` 手动重试。只有通过宿主连接器的写入有可核对的操作回执。
 
+## 会话工具接口
+
+`batond` 将实际监听的完整 API 地址注入 `BATON_API`，保留 `AO_API`。会话优先用 `"$BATON_CLI_PATH"` 调用[命令行工具](CLI.md#agent-会话工具)。以下路径除 `/skill` 外均相对 `/projects/{project_id}`，使用同一个 API 入口。
+
+| 请求 | CLI | 返回值 |
+|---|---|---|
+| `GET /skill`（宿主级） | `baton skill show` | UTF-8 Markdown，与会话中的 Baton Skill 一致 |
+| `GET /context?thread=main&run_id=run-1` | `baton context` | 本轮输入快照 |
+| `POST /questions` | `baton question ask` | 完整问题卡，有运行 ID 时立即提交本轮 |
+| `GET /questions/{qid}` | `baton question get` | 原卡、状态及可选答复 `reply` |
+| `POST /runs/{run}/actions` | 提交回复、静默、提问或检查点 | 运行记录，含 `action_hash`，提问时含 `question_id` |
+| `POST /runs/{run}/operations` | `baton operation execute` | 连接器回执，如 `{"receipt":"ref-42"}` |
+
+`GET /context` 的两个参数均可省略。无 `run_id` 时组装指定线程的项目上下文，默认 `main`，不领取任务。提供 `run_id` 时要求活动会话，指定的线程必须匹配，否则返回 409。结果与本轮 `.alwayson/turn.json` 对应，包括当前 `event`、倒序线程历史、问题、消息、操作、`files` 和按需提供的 `work`、`script`、`recovery`。内联 `context` 预算为 64,000 字节，大文件从目录读取。后续临时编辑不会实时写回快照。
+
+### 即时提问
+
+`POST /questions` 的请求体直接包含卡片字段。示例中的运行 ID 换成当前值。独立客户端在项目没有活动运行时可去掉 `run_id` 并传稳定的 `key`。
+
+```json
+{
+  "run_id": "run-1",
+  "thread_id": "main",
+  "key": "period-1",
+  "context": "请确认汇总周期",
+  "questions": [{
+    "id": "period", "type": "single", "required": true, "title": "按什么周期汇总？",
+    "options": [{"id":"week","label":"周"},{"id":"month","label":"月"}]
+  }],
+  "resume": {"work_ref":"work/period.md","step":"汇总"}
+}
+```
+
+- 缺省键依次取 `Idempotency-Key` 头、运行 ID。独立请求必须有键，线程默认为 `main`。独立提问在同一线程同键同卡时返回已有记录。同一运行重复提交相同动作会返回已有回执。跨运行复用已有问题键或提交不同内容返回 409。活动会话新建问题须带 `run_id`。
+- `context` 默认取首题标题。`resume.work_ref` 默认为生成的 `work/ask-*.json`，缺文件时写入问题内容，已有进度保留。`resume.step` 默认 `continue`。可用 `attachments` 传项目路径数组，`remind_at` 和 `expires_at` 使用 RFC3339。
+- 每卡 1–10 题，ID 不重复。HTTP 请求要写明 `type`，必答题加 `"required":true`。`text` 不带选项，`single` 或 `multiple` 各需 2–6 个选项，选项 ID 和标签分别唯一。可用 `"allow_other":false` 禁用自填，`recommended` 仅作提示。
+- 提交时保存问题、恢复材料及内部通知，返回 `question_id`、`question_rev`、`request`、`refs` 和状态。会话中的提问立即提交，CLI 收到成功回执后应退出。用户用[答复接口](#提问与恢复)提交决定。
+
+### 一次提交
+
+`POST /runs/{run}/actions` 接受下列一种正文。可另带匹配的 `thread_id`。此处的 `ask` 要把完整卡片放在 `request`，必须提供 `key`、`context`、`questions` 和 `resume`，本接口不会补齐这些字段。
+
+| 命令或场景 | JSON 正文 |
+|---|---|
+| `baton message send` | `{"action":"send","message":"已核价"}` |
+| `baton run silent` | `{"action":"silent"}` |
+| `baton work checkpoint` | `{"action":"checkpoint","summary":"已核货款"}` |
+| `baton work complete` | `{"action":"complete","summary":"已核总价"}` |
+| 完整提问 | `{"action":"ask","request":{"key":"date-1","context":"交付","questions":[{"id":"date","type":"text","title":"哪天交付？","required":true}],"resume":{"work_ref":"work/date.md","step":"继续"}}}` |
+
+普通任务允许发送、静默或提问。分段工作允许检查点、申请完成或提问。脚本开发和修复只能用提问中断，先问再改入口，交付时直接简短回复。验收状态另查 `GET /work`。
+
+服务从绑定的临时目录收集材料，检查执行权、项目版本和动作，再一并提交。仅接受四个受管目录下的一级普通文件，每轮至多 32 份改动，含自动新增的恢复文件。拒绝删除、软硬链接、嵌套目录及修改 `AGENTS.md`、`goal.md`。路径与大小见[路由索引](#路由索引)。材料校验失败时可在仍活动的会话内修正。回执不确定时先查 `GET /runs/{run}`。
+
+同一运行只提交一次。相同动作请求即使重启后也能读取已保存的回执，换内容返回 409。成功后立即退出，迟到的 CLI 回复或错误只可补充运行元数据，不会再提交材料或消息。
+
+### 外部连接器
+
+普通和分段会话可在收尾前向 `POST /runs/{run}/operations` 提交 `{"key":"report-v1","args":{"report":"daily"}}`。调用立即生效，不结束会话，不随材料回滚。脚本会话禁用。仅在获授权且独立宿主已配置 `ALWAYSON_TOOL_URL` 时使用，`ALWAYSON_TOOL_KEY` 可提供 Bearer 凭据。双入口的本机 `/cli/api` 不装配此连接器。
+
+宿主向连接器 POST 操作记录，用项目、线程和业务键生成稳定的 `operation_id`，同时作为 `Idempotency-Key`。对端应去重并返回非空成功回执。同键同参数复用成功回执，参数不同返回 409。结果未知须在外部核实后再登记回执，勿改键重发。原生 Shell 和网络操作没有这套回执。
+
 ## 会话结果协议
 
-CLI 启动时从临时目录读取 `.alwayson/turn.json` 中的当前事件、线程历史、问题与答复、项目文件清单和可选分段任务。可直接读取项目材料。普通最终文本进入 Outbox。结构化动作可写入 `.alwayson/result.json`，或以整个最终回复返回单个 JSON 对象。文件优先，顶层 `alwayson` 是保留字段。
+新会话优先用上面的 CLI 工具。普通最终文本进入 Outbox。兼容旧客户端时，可写 `.alwayson/result.json` 或以整个最终回复返回单个 JSON 对象。文件优先，顶层保留字段仍为 `alwayson`，勿与收尾命令混用。
 
 | 动作 | 示例 |
 |---|---|
@@ -35,7 +97,7 @@ CLI 启动时从临时目录读取 `.alwayson/turn.json` 中的当前事件、�
 | 分段检查点 | `{"alwayson":"checkpoint","summary":"已整理第一批材料","done":false}` |
 | 可选宿主连接器 | `{"alwayson":"silent","operations":[{"key":"report-v1","args":{"dry":true}}]}` |
 
-简单提问省略 `options` 即为自由文本。完整多题用 `request`，结构见工作目录的 `.alwayson/ask.schema.json`。提问会结束会话，答复生成 `question.answered` 事件并交给届时选中的 CLI。分段任务只接受 `checkpoint` 和 `ask_user`。每次会话都在新的临时目录运行，材料提交须通过项目版本、执行权、文件及动作检查。
+简单提问省略 `options` 即为自由文本。完整多题用 `request`，结构见工作目录的 `.alwayson/ask.schema.json`。提问会结束会话，普通任务的答复生成 `question.answered` 事件并交给届时选中的 CLI。分段任务只接受 `checkpoint` 和 `ask_user`。每次会话都在新的临时目录运行，材料提交须通过项目版本、执行权、文件及动作检查。
 
 分段任务还可把非空检查点摘要写入 `.alwayson/progress.txt`（继续）或 `.alwayson/done.txt`（申请完成）。两者与 `.alwayson/result.json` 互斥。控制文件冲突、空摘要或 JSON 不合法会拒绝本次提交，禁止回退到普通回复。申请完成仍须通过 `output` 和 `must_contain` 验收。
 
@@ -75,11 +137,13 @@ curl -sS "$p/threads/t42"
 curl -sS "$p/file?path=artifacts/comparison.csv"
 ```
 
-回答自带问题 ID 和版本作为去重依据。同一答复再次提交会返回原有的 `answer_id`。普通追问走 `/events`，不会自动填写问题。单选可用 `text` 替代选择，多选在允许补充时可同时传 `selected` 和 `text`。纯文本必须非空。关闭使用 `POST /questions/{id}/dismiss`，可带 `{"reason":"…"}`。卡片的 `remind_at`、`expires_at` 使用 RFC3339。问题绑定工作文件、目标和附件版本。
+普通问题答复后在原线程产生 `question.answered`，新会话按 `event.payload.answers` 和卡片中的选项 ID 继续。工作问题携带原 `work_id`。脚本问题的答复事件直接标为已消费，唤醒原脚本事件，实际答复从 `script.answer` 读取。等待期间不占用模型会话，可重启或切换执行器。
+
+回答自带问题 ID 和版本作为去重依据。同一答复再次提交会返回原有的 `answer_id`。普通追问走 `/events`，不会自动填写问题。单选可用 `text` 替代选择，多选在允许补充时可同时传 `selected` 和 `text`。纯文本必须非空。关闭使用 `POST /questions/{id}/dismiss`，可带 `{"reason":"…"}`。卡片的 `remind_at`、`expires_at` 使用 RFC3339。问题绑定工作文件、目标和附件版本。引用变化会使未决卡变为 `superseded`，失效卡、旧版本或冲突答复返回 409。
 
 ## 路由索引
 
-下表路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode`、`bash` 和 `long_work`。
+[会话工具接口](#会话工具接口)列出技能、上下文、即时提问、查卡、动作和连接器。下表其余路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode`、`bash` 和 `long_work`。
 
 | 方法和路径 | 说明 |
 |---|---|
@@ -103,13 +167,15 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 | `POST /export`、`POST /activate` | 下载归档或接管冻结副本 |
 | `GET /work`、`POST /work`、`DELETE /work/{work_id}` | 可选分段工作，查看、创建与取消 |
 
+`GET /outbox` 返回内部消息、问题与提醒。默认 `delivered` 和 `local/{notification_id}` 表示已进入项目动态，不能据此认定已发邮件或外部聊天消息。
+
 模型执行、定时扫描、出站投递可以独立推进。同一项目仍然串行执行模型。推理期间到期的定时器会先入队，待取得执行权后再调用模型。已过期的问题不再投递。出站渠道必须返回非空回执，否则记录为 `unknown`。
 
 如果崩溃前发出的外部操作还在进行或结果未知，事件会在重新执行前被隔离。`POST /events/{id}/retry` 此时返回 409。通过 `GET /operations` 查找操作，用 `run_id` 与执行记录对应。在外部系统核实成功后，调用 `POST /operations/{op}/reconcile` 提交实际回执，再重试原事件。分段任务因事件隔离或耗尽重试次数而失败时，`GET /work` 会返回 `state=failed`、`failed_event_id` 和 `error`。成功重新入队后沿用原检查点和运行预算。
 
 文件写入格式为 `{"expected_revision":1,"content":"正文"}`。版本来自项目 `/status`，单文件限制 2 MiB UTF-8。支持 `AGENTS.md`、`goal.md` 及 `inputs/`、`work/`、`memory/`、`artifacts/` 下的一级文件。标识和文件名使用 1–64 个英文字母、数字、下划线、短横线或点，首位不能是点。普通 JSON 请求最大 4 MiB。
 
-定时器必填 `thread_id`、`key`、`instruction`，一次性安排加 `due_at`。周期安排使用 `due_at` 和 `every_seconds`（最少 60 秒），或使用 `daily` 如 `09:30` 按项目时区每天触发。离线错过多个周期时合并。`cancel_on` 可绑定同线程后续事件类型。CLI 会话结果只能创建一次性跟进。
+新建定时器必填 `thread_id` 和 `key`。普通提醒还需 `instruction`，脚本安排默认以脚本名为指令。一次性安排加 `due_at`。周期安排使用 `due_at` 和 `every_seconds`（最少 60 秒），或使用 `daily` 如 `09:30` 按项目时区每天触发。离线错过多个周期时合并。`cancel_on` 可绑定同线程后续事件类型。旧 JSON 结果中的 `timers` 只允许将来的一次性跟进。会话中的 `baton timer add` 直接使用项目接口，可设周期。
 
 ## Bash 执行器
 
@@ -132,9 +198,9 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 ### 运行与故障
 
 - `build` 和 `repair` 会启动当前项目的 Agent。宿主要求交付单份脚本，执行 `bash -n`，再在单独的临时目录执行脚本的 `--self-test`。自测须在 10 秒内正常退出，只打印 `ALWAYSON_OK`。业务调用另开一次 `execute` 运行。开发、修复与执行沿用同一个事件 ID，分别记账。手动发布的脚本只做语法检查，不会在登记时试跑业务。
-- `execute` 使用 Bash 直接运行发布版本，工作目录与 Agent 一样包含受管项目材料和 `.alwayson/turn.json`。标准输入为当前事件 `payload` 的单行 JSON。可读取 `AO_EVENT_ID`、`AO_PROJECT_ID`、`AO_SCRIPT_ID`、`AO_THREAD_ID`。脚本无需返回控制协议。标准输出按文本处理，非空时进入项目动态。成功退出并通过材料校验后才提交文件。直接改写入口文件不会改变发布版本，摘要不符会阻止运行。
+- `execute` 使用 Bash 直接运行发布版本，工作目录与 Agent 一样包含受管项目材料和 `.alwayson/turn.json`。标准输入为当前事件 `payload` 的单行 JSON。可读取 `BATON_EVENT_ID`、`BATON_PROJECT_ID`、`BATON_SCRIPT_ID`、`BATON_THREAD_ID` 及其 `AO_*` 兼容名。Bash 执行阶段不提供 Agent 活动会话。脚本无需返回控制协议。标准输出按文本处理，非空时进入项目动态。成功退出并通过材料校验后才提交文件。直接改写入口文件不会改变发布版本，摘要不符会阻止运行。
 - 执行记录含 `phase`、`script_id`、`script_version`、`script_sha256` 和可用的 `exit_code`、`stdout`、`stderr`。输出和诊断分别最多保留 64 KiB、16 KiB，超过时标记 `truncated`。Bash 运行的模型用量为零。脚本执行默认超时 60 秒，范围 1–86400 秒，同时受宿主会话时限约束。
-- API 的 `auto_repair` 与 `retry_safe` 默认关闭。前者允许已知非零退出后将失败记录交给 Agent，每个事件最多自动修复一次。后者仅适用于可重复执行的业务。修复通过但未开启 `retry_safe` 时，事件标为失败，核实外部效果后再请求 `POST /events/{id}/retry`。修复或自测失败不覆盖发布版。暂停、异常中断、超时、执行后的材料冲突均不会自动重跑。外部系统去重可使用 `AO_EVENT_ID`。
+- API 的 `auto_repair` 与 `retry_safe` 默认关闭。前者允许已知非零退出后将失败记录交给 Agent，每个事件最多自动修复一次。后者仅适用于可重复执行的业务。修复通过但未开启 `retry_safe` 时，事件标为失败，核实外部效果后再请求 `POST /events/{id}/retry`。修复或自测失败不覆盖发布版。暂停、异常中断、超时、执行后的材料冲突均不会自动重跑。外部系统去重可使用 `BATON_EVENT_ID`。
 - 可通过历史版本接口读取旧源码，再以最新的 `expected_version` 和旧内容重新发布。注册配置、历史版本、材料、事件和回执都随项目快照迁移。Bash、脚本依赖和 CLI 登录由目标宿主提供。
 
 ## 快照
@@ -148,11 +214,13 @@ curl -fsS -H 'Content-Type: application/zip' --data-binary @quotes.zip http://12
 curl -fsS -H 'Content-Type: application/json' -d '{"source_stopped":true}' http://127.0.0.1:8788/api/projects/quotes/activate
 ```
 
+建议先协调上游停发并等当前会话结束。暂停会中断活动执行，暂停期间仍能接收事件和答案。快照包含项目材料、历史版本、合规草稿、脚本、问题答复、定时器、运行、Outbox 和操作回执。导入后默认冻结。目标宿主需自行部署匹配的 `batond` 和 `baton`、CLI 与登录、Bash 及依赖、连接器和密钥，按需开启 `-long-work`。临时目录、宿主程序、登录环境和厂商会话不随项目迁移。
+
 导出需等待活动执行和外部请求结束。包内包含 `project.json`、可读文件、`manifest.json`、`state/snapshot.json` 及有引用的不可变内容。归档和解压总量各限 64 MiB，最多 10,000 项。只导入来自可信来源的本程序快照。设计目录下的静态模拟样本用于对照，不能直接当作运行时归档。两个独立副本无法靠本地锁互斥，跨宿主接管须自行协调来源停发、外部入站重放和旧实例停用。
 
 ## 可选长程工作
 
-在开启 `-long-work` 的宿主上提交以下示例。离线演示会分两步写入含有 `DEMO_COMPLETE` 的交付文件。真实 CLI 使用 `checkpoint` 保存进度，或用 `ask_user` 暂停并等待决定。
+在开启 `-long-work` 的宿主上提交以下示例。离线演示会分两步写入含有 `DEMO_COMPLETE` 的交付文件。真实 CLI 使用 `baton work checkpoint` 保存进度，`baton work complete` 请求验收，或用 `baton question ask` 提问后退出。
 
 ```sh
 curl -sS "$p/work" -H 'Content-Type: application/json' \

@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"alwayson/internal/core"
+	"alwayson/skills"
 )
 
 func fixture(t *testing.T, name, code string) (*Host, *core.Store) {
@@ -55,17 +57,55 @@ func TestFiveCLIs(t *testing.T) {
 			t.Setenv("MULTICA_WORKSPACE_ID", "private")
 			t.Setenv("ALWAYSON_TOOL_KEY", "private")
 			t.Setenv("CODEX_HOME", "isolated-host")
+			t.Setenv("BATON_API", "stale")
+			t.Setenv("AO_RUN_ID", "stale")
+			t.Setenv("BATON_SCRIPT_ID", "stale")
+			t.Setenv("AO_WORK_ID", "stale")
+			t.Setenv("BATON_SECRET", "private")
+			t.Setenv("FIXTURE_PROVIDER", tc.name)
+			client := filepath.Join(t.TempDir(), "baton")
+			if err := os.WriteFile(client, []byte("#!/bin/sh\nexit 17\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("ALWAYSON_AO_BIN", client)
+			t.Setenv("FIXTURE_CLIENT", client)
+			expected := filepath.Join(t.TempDir(), "SKILL.md")
+			if err := os.WriteFile(expected, []byte(skills.AlwaysOn), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("FIXTURE_SKILL", expected)
 			script := fmt.Sprintf(`test -z "${MULTICA_WORKSPACE_ID-}${ALWAYSON_TOOL_KEY-}${CODEX_HOME-}"
 case "$*" in *private-prompt-42*) exit 9;; esac
 case "$*" in *%s*) :;; *) exit 10;; esac
 case "$*" in *"--model fixture-model"*) :;; *) exit 11;; esac
 test -f AGENTS.md && test -f goal.md && test -f memory/index.md
 grep -q private-prompt-42 .alwayson/turn.json
+test -z "${BATON_SECRET-}${BATON_SCRIPT_ID-}${AO_SCRIPT_ID-}${AO_WORK_ID-}${BATON_WORK_ID-}"
+test "$BATON_API" = http://127.0.0.1:3456/cli/api
+test "$BATON_CLI_PATH" = "$FIXTURE_CLIENT"
+test "$(command -v baton)" = "$FIXTURE_CLIENT"
+test "$BATON_PROJECT_ID/$BATON_THREAD_ID/$BATON_AGENT" = "p/main/$FIXTURE_PROVIDER"
+test "$BATON_ROOT" = "$PWD"
+test "$BATON_SKILL_PATH" = "$PWD/.agents/skills/baton/SKILL.md"
+cmp "$BATON_SKILL_PATH" .claude/skills/baton/SKILL.md
+cmp "$BATON_SKILL_PATH" "$FIXTURE_SKILL"
+grep -q "$BATON_RUN_ID" .alwayson/turn.json
+grep -q "$BATON_EVENT_ID" .alwayson/turn.json
+for key in API CLI_PATH PROJECT_ID THREAD_ID EVENT_ID RUN_ID AGENT SKILL_PATH ROOT; do
+  test -n "$(printenv BATON_$key)"
+  test "$(printenv BATON_$key)" = "$(printenv AO_$key)"
+done
+if test "$FIXTURE_PROVIDER" = agy; then prompt="$*"; else prompt=$(cat); fi
+case "$prompt" in *'.agents/skills/baton/SKILL.md'*'$BATON_CLI_PATH'*) :;; *) exit 12;; esac
+grep -q 'BATON_CLI_PATH' AGENTS.md
 echo 'output' > artifacts/final.txt
 cat <<'RESULT'
 %s
 RESULT`, tc.flag, tc.out)
 			h, s := fixture(t, tc.name, script)
+			if err := h.ConfigureCLI("http://127.0.0.1:3456/cli/api"); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := s.Step(t.Context(), h, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -212,5 +252,44 @@ func TestMissingAndTimedOutCLI(t *testing.T) {
 	b := &boundedBuffer{max: 3}
 	if n, err := io.Copy(b, strings.NewReader("1234567890")); err != nil || n != 10 || b.buf.Len() != 3 || !b.truncated {
 		t.Fatal("unbounded capture")
+	}
+}
+
+func TestClientLookup(t *testing.T) {
+	sibling, bin := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("ALWAYSON_AO_BIN", "")
+	self := filepath.Join(sibling, "alwayson")
+	if _, err := findClient(self); !errors.Is(err, ErrNoClient) {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(bin, "ao"), filepath.Join(bin, "baton"),
+		filepath.Join(sibling, "ao"), filepath.Join(sibling, "baton"), filepath.Join(bin, "explicit")} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(path) == "explicit" {
+			t.Setenv("ALWAYSON_AO_BIN", path)
+		}
+		if got, err := findClient(self); err != nil || got != path {
+			t.Fatalf("want %s, got %s, %v", path, got, err)
+		}
+	}
+	t.Setenv("ALWAYSON_AO_BIN", filepath.Join(bin, "missing"))
+	if _, err := findClient(self); err == nil || errors.Is(err, ErrNoClient) {
+		t.Fatal("must not ignore a broken explicit override", err)
+	}
+}
+
+func TestWorkSessionEnvironment(t *testing.T) {
+	h := &Host{client: "/opt/bin/ao"}
+	env, err := h.sessionEnv(nil, t.TempDir(), core.Turn{Work: &core.Work{WorkSpec: core.WorkSpec{ID: "review"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PATH=/opt/bin", "AO_WORK_ID=review", "BATON_WORK_ID=review", "BATON_CLI_PATH=/opt/bin/ao"} {
+		if !slices.Contains(env, want) {
+			t.Error("missing", want)
+		}
 	}
 }

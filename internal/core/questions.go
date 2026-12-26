@@ -191,10 +191,7 @@ func invalidateQuestions(tx *sql.Tx) error {
 	return nil
 }
 
-func ask(tx *sql.Tx, thread string, a Ask, now time.Time) (Question, error) {
-	if err := a.Validate(); err != nil {
-		return Question{}, err
-	}
+func priorQuestion(tx *sql.Tx, thread string, a Ask) (Question, error) {
 	prior, err := list[Question](tx, "question", "AND data->>'thread_id'=? AND data->>'$.request.key'=?", thread, a.Key)
 	if err != nil {
 		return Question{}, err
@@ -205,6 +202,11 @@ func ask(tx *sql.Tx, thread string, a Ask, now time.Time) (Question, error) {
 		}
 		return prior[0], nil
 	}
+	return Question{}, nil
+}
+
+// Both callers validate before staging the resume document.
+func createQuestion(tx *sql.Tx, thread string, a Ask, now time.Time) (Question, error) {
 	if a.Expires != nil && !a.Expires.After(now) {
 		return Question{}, invalid("question expired")
 	}
@@ -219,7 +221,7 @@ func ask(tx *sql.Tx, thread string, a Ask, now time.Time) (Question, error) {
 		}
 		q.Refs[path] = d.Revision
 	}
-	if err = saveQuestion(tx, q); err != nil {
+	if err := saveQuestion(tx, q); err != nil {
 		return q, err
 	}
 	return q, queueMessage(tx, Message{ID: q.ID, Thread: thread, Kind: "question", QuestionID: q.ID, Text: a.Context, At: now})

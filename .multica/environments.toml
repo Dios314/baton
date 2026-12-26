@@ -1,10 +1,10 @@
 [environments.alwayson]
-label = "Always-on Agent · LAN Demo"
+label = "Baton"
 start = """
 set -e
 unset ALWAYSON_MODEL ALWAYSON_CHAT_URL ALWAYSON_API_KEY ALWAYSON_TOOL_URL ALWAYSON_TOOL_KEY
 make all
-exec ./bin/alwayson -addr "0.0.0.0:$MULTICA_PORT" -data data/preview
+exec ./bin/batond -addr "0.0.0.0:$MULTICA_PORT" -data data/preview
 """
 url = "http://127.0.0.1:$MULTICA_PORT"
 ready = "http://127.0.0.1:$MULTICA_PORT/api/health"

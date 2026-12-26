@@ -73,6 +73,8 @@ set -eu
 if [[ ${1:-} == --self-test ]];then echo ALWAYSON_OK;exit 0;fi
 test -z "${ALWAYSON_CODEX_MODEL-}${MULTICA_WORKSPACE_ID-}"
 test "$AO_SCRIPT_ID" = report
+test "$BATON_SCRIPT_ID/$BATON_PROJECT_ID/$BATON_THREAD_ID/$BATON_EVENT_ID" = "$AO_SCRIPT_ID/$AO_PROJECT_ID/$AO_THREAD_ID/$AO_EVENT_ID"
+test -z "${BATON_API-}${AO_API-}${BATON_CLI_PATH-}${AO_CLI_PATH-}"
 test "$AO_PROJECT_ID" = test
 test -s .alwayson/turn.json
 cat > artifacts/payload.json

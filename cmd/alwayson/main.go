@@ -68,6 +68,12 @@ func run() error {
 		return err
 	}
 	defer l.Close()
+	addrLocal := l.Addr().(*net.TCPAddr)
+	if host, ok := a.(*agent.Host); ok {
+		if err := configureClient(host, "http://"+addrLocal.String()+"/api"); err != nil {
+			return err
+		}
+	}
 	service, err := httpapi.New(*data, a, tool, *longWork)
 	if err != nil {
 		return err
@@ -77,6 +83,13 @@ func run() error {
 	if *localData != "" {
 		host, err := agent.NewHost("codex", *timeout)
 		if err != nil {
+			return err
+		}
+		loop := *addrLocal
+		if loop.IP.IsUnspecified() {
+			loop.IP = net.IPv4(127, 0, 0, 1)
+		}
+		if err := configureClient(host, "http://"+loop.String()+"/cli/api"); err != nil {
 			return err
 		}
 		local, err := httpapi.New(*localData, host, nil, *longWork)
@@ -89,7 +102,7 @@ func run() error {
 	server := http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(l) }()
-	log.Printf("Always-on Agent http://%s model=%s mode=privileged", l.Addr(), a.Name())
+	log.Printf("Baton（接力） http://%s agent=%s mode=privileged", l.Addr(), a.Name())
 	select {
 	case err = <-result:
 		return err
@@ -98,6 +111,17 @@ func run() error {
 		defer cancel()
 		return server.Shutdown(wait)
 	}
+}
+
+// A standalone daemon can still use the original file-based protocol.
+// An explicit misconfiguration must fail startup instead of silently falling back.
+func configureClient(host *agent.Host, api string) error {
+	err := host.ConfigureCLI(api)
+	if errors.Is(err, agent.ErrNoClient) {
+		log.Printf("Baton: %v. Using legacy .alwayson control files without session CLI or Skill", err)
+		return nil
+	}
+	return err
 }
 
 // Check the resolved locations before either service opens any projects.

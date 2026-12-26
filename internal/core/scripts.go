@@ -349,8 +349,10 @@ func finishScript(tx *sql.Tx, run *Run, docs map[string]Document, e *Entry, q Qu
 		return nil
 	}
 	if q.ID != "" {
-		if _, changed := docs[d.Path]; changed {
-			return invalid("ask before replacing the published script")
+		for path := range docs {
+			if path != q.Request.Resume.Work {
+				return invalid("script questions may only save the resume document")
+			}
 		}
 		if q.State != "open" || q.WorkID != "" || q.ScriptEvent != "" {
 			return ErrConflict

@@ -21,6 +21,16 @@ type output struct {
 	out, diag string
 }
 
+// 在宿主会话中运行测试也不能继承真实 API 或运行身份。
+func TestMain(m *testing.M) {
+	for _, prefix := range []string{"BATON_", "AO_"} {
+		for _, name := range []string{"API", "PROJECT_ID", "THREAD_ID", "RUN_ID", "EVENT_ID"} {
+			os.Unsetenv(prefix + name)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 func invoke(input string, args ...string) output {
 	var out, diag bytes.Buffer
 	code := run(args, strings.NewReader(input), &out, &diag)
@@ -82,6 +92,7 @@ func TestRoutes(t *testing.T) {
 	for _, tc := range []struct{ args, method, path, body string }{
 		{"health", "GET", "/health", ""},
 		{"agents", "GET", "/agents", ""},
+		{"skill show", "GET", "/skill", ""},
 		{"api GET /projects", "GET", "/projects", ""},
 		{"project list", "GET", "/projects", ""},
 		{"project create demo --title 报告 --goal 整理 --agent codex --timezone Asia/Shanghai", "POST", "/projects",
@@ -98,6 +109,8 @@ func TestRoutes(t *testing.T) {
 		{"thread get demo main", "GET", p + "/threads/main", ""},
 		{"question list demo", "GET", p + "/questions", ""},
 		{"question list demo --state open", "GET", p + "/questions?state=open", ""},
+		{"question list demo --state answered", "GET", p + "/questions?state=answered", ""},
+		{"question get demo q", "GET", p + "/questions/q", ""},
 		{"question answer demo q -", "POST", p + "/questions/q/answer",
 			`{"question_id":"q","question_rev":2,"answers":[{"id":"basis","selected":["goods"]}]}`},
 		{"question dismiss demo q --reason 已完成", "POST", p + "/questions/q/dismiss", `{"reason":"已完成"}`},
@@ -414,6 +427,10 @@ func TestUsageDoesNotSend(t *testing.T) {
 	for _, args := range []string{
 		"", "missing", "project list extra", "project activate p", "event retry p ../id",
 		"file put p goal.md --file -", "script disable p s", "timer cancel p k --version -1",
+		"file put p goal.md --file - --revision 0", "memory delete p k --revision 0",
+		"script disable p s --version 0", "timer cancel p k --version 0",
+		"script put p s --timeout 86401", "script run p s --thread ../bad",
+		"timer add p k --script s --at 2099-01-01T00:00:00Z --every 31536001",
 		"script put p s --timeout private", "script put p s --version -1",
 		"script run p s --data {private", "script run p s --wait --timeout 0",
 		"script run p s --data []", "script run p s --data null",

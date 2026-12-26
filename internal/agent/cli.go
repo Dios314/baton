@@ -23,6 +23,8 @@ var providers = []string{"codex", "claude", "qodercli", "codebuddy", "agy"}
 // Host is immutable after construction. Only trusted process configuration
 // determines which binaries to execute, never a project archive or HTTP input.
 type Host struct {
+	api         string
+	client      string
 	bash        string
 	primary     string
 	timeout     time.Duration
@@ -113,7 +115,8 @@ func childEnv(dir string) []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "MULTICA_") || strings.HasPrefix(k, "ALWAYSON_") || strings.HasPrefix(k, "CODEX_") && (k != "CODEX_HOME" || os.Getenv("MULTICA_WORKSPACE_ID") != "") {
+		if strings.HasPrefix(k, "BATON_") || strings.HasPrefix(k, "AO_") || strings.HasPrefix(k, "ALWAYSON_") ||
+			strings.HasPrefix(k, "MULTICA_") || strings.HasPrefix(k, "CODEX_") && (k != "CODEX_HOME" || os.Getenv("MULTICA_WORKSPACE_ID") != "") {
 			continue
 		}
 		switch k {
@@ -146,12 +149,13 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	name := in.Agent
 	if name == "" {
 		name = h.primary
+		in.Agent = name
 	}
 	p, ok := h.programs[name]
 	if !ok || p.path == "" {
 		return core.Output{}, fmt.Errorf("%w: %s CLI unavailable on this host", core.ErrUnavailable, name)
 	}
-	dir, err := os.MkdirTemp("", "alwayson-session-")
+	dir, err := os.MkdirTemp("", "baton-session-")
 	if err != nil {
 		return core.Output{}, err
 	}
@@ -160,6 +164,14 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		return core.Output{}, err
 	}
 	prompt := bootstrap
+	env := childEnv(dir)
+	if h.api != "" && h.client != "" {
+		prompt = toolPrompt
+		env, err = h.sessionEnv(env, dir, in)
+		if err != nil {
+			return core.Output{}, err
+		}
+	}
 	if in.Script != nil {
 		prompt += scriptPrompt
 	}
@@ -169,7 +181,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	}
 	cmd := exec.CommandContext(ctx, p.path, args...)
 	cmd.Dir = dir
-	cmd.Env = childEnv(dir)
+	cmd.Env = env
 	cmd.Stdin = input
 	stdout, stderr := &boundedBuffer{max: 16 << 20}, &boundedBuffer{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -177,11 +189,23 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if err = t.BeginExternal(); err != nil {
 		return core.Output{}, err
 	}
+	closeSession := t.BindSession(ctx, in, func(tmp *core.Tools) error {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		return stageMaterials(root, in, tmp)
+	})
 	execErr := cmd.Run()
+	submitted := closeSession()
 	res, parseErr := parseResponse(name, stdout.buf.Bytes())
 	// Keep the CLI's receipt even if the command failed, the result was
 	// malformed, or a later transaction rejects the proposed changes.
 	meta := core.Output{Tokens: res.tokens, UsageReported: res.reported, Session: res.session, Model: res.model}
+	if submitted {
+		return meta, nil
+	}
 	if execErr != nil {
 		if ctx.Err() != nil {
 			return meta, fmt.Errorf("%s: %w", name, ctx.Err())

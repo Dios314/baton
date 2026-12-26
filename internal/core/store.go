@@ -74,6 +74,8 @@ type Store struct {
 	wake        chan struct{}
 	renderMu    sync.Mutex
 	activeMu    sync.Mutex
+	sessionMu   sync.Mutex
+	session     *session
 	activeID    string
 	stopRun     func()
 }
@@ -252,7 +254,7 @@ func New(dir, id, title, goal, zone string) (*Store, error) {
 			return e
 		}
 		for path, text := range map[string]string{
-			"AGENTS.md": "遇到缺少的业务决定时使用 ask_user。只依据已确认的答复行动。\n",
+			"AGENTS.md": "先读取 goal.md、memory/index.md 和本轮的 Baton Skill。缺少业务决定时使用 \"$BATON_CLI_PATH\" question ask，只依据已确认的答复行动。未提供客户端时按启动说明提问。\n",
 			"goal.md":   goal, "memory/index.md": "# 项目记忆\n",
 		} {
 			doc, e := s.stage(path, text, "init")

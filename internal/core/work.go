@@ -216,6 +216,15 @@ func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner strin
 		if q.State != "open" || q.WorkID != "" && q.WorkID != w.ID {
 			return ErrConflict
 		}
+		// A question can commit the work output without spending a step.
+		// Keep its provenance so the answer may accept it unchanged.
+		doc, err := get[Document](tx, "doc", w.Output)
+		if err != nil && !errors.Is(err, ErrMissing) {
+			return err
+		}
+		if doc.Source == owner && !doc.Deleted && doc.SHA != w.Evidence {
+			w.Evidence, w.Repeated = doc.SHA, 0
+		}
 		w.State = "waiting_human"
 		w.Question = q.ID
 		q.WorkID = w.ID

@@ -13,6 +13,8 @@ import (
 const Lease = 2 * time.Minute
 
 type Run struct {
+	ActionHash    string `json:"action_hash,omitempty"`
+	QuestionID    string `json:"question_id,omitempty"`
 	ScriptID      string `json:"script_id,omitempty"`
 	ScriptVersion int64  `json:"script_version,omitempty"`
 	ScriptSHA     string `json:"script_sha256,omitempty"`
@@ -49,6 +51,7 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	RunID    string            `json:"run_id,omitempty"`
 	Script   *ScriptTurn       `json:"script,omitempty"`
 	Recovery *Recovery         `json:"recovery,omitempty"`
 	Agent    string            `json:"agent,omitempty"`
@@ -545,9 +548,19 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		var question Question
 		switch out.Outcome {
 		case "ask":
-			if question, err = ask(tx, e.Thread, *out.Request, now); err != nil {
+			// Same-run replays are served by Submit. A different run must
+			// never adopt another event's card or wait on a closed question.
+			prior, err := priorQuestion(tx, e.Thread, *out.Request)
+			if err != nil {
 				return err
 			}
+			if prior.ID != "" {
+				return ErrConflict
+			}
+			if question, err = createQuestion(tx, e.Thread, *out.Request, now); err != nil {
+				return err
+			}
+			run.QuestionID = question.ID
 		case "send":
 			if err = queueMessage(tx, Message{ID: "msg-" + e.ID, EventID: e.ID, Thread: e.Thread, Text: out.Message, Kind: "message", At: now}); err != nil {
 				return err
@@ -661,6 +674,7 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	}
 	turn, err := s.hydrate(p, e.Event)
 	turn.Agent = run.Agent
+	turn.RunID = run.ID
 	if !external && run.Agent != agent.Name() {
 		err = ErrUnavailable
 	}
@@ -702,6 +716,11 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 			s.activeMu.Unlock()
 		}()
 		out, err = agent.Run(step, turn, t)
+		if t.submitted {
+			// A terminal Baton command has already committed this event. A late
+			// provider reply (even an error) can only add accounting metadata.
+			return true, s.observeSubmitted(run.ID, out)
+		}
 		// A rejected proposal can still have consumed tokens.
 		t.token.observe(out)
 		if err == nil {

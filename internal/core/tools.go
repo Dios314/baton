@@ -29,6 +29,7 @@ type Privileged struct{}
 func (Privileged) Allow(string) error { return nil }
 
 type Tools struct {
+	submitted bool
 	s         *Store
 	token     Run
 	connector Connector

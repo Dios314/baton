@@ -36,7 +36,7 @@ func TestTerminal(t *testing.T) {
 		return string(out)
 	}
 	launch := func(url string) {
-		run("new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "../../bin/alwayson-tui", "-server", url)
+		run("new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "../../bin/baton-tui", "-server", url)
 	}
 	launch(server.URL)
 	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()

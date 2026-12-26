@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"alwayson/internal/core"
+	"alwayson/skills"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,9 @@ func write(w http.ResponseWriter, v any, err error) {
 	if err != nil {
 		status := 500
 		switch {
+		case errors.Is(err, core.ErrUnknown):
+			// A connector may include private response details in its error.
+			status, err = http.StatusConflict, core.ErrUnknown
 		case errors.Is(err, core.ErrMissing):
 			status = 404
 		case errors.Is(err, core.ErrUnavailable):
@@ -57,6 +61,11 @@ func (s *Service) Handler(webDir string) http.Handler {
 		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
+	api.HandleFunc("GET /skill", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, skills.AlwaysOn)
+	})
 	api.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) { v, e := s.projects(); write(w, v, e) })
 	api.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {
 		v, e := decode[Create](r)
@@ -104,6 +113,40 @@ func (s *Service) Handler(webDir string) http.Handler {
 		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
+	route("GET", "context", func(r *http.Request, p *core.Store) (any, error) {
+		return p.Context(r.URL.Query().Get("thread"), r.URL.Query().Get("run_id"))
+	})
+	route("GET", "questions/{qid}", func(r *http.Request, p *core.Store) (any, error) {
+		return p.Question(r.PathValue("qid"))
+	})
+	route("POST", "questions", func(r *http.Request, p *core.Store) (any, error) {
+		in, err := decode[core.QuestionInput](r)
+		if err != nil {
+			return nil, err
+		}
+		if in.Key == "" {
+			in.Key = r.Header.Get("Idempotency-Key")
+		}
+		return p.PostQuestion(in)
+	})
+	route("POST", "runs/{run}/actions", func(r *http.Request, p *core.Store) (any, error) {
+		a, err := decode[core.RunAction](r)
+		if err != nil {
+			return nil, err
+		}
+		return p.Submit(r.PathValue("run"), a)
+	})
+	route("POST", "runs/{run}/operations", func(r *http.Request, p *core.Store) (any, error) {
+		in, err := decode[struct {
+			Key  string         `json:"key"`
+			Args map[string]any `json:"args"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		receipt, err := p.Invoke(r.PathValue("run"), in.Key, in.Args)
+		return map[string]string{"receipt": receipt}, err
+	})
 	if bash {
 		route("GET", "scripts/{name}/versions", func(r *http.Request, p *core.Store) (any, error) { return p.ScriptVersions(r.PathValue("name")) })
 		route("GET", "scripts/{name}/versions/{version}", func(r *http.Request, p *core.Store) (any, error) {

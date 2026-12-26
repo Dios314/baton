@@ -14,12 +14,28 @@ import (
 	"time"
 )
 
-const help = `用法  ao [--api URL] 命令
-地址依次取 --api、AO_API、http://127.0.0.1:8787/cli/api，均为完整 API 地址。
+const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
+地址依次取 --api、BATON_API、AO_API、http://127.0.0.1:8787/cli/api，均为完整 API 地址。
+会话变量优先取 BATON_*，兼容 AO_*。context 和 question ask 默认使用当前项目、线程和运行。
 以下 PROJECT 是项目 ID。JSON 可写原文、-（标准输入）或 @文件。FILE 可用 -。
 
   api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件
   health | agents                               查看健康状态或可用执行器
+  context [PROJECT] [--thread NAME] [--run ID]   本轮输入或项目上下文
+  skill show                                    查看宿主分发给会话的 Skill
+  question ask [PROJECT] (--title TEXT [--option LABEL ...] [--multiple] | --file CARD)
+      [--thread NAME] [--run ID] [--key KEY] [--content TEXT | --content-file FILE]
+      [--attachment PROJECT_PATH ...]            提问并返回问题卡，省略选项为文本题
+  question get PROJECT QUESTION_ID               读取问题、选项及答复
+  question answer PROJECT QUESTION_ID (--text TEXT | --select OPTION_ID ...)
+      适用于单题卡。允许补充的多选题可同时传 --select 和 --text。多题卡使用完整 JSON。
+  message send --text TEXT                       提交当前材料并发送回复
+  run silent                                     提交当前材料并静默结束
+  work checkpoint --summary TEXT                 提交当前分段进度
+  work complete --summary TEXT                   提交交付物并请求验收
+  operation execute KEY JSON                     调用已配置的宿主连接器
+      会话动作读取 BATON_PROJECT_ID 和 BATON_RUN_ID，也可传 --project ID --run ID。
+      回复和进度支持 --file FILE 代替文本。提问、回复、静默和检查点成功后结束本轮。
   project list                                  列出项目
   project create PROJECT --title TITLE --goal GOAL [--agent NAME] [--timezone ZONE]
   project status|pause|resume PROJECT            状态、暂停、恢复
@@ -43,8 +59,10 @@ const help = `用法  ao [--api URL] 命令
   event get|retry PROJECT EVENT_ID               查看或手动重试
   event wait PROJECT EVENT_ID [--stdout] [--timeout SECONDS]
       默认等待 300 秒。等待人工、失败、抑制或超时均停止等待，不重发。
+      同项目会话中 script run 和 timer add 默认使用 BATON_THREAD_ID，其他项目默认 main。
+      不能等待本项目未完成的事件。请异步提交脚本，省略 --wait 和 --stdout。
   thread get PROJECT THREAD                      查看线程
-  question list PROJECT [--state open]           列出问题
+  question list PROJECT [--state STATE]          按 open、answered、dismissed、expired 或 superseded 筛选
   question answer PROJECT QUESTION_ID JSON       提交含问题 ID、版本和答案的完整 JSON
   question dismiss PROJECT QUESTION_ID [--reason TEXT]
 
@@ -90,6 +108,7 @@ var routes = map[string]struct {
 	"event send":      {"POST", "/events", true},
 	"event retry":     {"POST", "/events/{id}/retry", false},
 	"thread get":      {"GET", "/threads/{id}", false},
+	"question get":    {"GET", "/questions/{id}", false},
 	"question answer": {"POST", "/questions/{id}/answer", true},
 	"file list":       {"GET", "/files", false},
 	"memory get":      {"GET", "/memories/{id}", false},
@@ -106,7 +125,22 @@ var routes = map[string]struct {
 }
 
 func (c *client) command(args []string) error {
+	if len(args) >= 2 {
+		switch cmd := args[0] + " " + args[1]; cmd {
+		case "skill show":
+			if len(args) != 2 {
+				return errUsage
+			}
+			return c.send("GET", "/skill", nil)
+		case "question ask":
+			return c.ask(args[2:])
+		case "message send", "run silent", "work checkpoint", "work complete", "operation execute":
+			return c.submit(cmd, args[2:])
+		}
+	}
 	switch args[0] {
+	case "context":
+		return c.showContext(args[1:])
 	case "api":
 		return c.api(args[1:])
 	case "health", "agents":
@@ -129,6 +163,9 @@ func (c *client) command(args []string) error {
 		return fmt.Errorf("无效项目 ID，%w", errUsage)
 	}
 	p := "/projects/" + project
+	if cmd == "question answer" && len(args) > 1 && strings.HasPrefix(args[1], "--") {
+		return c.answer(project, args[0], args[1:])
+	}
 	if r, ok := routes[cmd]; ok {
 		if strings.Contains(r.path, "{id}") {
 			if len(args) == 0 || !idPattern.MatchString(args[0]) {
@@ -179,12 +216,16 @@ func (c *client) command(args []string) error {
 		return c.send("POST", p+"/activate", object{"source_stopped": true})
 	case "question list":
 		state := f.String("state", "", "")
-		if parse(f, args) != nil || (*state != "" && *state != "open") {
-			return errUsage
+		if err := parse(f, args); err != nil {
+			return err
 		}
 		path := p + "/questions"
-		if *state == "open" {
-			path += "?state=open"
+		switch *state {
+		case "":
+		case "open", "answered", "dismissed", "expired", "superseded":
+			path += "?state=" + *state
+		default:
+			return errUsage
 		}
 		return c.send("GET", path, nil)
 	case "file get", "file put":
@@ -200,8 +241,8 @@ func (c *client) command(args []string) error {
 		}
 		name := f.String("file", "", "")
 		rev := f.Int64("revision", -1, "")
-		if parse(f, args[1:]) != nil || *name == "" || *rev < 0 {
-			return fmt.Errorf("写文件需要 --file 和非负 --revision，%w", errUsage)
+		if parse(f, args[1:]) != nil || *name == "" || *rev < 1 {
+			return fmt.Errorf("写文件需要 --file 和正整数 --revision，%w", errUsage)
 		}
 		b, err := c.readText(*name, fileLimit)
 		if err != nil {
@@ -258,8 +299,8 @@ func (c *client) command(args []string) error {
 			resource, opt, query = "memories", "revision", "expected_revision"
 		}
 		version := f.Int64(opt, -1, "")
-		if parse(f, args) != nil || *version < 0 {
-			return fmt.Errorf("需要非负 --%s，%w", opt, errUsage)
+		if parse(f, args) != nil || *version < 1 {
+			return fmt.Errorf("--%s 需要正整数，%w", opt, errUsage)
 		}
 		path := fmt.Sprintf("%s/%s/%s?%s=%d", p, resource, id, query, *version)
 		return c.send("DELETE", path, nil)
@@ -283,8 +324,8 @@ func (c *client) putScript(p, name string, args []string) error {
 	if err := parse(f, args); err != nil {
 		return err
 	}
-	if *version < 0 || (specified(f, "timeout") && *timeout <= 0) {
-		return fmt.Errorf("版本须非负，超时须为正秒数，%w", errUsage)
+	if *version < 0 || (specified(f, "timeout") && (*timeout <= 0 || *timeout > 86400)) {
+		return fmt.Errorf("版本须非负，超时范围为 1 至 86400 秒，%w", errUsage)
 	}
 	if !specified(f, "repair") {
 		*repair = *goal != ""
@@ -312,13 +353,16 @@ func (c *client) putScript(p, name string, args []string) error {
 func (c *client) addTimer(p, key string, args []string) error {
 	f := flags()
 	script := f.String("script", "", "")
-	thread := f.String("thread", "main", "")
+	thread := f.String("thread", defaultThread(p), "")
 	instruction := f.String("instruction", "", "")
 	daily := f.String("daily", "", "")
 	at := f.String("at", "", "")
 	every := f.Int64("every", 0, "")
 	if err := parse(f, args); err != nil {
 		return err
+	}
+	if !idPattern.MatchString(*thread) || (*script != "" && !idPattern.MatchString(*script)) {
+		return errUsage
 	}
 	if *instruction == "" {
 		*instruction = *script
@@ -341,8 +385,8 @@ func (c *client) addTimer(p, key string, args []string) error {
 		}
 		body["due_at"] = *at
 		if specified(f, "every") {
-			if *every < 60 {
-				return fmt.Errorf("--every 至少 60 秒，%w", errUsage)
+			if *every < 60 || *every > 31536000 {
+				return fmt.Errorf("--every 范围为 60 至 31536000 秒，%w", errUsage)
 			}
 			body["every_seconds"] = *every
 		}
@@ -359,7 +403,7 @@ func (c *client) runOrWait(p, id string, submit bool, args []string) error {
 	if submit {
 		f.StringVar(&key, "key", "", "")
 		f.StringVar(&data, "data", "{}", "")
-		f.StringVar(&thread, "thread", "main", "")
+		f.StringVar(&thread, "thread", defaultThread(p), "")
 		f.BoolVar(&wait, "wait", false, "")
 	}
 	if err := parse(f, args); err != nil {
@@ -369,6 +413,12 @@ func (c *client) runOrWait(p, id string, submit bool, args []string) error {
 		return fmt.Errorf("--timeout 需要有效的正秒数，%w", errUsage)
 	}
 	if submit {
+		if !idPattern.MatchString(thread) {
+			return errUsage
+		}
+		if (wait || *stdout) && inCurrentSession(p) {
+			return fmt.Errorf("当前项目需在本轮结束后才会执行脚本，请异步提交，%w", errUsage)
+		}
 		if !wait && !*stdout && specified(f, "timeout") {
 			return fmt.Errorf("等待超时需配合 --wait 或 --stdout，%w", errUsage)
 		}
@@ -382,6 +432,7 @@ func (c *client) runOrWait(p, id string, submit bool, args []string) error {
 		if key == "" {
 			key = rand.Text()
 		}
+		// source 是事件去重键的一部分，新旧命令必须保持一致。
 		body := object{
 			"script_id": id, "type": "script.run", "thread_id": thread,
 			"source": "ao", "source_event_id": key, "payload": payload,
@@ -404,7 +455,7 @@ func (c *client) runOrWait(p, id string, submit bool, args []string) error {
 	defer cancel()
 	if err := c.wait(ctx, p, id, *stdout); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("等待事件 %s 超时，可用 ao event wait 继续查询", id)
+			return fmt.Errorf("等待事件 %s 超时，可用 baton event wait 继续查询", id)
 		}
 		return fmt.Errorf("事件 %s，%w", id, err)
 	}
@@ -427,6 +478,9 @@ func (c *client) wait(ctx context.Context, p, id string, stdout bool) error {
 		}
 		switch event.State {
 		case "pending", "claimed":
+			if inCurrentSession(p) {
+				return fmt.Errorf("当前项目的事件尚未完成（%s），本轮结束前不能等待，请用 baton event get 查询", event.State)
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()

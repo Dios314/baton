@@ -1,4 +1,4 @@
-// ao 是 Always-on 的命令行客户端。
+// baton 是接力的命令行客户端，兼容 ao。
 package main
 
 import (
@@ -37,25 +37,32 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+func env(name string) string {
+	if v := os.Getenv("BATON_" + name); v != "" {
+		return v
+	}
+	return os.Getenv("AO_" + name)
+}
+
 func run(args []string, in io.Reader, out, diag io.Writer) int {
 	if len(args) > 0 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
 		fmt.Fprint(out, help)
 		return 0
 	}
-	base := os.Getenv("AO_API")
+	base := env("API")
 	if base == "" {
 		base = defaultAPI
 	}
 	f := flags()
 	f.StringVar(&base, "api", base, "")
 	if f.Parse(args) != nil || f.NArg() == 0 {
-		fmt.Fprintln(diag, "ao 请用 ao --help 查看用法")
+		fmt.Fprintln(diag, "请用 baton --help 查看用法")
 		return 2
 	}
 	u, err := url.Parse(base)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
-		fmt.Fprintln(diag, "ao 需要完整的 HTTP(S) API 地址，不含凭据、查询或片段")
+		fmt.Fprintln(diag, "baton 需要完整的 HTTP(S) API 地址，不含凭据、查询或片段")
 		return 2
 	}
 	// 每个请求独占一个 HTTP/1 连接，避免复用连接或 HTTP/2 流重试导致写入重放。
@@ -72,7 +79,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 		},
 	}
 	if err := c.command(f.Args()); err != nil {
-		fmt.Fprintln(diag, "ao", err)
+		fmt.Fprintln(diag, "baton", err)
 		if errors.Is(err, errUsage) {
 			return 2
 		}
@@ -81,10 +88,10 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 	return 0
 }
 
-var errUsage = errors.New("参数有误，请查看 ao --help")
+var errUsage = errors.New("参数有误，请查看 baton --help")
 
 func flags() *flag.FlagSet {
-	f := flag.NewFlagSet("ao", flag.ContinueOnError)
+	f := flag.NewFlagSet("baton", flag.ContinueOnError)
 	// flag 的默认错误可能包含用户提供的值。
 	f.SetOutput(io.Discard)
 	return f

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"alwayson/internal/agent"
+
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,5 +77,18 @@ func TestLocalAgentsAreSeparate(t *testing.T) {
 		if w.Code != c.want {
 			t.Errorf("%+v got %d", c, w.Code)
 		}
+	}
+}
+
+func TestLegacyDaemonWithoutClient(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("ALWAYSON_AO_BIN", "")
+	h := new(agent.Host)
+	if err := configureClient(h, "http://127.0.0.1:8787/api"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ALWAYSON_AO_BIN", filepath.Join(t.TempDir(), "missing"))
+	if err := configureClient(h, "http://127.0.0.1:8787/api"); err == nil {
+		t.Fatal("bad explicit override silently ignored")
 	}
 }

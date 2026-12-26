@@ -1,29 +1,29 @@
-# ao 使用指南
+# Baton 命令行指南
 
-`ao` 是 Always-on 的非交互式 HTTP 客户端，使用 Go 1.25 标准库。在仓库根目录构建并加入当前终端的搜索路径。
+`baton` 是 Baton（接力）的非交互式 HTTP 客户端，使用 Go 1.25 标准库。在仓库根目录构建并加入当前终端的搜索路径。
 
 ```sh
 make client
 export PATH="$PWD/bin:$PATH"
-ao --help
+baton --help
 ```
 
-以下示例假定 `ao` 已在 `PATH` 中。`ao --help` 或命令末尾的 `--help` 列出全部用法。示例中的项目、事件、问题、运行 ID 及版本号需要替换为实际值。
+以下示例假定 `baton` 已在 `PATH` 中。`baton --help` 或命令末尾的 `--help` 列出全部用法。示例中的项目、事件、问题、运行 ID 及版本号需要替换为实际值。
 
 ## 连接与输入输出
 
-地址按 `--api URL`、`AO_API`、`http://127.0.0.1:8787/cli/api` 的顺序选取。请给出完整 HTTP(S) API 地址，不附带凭据、查询或片段。单入口宿主可使用 `/api`，双入口宿主的 `/cli/api` 会连接真实执行器，触发任务可能消耗额度。
+旧命令 `ao` 仍可用。地址按 `--api URL`、`BATON_API`、`AO_API`、`http://127.0.0.1:8787/cli/api` 的顺序选取。请给出完整 HTTP(S) API 地址，不附带凭据、查询或片段。单入口宿主可使用 `/api`，双入口宿主的 `/cli/api` 会连接真实执行器，触发任务可能消耗额度。
 
 ```sh
-ao health
-ao agents
-ao --api http://127.0.0.1:8787/api project list
-export AO_API=http://127.0.0.1:8787/cli/api
-ao api GET /projects
-ao api GET '/projects/report/questions?state=open'
+baton health
+baton agents
+baton --api http://127.0.0.1:8787/api project list
+export BATON_API=http://127.0.0.1:8787/cli/api
+baton api GET /projects
+baton api GET '/projects/report/questions?state=open'
 ```
 
-- `ao api METHOD /path [JSON]` 直通 API，路径相对于所选地址，以单个 `/` 开头。导入 ZIP 的用法见文末。
+- `baton api METHOD /path [JSON]` 直通 API，路径相对于所选地址，以单个 `/` 开头。导入 ZIP 的用法见文末。
 - 所有 JSON 参数支持内联原文、`-` 读取标准输入、`@文件` 读取本地文件。普通 JSON 请求上限为 4 MiB。`--file` 接受文件路径或 `-`，脚本及项目文件按 UTF-8 原文读取，单文件上限为 2 MiB。
 - 成功时将响应原样写入标准输出，通常为 JSON。`--stdout` 只写出脚本的标准输出，快照导出直接写出 ZIP 字节。诊断只写标准错误。成功退出码为 0，用法、网络、非 2xx 响应及等待失败均为非零。
 - 客户端使用 HTTP/1.1，单次请求限时 60 秒，拒绝重定向，不自动重发写请求。连接中断后，服务端可能已完成写入，请先查事件、运行和操作回执。
@@ -32,28 +32,69 @@ ao api GET '/projects/report/questions?state=open'
 ## 项目与执行器
 
 ```sh
-ao project list
-ao project create report --title '日报' --goal '按确认的口径生成日报' --agent codex --timezone Asia/Shanghai
-ao project status report
-ao project agent report claude
-ao project pause report
-ao project resume report
+baton project list
+baton project create report --title '日报' --goal '按确认的口径生成日报' --agent codex --timezone Asia/Shanghai
+baton project status report
+baton project agent report claude
+baton project pause report
+baton project resume report
 ```
 
-创建时省略 `--agent` 使用宿主默认执行器。`ao agents` 显示宿主发现的程序。切换执行器会持久化，执行中切换可能返回 HTTP 409。
+创建时省略 `--agent` 使用宿主默认执行器。`baton agents` 显示宿主发现的程序。切换执行器会持久化，执行中切换可能返回 HTTP 409。
+
+## Agent 会话工具
+
+`batond` 为每轮外部 CLI 准备独立工作目录，将匹配的客户端目录加入 `PATH` 前端。内嵌的 `skills/baton/SKILL.md` 分发到 `.agents/skills/baton/SKILL.md` 和 `.claude/skills/baton/SKILL.md`。优先读取 `BATON_*`，对应的 `AO_*` 名称继续可用。配置服务、模型和连接器仍用 `ALWAYSON_*`。
+
+| 会话变量 | 兼容名 | 含义 |
+|---|---|---|
+| `BATON_API` | `AO_API` | 实际监听端口和入口的完整 API 地址 |
+| `BATON_CLI_PATH` | `AO_CLI_PATH` | 宿主选定的客户端绝对路径 |
+| `BATON_ROOT`、`BATON_SKILL_PATH` | `AO_ROOT`、`AO_SKILL_PATH` | 本轮临时目录和其中的 .agents 技能路径 |
+| `BATON_PROJECT_ID`、`BATON_THREAD_ID` | `AO_PROJECT_ID`、`AO_THREAD_ID` | 项目和当前线程 |
+| `BATON_EVENT_ID`、`BATON_RUN_ID` | `AO_EVENT_ID`、`AO_RUN_ID` | 事件和本轮运行，重试时运行 ID 会变 |
+| `BATON_AGENT` | `AO_AGENT` | 本轮执行器 |
+| `BATON_WORK_ID`、`BATON_SCRIPT_ID` | `AO_WORK_ID`、`AO_SCRIPT_ID` | 分段工作或脚本开发、修复时按需提供 |
+
+```sh
+"$BATON_CLI_PATH" context
+"$BATON_CLI_PATH" skill show
+"$BATON_CLI_PATH" file list "$BATON_PROJECT_ID"
+"$BATON_CLI_PATH" thread get "$BATON_PROJECT_ID" "$BATON_THREAD_ID"
+```
+
+`baton context [PROJECT] [--thread NAME] [--run ID]` 在会话内读取本轮输入快照，含已恢复的草稿信息。会话外用 `baton context report --thread main` 查项目，不领取事件。`baton skill show` 读取服务分发的 Markdown。项目管理命令显式传项目 ID，同项目的 `timer add`、`script run` 默认沿用当前线程。会话外或跨项目默认 `main`。
+
+直接编辑本轮 `memory/`、`work/`、`inputs/`、`artifacts/` 下的一级 UTF-8 普通文件，单份最多 2 MiB，每轮最多 32 份变更。不要删除材料、创建链接或修改 `AGENTS.md`、`goal.md`。会话中用 `file put` 或 `memory patch` 会改变项目版本，可能导致本轮提交冲突。
+
+### 提交和结束
+
+下表各行是互斥的收尾方式。先保存材料，成功后立即退出，不再写控制文件或重复提交。回复和进度支持用 `--file FILE` 代替文本，也可用 `--file -`。
+
+| 适用范围 | 示例 | 结果 |
+|---|---|---|
+| 需要用户决定 | `baton question ask --title '按什么口径？'` | 立即保存材料并返回问题卡 |
+| 普通 | `baton message send --text '已核价'` | 内部消息进入项目 Outbox |
+| 普通 | `baton run silent` | 提交材料，静默结束 |
+| 分段 | `baton work checkpoint --summary '已汇总第一批'` | 保存本步进度 |
+| 分段 | `baton work complete --summary '已核完全部报价'` | 请求验收，另查 `work list` 确认状态 |
+
+除提问外，上述命令和 `baton operation execute KEY JSON` 默认取会话项目与运行 ID，也可显式给出 `--project ID --run ID`，需要有效的活动会话。连接器调用单独生效，不结束会话。回执不明时先用 `run get`、`question list`、`outbox list`、`operation list` 核对。
+
+普通任务也可直接回复正文。分段工作先写 `work.output`，完成前检查 `must_contain`。脚本开发或修复需先问清问题再修改入口，只交付 `script.path`，离线 `--self-test` 仅输出 `ALWAYSON_OK`。完成后直接简短回复，宿主负责验证。旧 JSON 和控制文件见[兼容协议](API.md#会话结果协议)。
 
 ## 发布和停用脚本
 
 ```sh
-ao script list report
-ao script put report total --file ./total.sh --goal '计算合计' --timeout 30
-ao script get report total
-ao script put report total --file - --version 1 --repair < ./total-v2.sh
-ao script versions report total
-ao script version report total 1
-ao script put report prepare --goal '整理项目内的报价表' --retry-safe
-ao script put report check --path artifacts/test.sh
-ao script disable report check --version 1
+baton script list report
+baton script put report total --file ./total.sh --goal '计算合计' --timeout 30
+baton script get report total
+baton script put report total --file - --version 1 --repair < ./total-v2.sh
+baton script versions report total
+baton script version report total 1
+baton script put report prepare --goal '整理项目内的报价表' --retry-safe
+baton script put report check --path artifacts/test.sh
+baton script disable report check --version 1
 ```
 
 | 发布方式 | 服务端收到的内容 |
@@ -66,18 +107,20 @@ ao script disable report check --version 1
 
 `script versions` 按从新到旧的顺序列出历史。要回退，先用 `script version` 读取旧版本的 `content`，核对内容，再用 `script put --file` 和**当前**版本号重新发布，显式填写需要保留的目标、路径、超时和修复策略。仅含开发目标的版本还没有源码。停用会取消关联的定时器。
 
-首次开发和修复均须通过语法检查和脚本的 `--self-test`。一般事件仍调用 Agent，显式带 `script_id` 的事件和定时器才使用脚本。已知非零退出后每个事件最多自动修复一次。未指定 `--retry-safe` 时，修复成功后仍要先核实副作用，再使用 `ao event retry`。详见[执行协议](API.md#bash-执行器)。
+首次开发和修复均须通过语法检查和脚本的 `--self-test`。一般事件仍调用 Agent，显式带 `script_id` 的事件和定时器才使用脚本。已知非零退出后每个事件最多自动修复一次。未指定 `--retry-safe` 时，修复成功后仍要先核实副作用，再使用 `baton event retry`。详见[执行协议](API.md#bash-执行器)。
 
 ## 触发和等待
 
 ```sh
-ao script run report total --key total-01 --data '{"date":"2099-01-01"}' --thread main --wait
-ao script run report total --key total-02 --data @input.json --stdout > total.txt
-printf '%s' '{"date":"2099-01-03"}' | ao script run report total --data -
-ao event wait report ev-123 --timeout 120
+baton script run report total --key total-01 --data '{"date":"2099-01-01"}' --thread main --wait
+baton script run report total --key total-02 --data @input.json --stdout > total.txt
+printf '%s' '{"date":"2099-01-03"}' | baton script run report total --data -
+baton event wait report ev-123 --timeout 120
 ```
 
-每次 `script run` 提交一次 `script.run` 事件。来源固定为 `ao`，线程默认 `main`。`--data` 必须是 JSON 对象，默认为 `{}`，Bash 从标准输入读取它。省略 `--key` 会自动生成新的 `source_event_id`。同一业务请求可指定固定键去重，重复使用时应保持请求内容一致。
+以上等待示例供会话外使用。同项目串行执行，Agent 在本轮只能异步排队，`script run` 拒绝 `--wait` 和隐含等待的 `--stdout`。也不要用 `event wait` 等待本轮之后才能执行的事件。
+
+每次 `script run` 提交一次 `script.run` 事件。来源固定为 `ao`，兼容旧版去重键。会话内同项目默认沿用当前线程，其他情况默认 `main`。`--data` 必须是 JSON 对象，默认为 `{}`，Bash 从标准输入读取它。省略 `--key` 会自动生成新的 `source_event_id`。同一业务请求可指定固定键去重，重复使用时应保持请求内容一致。
 
 默认只输出受理回执。`--wait` 从回执读取 `event_id`，立即查询事件，之后约每 0.5 秒轮询一次。`--stdout` 隐含等待，成功时仅写出运行顶层的 `stdout` 字符串，不追加换行。若标准输出超过 64 KiB 或标准错误超过 16 KiB，后端会标记 `truncated`，此时 `--stdout` 以非零状态退出，避免下游误用不完整数据。大结果可保存为项目文件。`event wait` 复用相同的等待流程，只发送 GET，也可加 `--stdout`。
 
@@ -87,84 +130,127 @@ ao event wait report ev-123 --timeout 120
 | `consumed` | 用 `last_run_id` 获取运行。成功时输出完整运行 JSON 或原始标准输出。运行失败或 `exit_code` 非零时报告错误。 |
 | `failed`、`suppressed`、`waiting_human` | 停止等待并以非零退出。诊断包含事件 ID、状态以及可用的运行 ID 和错误说明。等待人工时用 `question list` 查问题。 |
 
-等待默认限时 300 秒，可用 `--timeout SECONDS` 指定正整数秒数。超时只结束本地等待，服务端任务可能仍在运行。用 `ao event wait PROJECT EVENT_ID` 继续查询。若没有收到有效回执，先用 `ao event list PROJECT` 核对。
+等待默认限时 300 秒，可用 `--timeout SECONDS` 指定正整数秒数。超时只结束本地等待，服务端任务可能仍在运行。用 `baton event wait PROJECT EVENT_ID` 继续查询。若没有收到有效回执，先用 `baton event list PROJECT` 核对。
 
 ## 事件、线程与问答
 
 ```sh
-ao event list report
-ao event send report '{"source":"ao","source_event_id":"msg-1","thread_id":"main","type":"user.message","payload":{"text":"请核对汇总口径"}}'
-ao event get report ev-123
-ao thread get report main
-ao question list report --state open
-ao question answer report q-1 '{"question_id":"q-1","question_rev":1,"answers":[{"id":"basis","selected":["goods"]}]}'
-ao question dismiss report q-2 --reason '需求已取消'
+baton event list report
+baton event send report '{"source":"ao","source_event_id":"msg-1","thread_id":"main","type":"user.message","payload":{"text":"请核对汇总口径"}}'
+baton event get report ev-123
+baton thread get report main
 ```
 
-`question list` 不加筛选会返回历史问题。回答时提交完整 JSON，使用卡片实际的 `question_id`、`question_rev`、题目及选项 ID。文本答复可用 `{"id":"basis","text":"只计货款"}`。普通消息不会自动回答卡片。
+### 立即提问
+
+在活动会话中用 `baton question ask [PROJECT] [--thread NAME] [--run ID]`，项目、线程和运行默认来自宿主。以下是三种独立用法，每轮只选一种。
+
+```sh
+baton question ask --title '交付日期是哪天？'
+baton question ask --title '需要哪些格式？' --multiple --option CSV --option Markdown
+baton question ask --file card.json --content-file notes.txt --attachment inputs/quotes.csv
+```
+
+`--title` 不带选项为文本题。重复 `--option` 提供 2–6 个不同选项，默认单选，题目 ID 为 `answer`，选项依次为 `choice-1`、`choice-2` 等。`--content` 和 `--content-file` 二选一。可重复 `--attachment` 引用项目文件，服务会绑定相应版本。
+
+`--file` 代替标题和选项，读取 1–10 题的问题卡。省略题型时 CLI 对带选项的题使用 `single`，没有选项时用 `text`，默认必答。下例的 `work_ref` 指向可供下轮接续的工作记录，可先写入进度。完整字段见[问题接口](API.md#即时提问)。
+
+```json
+{
+  "context": "请确认日报口径",
+  "resume": {"work_ref":"work/report.md","step":"汇总"},
+  "questions": [
+    {"id":"basis","type":"single","title":"是否含运费？","options":[{"id":"all","label":"含运费"},{"id":"goods","label":"仅货款"}]},
+    {"id":"date","type":"text","title":"哪天交付？"}
+  ]
+}
+```
+
+会话内提问默认以运行 ID 为键，成功后立即退出，不等待也不代选。会话外可在无活动运行时单独建卡。为同一业务请求指定稳定的 `--key`，否则每次生成新键。以下示例由用户在另一终端执行，先从返回卡片核实问题 ID 和选项。答复可能触发真实 CLI。
+
+```sh
+baton question ask report --thread main --key period-1 --title '汇总周期？' --option '周' --option '月'
+baton question list report --state open
+baton question get report q-1
+baton question answer report q-1 --select choice-2
+baton question get report q-1
+```
+
+单题简写会先查询实际版本与题目 ID。文本题用 `baton question answer report q-2 --text '周五'`，多选可重复 `--select`。多题卡提交完整 JSON，按真实 ID 和版本填写。用户也可以关闭不再需要的问题。
+
+```sh
+baton question answer report q-3 '{"question_id":"q-3","question_rev":1,"answers":[{"id":"basis","selected":["goods"]},{"id":"date","text":"周五"}]}'
+baton question dismiss report q-4 --reason '需求已取消'
+```
+
+`question get` 返回原卡和已提交的 `reply`。普通消息不能回答卡片。答复生成同线程的 `question.answered`，新会话用 `event.payload.answers` 对照原选项继续，分段工作沿用原工作 ID。脚本恢复原事件，从 `script.answer` 取答复。重复相同答复返回原 `answer_id`。过期、版本失效或冲突时重新核对卡片。
 
 ## 文件、记忆与运行草稿
 
 ```sh
-ao file list report
-ao file get report goal.md
-ao project status report
-ao file put report inputs/quotes.csv --file ./quotes.csv --revision 7
-ao memory get report note.md
-ao memory patch report note.md @patch.json
-ao memory delete report note.md --revision 9
-ao run list report
-ao run get report run-1
-ao run draft report run-1 artifacts/report.md
+baton file list report
+baton file get report goal.md
+baton project status report
+baton file put report inputs/quotes.csv --file ./quotes.csv --revision 7
+baton memory get report note.md
+baton memory patch report note.md @patch.json
+baton memory delete report note.md --revision 9
+baton run list report
+baton run get report run-1
+baton run draft report run-1 artifacts/report.md
 ```
 
 文件写入的 `--revision` 来自项目状态，发送 `expected_revision` 和 `content`。`file get` 返回 API 的 JSON。记忆键对应 `memory/` 下的文件名，`patch` 原样传送完整 PATCH 正文，删除使用 `expected_revision` 并保留归档历史。`run draft` 只读查看失败运行留下的草稿。脚本运行详情中的 `stdout`、`stderr`、`exit_code` 在顶层。
 
+核实外部效果后，由操作者用 `baton event retry report ev-123` 重试原事件。后端将有效草稿放入新会话，查看 `context` 的 `recovery.restored` 和 `recovery.skipped`，不要覆盖后续人工编辑或恢复已删文件。详见[草稿恢复条件](API.md#检查点失败后恢复)。
+
 ## 定时器
 
 ```sh
-ao timer list report
-ao timer add report morning --script total --daily 09:30
-ao timer add report once --script total --at 2099-01-01T00:00:00Z
-ao timer add report hourly --script total --at 2099-01-01T00:00:00Z --every 3600
-ao timer add report review --thread main --instruction '核对答复' --daily 17:00
-ao timer replace report morning @schedule.json
-ao timer cancel report morning --version 2
+baton timer list report
+baton timer add report morning --script total --daily 09:30
+baton timer add report once --script total --at 2099-01-01T00:00:00Z
+baton timer add report hourly --script total --at 2099-01-01T00:00:00Z --every 3600
+baton timer add report review --thread main --instruction '核对答复' --daily 17:00
+baton timer replace report morning @schedule.json
+baton timer cancel report morning --version 2
 ```
 
-`--daily HH:MM` 使用项目时区。`--at` 使用 RFC3339，可附加至少 60 秒的 `--every`。两种安排互斥。线程默认为 `main`，有脚本时指令默认为脚本名，可用 `--instruction` 覆盖。普通定时器必须提供指令。替换时提交含原版本的完整安排，取消时带当前版本。
+`--daily HH:MM` 使用项目时区。`--at` 使用 RFC3339，可附加至少 60 秒的 `--every`。两种安排互斥。同项目会话默认沿用本轮线程，其他情况默认 `main`。有脚本时指令默认为脚本名，可用 `--instruction` 覆盖。普通定时器必须提供指令。替换时提交含原版本的完整安排，取消时带当前版本。
 
 ## 长程工作、出站消息与操作核实
 
 ```sh
-ao work create report '{"work_id":"summary","thread_id":"main","goal":"整理报告","output":"artifacts/report.md","must_contain":"汇总","max_steps":4}'
-ao work list report
-ao work cancel report summary
-ao outbox list report
-ao operation list report
+baton work create report '{"work_id":"summary","thread_id":"main","goal":"整理报告","output":"artifacts/report.md","must_contain":"汇总","max_steps":4}'
+baton work list report
+baton work cancel report summary
+baton outbox list report
+baton operation list report
 ```
 
-用 `ao health` 的 `long_work` 字段确认宿主已开启长程工作，`max_steps` 范围为 1–100。已隔离的事件可能已经产生外部效果。先按 `run_id` 核对运行和外部系统。仅在确认外部操作成功后提交真实回执，确认可以安全重试后再手动重试原事件。
+`outbox list` 查看内部消息、问题和提醒，`local/` 回执只说明进入项目动态。经授权且宿主已配置 HTTP 连接器时，普通或分段会话可用 `baton operation execute report-v1 '{"report":"daily"}'`。参数须为双方约定的 JSON 对象。同项目、同线程以业务键去重，复用键时参数也须一致。该操作立即执行，不随本轮材料提交失败而撤销。
+
+用 `baton health` 的 `long_work` 字段确认宿主已开启长程工作，`max_steps` 范围为 1–100。已隔离的事件可能已经产生外部效果。先按 `run_id` 核对运行和外部系统。仅在确认外部操作成功后提交真实回执，确认可以安全重试后再手动重试原事件。
 
 ```sh
-ao operation reconcile report op-1 --receipt '实际外部结果编号'
-ao event retry report ev-123
+baton operation reconcile report op-1 --receipt '实际外部结果编号'
+baton event retry report ev-123
 ```
 
 ## 快照迁移
 
-先暂停源项目并等待活动执行和外部请求结束。只导入可信来源的快照，目标实例不能有同名项目。
+先协调上游停发，等待运行和外部请求结束，再暂停源项目。暂停会中断活动执行，仍允许事件与答复入库。只导入可信来源的快照，目标实例不能有同名项目。
 
 ```sh
-ao project pause report
-ao project export report > report.zip
-ao --api http://127.0.0.1:8788/api project import report.zip
+baton project pause report
+baton project export report > report.zip
+baton --api http://127.0.0.1:8788/api project import report.zip
 ```
 
-导出成功后再导入。`project import -` 可从标准输入读取 ZIP。直通方式等价于 `ao api POST /projects/report/export > report.zip` 和在目标地址执行 `ao api POST /imports @report.zip` 或 `ao api POST /imports - < report.zip`。客户端按二进制传输，导入使用 `application/zip`。
+导出成功后再导入。`project import -` 可从标准输入读取 ZIP。直通方式等价于 `baton api POST /projects/report/export > report.zip` 和在目标地址执行 `baton api POST /imports @report.zip` 或 `baton api POST /imports - < report.zip`。客户端按二进制传输，导入使用 `application/zip`。
 
-确认旧实例已停用、外部入站与工具已重新配置后，显式确认并接管冻结副本。
+目标宿主需另备匹配的 `baton`、执行器与登录、Bash 和依赖、连接器与密钥，并按需开启 `-long-work`。确认旧实例已停用、外部入站与工具已重新配置后，显式确认并接管冻结副本。
 
 ```sh
-ao --api http://127.0.0.1:8788/api project activate report --source-stopped
+baton --api http://127.0.0.1:8788/api project activate report --source-stopped
 ```

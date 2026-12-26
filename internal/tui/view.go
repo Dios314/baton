@@ -267,7 +267,7 @@ func (m *model) View() tea.View {
 	} else if !m.ready {
 		link = subtle.Render("连接中")
 	}
-	brand := badge.Render(" ALWAYS ON ")
+	brand := badge.Render(" Baton 接力 ")
 	title := strong.Render(one(m.data.status.Title))
 	header := pair(brand+"  "+title, subtle.Render(modelName)+"  "+link, w)
 	rule := line.Render(strings.Repeat("─", w))

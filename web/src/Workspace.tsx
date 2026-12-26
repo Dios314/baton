@@ -185,7 +185,7 @@ export default function Workspace({
         <span className="mark">
           <Activity />
         </span>
-        Always-on Agent
+        Baton 接力
       </Flex>
       <Flex vertical gap={10}>
         <Select
