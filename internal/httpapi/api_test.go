@@ -182,3 +182,24 @@ func TestBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLongWorkHTTP(t *testing.T) {
+	s, err := New(t.TempDir(), agent.Demo{}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	server := httptest.NewServer(s.Handler(""))
+	defer server.Close()
+	url := server.URL + "/api/projects"
+	req(t, "POST", url, Create{ID: "plans", Title: "跨轮"}, 200)
+	base := url + "/plans"
+	spec := core.WorkSpec{ID: "plan", Thread: "goal", Goal: "report", MaxSteps: 3, Contains: "DEMO_COMPLETE", Output: "artifacts/report.md"}
+	req(t, "POST", base+"/work", spec, 200)
+	idle(t, base, 1)
+	req(t, "POST", base+"/work", spec, 200)
+	items := read[[]core.Work](t, base+"/work")
+	if len(items) != 1 || items[0].State != "completed" || items[0].Version != 2 {
+		t.Fatal(items)
+	}
+}
