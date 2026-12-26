@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -61,12 +62,13 @@ type Control struct {
 }
 
 type Store struct {
-	db       *sql.DB
-	dir      string
-	lock     *os.File
-	now      func() time.Time
-	wake     chan struct{}
-	renderMu sync.Mutex
+	workEnabled atomic.Bool
+	db          *sql.DB
+	dir         string
+	lock        *os.File
+	now         func() time.Time
+	wake        chan struct{}
+	renderMu    sync.Mutex
 }
 
 // Records are discriminated JSON documents, so export can use the same format

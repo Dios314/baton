@@ -239,7 +239,7 @@ func Import(root string, b []byte) (*Store, error) {
 	err = s.transaction(func(tx *sql.Tx) error {
 		for _, r := range snap.Records {
 			switch r.Kind {
-			case "event", "question", "timer", "meta", "message", "operation", "run":
+			case "event", "question", "timer", "meta", "message", "operation", "run", "work":
 			case "version", "doc":
 				var d Document
 				if json.Unmarshal(r.Data, &d) != nil || !validPath(d.Path) || d.Revision > snap.Revision || d.Revision < 1 || r.Kind == "doc" && r.ID != d.Path {

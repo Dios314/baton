@@ -22,6 +22,15 @@ type calculation struct {
 func (Demo) Run(_ context.Context, in core.Turn, t *core.Tools) (core.Output, error) {
 	e := in.Event
 	send := func(s string) (core.Output, error) { return core.Output{Outcome: "send", Message: s}, nil }
+	if w := in.Work; w != nil {
+		final := w.Version > 0
+		text := "离线演示 · 已记录目标\n" + w.Goal
+		if final {
+			text += "\nDEMO_COMPLETE\n"
+		}
+		err := t.Write(w.Output, text)
+		return core.Output{Outcome: "silent", Point: &core.Checkpoint{Summary: "演示分段执行", Done: final}}, err
+	}
 	switch e.Type {
 	case "demo.watch":
 		err := t.Follow(core.Schedule{Key: "quote-" + e.Thread, Due: in.Now.Add(time.Hour), Instruction: "T42 报价尚未收到。", CancelOn: "mail.received"})

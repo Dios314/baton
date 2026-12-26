@@ -1,0 +1,220 @@
+package core
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Work is opt-in. An ordinary event never creates a work item. The accept
+// condition comes from the caller, independently of generated progress text.
+type WorkSpec struct {
+	ID       string `json:"work_id"`
+	Thread   string `json:"thread_id"`
+	Goal     string `json:"goal"`
+	Output   string `json:"output"`
+	Contains string `json:"must_contain"`
+	MaxSteps int    `json:"max_steps"`
+}
+type Work struct {
+	WorkSpec
+	Version         int    `json:"version"`
+	State           string `json:"state"`
+	Progress        string `json:"progress,omitempty"`
+	Evidence        string `json:"evidence_sha256,omitempty"`
+	Question        string `json:"question_id,omitempty"`
+	InitialRevision int64  `json:"initial_revision"`
+	Repeated        int    `json:"unchanged_steps"`
+}
+type Checkpoint struct {
+	Summary string `json:"summary"`
+	Done    bool   `json:"done"`
+}
+
+func (s *Store) EnableWork(enabled bool) { s.workEnabled.Store(enabled); s.signal() }
+func (s *Store) Works() ([]Work, error)  { return list[Work](s.db, "work", "ORDER BY seq DESC") }
+func (s *Store) StartWork(spec WorkSpec) (w Work, err error) {
+	if !s.workEnabled.Load() {
+		return w, fmt.Errorf("%w: start with -long-work", ErrPaused)
+	}
+	if !identifier.MatchString(spec.ID) || !identifier.MatchString(spec.Thread) || spec.MaxSteps < 1 || spec.MaxSteps > 100 || strings.TrimSpace(spec.Goal) == "" || !validPath(spec.Output) || !strings.HasPrefix(spec.Output, "artifacts/") || strings.TrimSpace(spec.Contains) == "" {
+		return w, invalid("work_id, thread_id, goal, output, must_contain and max_steps (1-100) required")
+	}
+	err = s.transaction(func(tx *sql.Tx) error {
+		c, e := control(tx)
+		if e != nil {
+			return e
+		}
+		if c.Status == "frozen" {
+			return ErrPaused
+		}
+		old, e := get[Work](tx, "work", spec.ID)
+		if e == nil {
+			if old.WorkSpec != spec {
+				return ErrConflict
+			}
+			w = old
+			return nil
+		}
+		if !errors.Is(e, ErrMissing) {
+			return e
+		}
+		w = Work{WorkSpec: spec, State: "ready", InitialRevision: c.Revision}
+		if e = put(tx, "work", w.ID, w); e != nil {
+			return e
+		}
+		return queueWork(tx, c.ID, w, s.clock())
+	})
+	if err == nil {
+		s.signal()
+	}
+	return
+}
+
+func queueWork(tx *sql.Tx, project string, w Work, now time.Time) error {
+	key := fmt.Sprintf("%s/v%d", w.ID, w.Version)
+	entry, err := enqueue(tx, Event{ProjectID: project, Thread: w.Thread, Type: "work.continue", Key: key, Source: "runtime", Payload: map[string]any{"work_id": w.ID, "version": w.Version}}, now)
+	if err != nil {
+		return err
+	}
+	entry.WorkID = w.ID
+	return put(tx, "event", entry.ID, entry)
+}
+
+func eligible(tx *sql.Tx, e Entry) (bool, error) {
+	if e.WorkID != "" {
+		w, err := get[Work](tx, "work", e.WorkID)
+		if err != nil {
+			return false, err
+		}
+		if w.State != "ready" || w.Thread != e.Thread {
+			return false, nil
+		}
+		if e.Type == "work.continue" && fmt.Sprint(e.Payload["version"]) != fmt.Sprint(w.Version) {
+			return false, nil
+		}
+		if e.Type == "question.answered" && w.Question != e.Payload["question_id"] {
+			return false, nil
+		}
+	}
+	return current(tx, e.Event)
+}
+func (s *Store) CancelWork(id string) error {
+	return s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil {
+			return err
+		}
+		if c.Status == "frozen" {
+			return ErrPaused
+		}
+		w, err := get[Work](tx, "work", id)
+		if err != nil {
+			return err
+		}
+		if w.State != "ready" && w.State != "waiting_human" {
+			return ErrConflict
+		}
+		w.State = "cancelled"
+		if w.Question != "" {
+			q, err := get[Question](tx, "question", w.Question)
+			if err != nil {
+				return err
+			}
+			if q.State == "open" {
+				q.State = "dismissed"
+				q.Reason = "work cancelled"
+				if err = put(tx, "question", q.ID, q); err != nil {
+					return err
+				}
+			}
+		}
+		return put(tx, "work", id, w)
+	})
+}
+func saveQuestion(tx *sql.Tx, q Question) error {
+	if q.WorkID != "" && q.State != "open" {
+		w, err := get[Work](tx, "work", q.WorkID)
+		if err != nil {
+			return err
+		}
+		if w.State == "waiting_human" && w.Question == q.ID {
+			w.State = "blocked"
+			if q.State == "answered" {
+				w.State = "ready"
+			}
+			if err = put(tx, "work", w.ID, w); err != nil {
+				return err
+			}
+		}
+	}
+	return put(tx, "question", q.ID, q)
+}
+
+func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner string, now time.Time) error {
+	w, err := get[Work](tx, "work", e.WorkID)
+	if err != nil {
+		return err
+	}
+	w.Question = ""
+	if out.Outcome == "ask" {
+		if q.State != "open" || q.WorkID != "" && q.WorkID != w.ID {
+			return ErrConflict
+		}
+		w.State = "waiting_human"
+		w.Question = q.ID
+		q.WorkID = w.ID
+		if err = saveQuestion(tx, q); err != nil {
+			return err
+		}
+		return put(tx, "work", w.ID, w)
+	}
+	if out.Point == nil || strings.TrimSpace(out.Point.Summary) == "" {
+		return invalid("work requires a checkpoint or ask_user")
+	}
+	w.Version++
+	prev := w.Evidence
+	w.Progress = out.Point.Summary
+	d, err := get[Document](tx, "doc", w.Output)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		return err
+	}
+	verified := false
+	if err == nil && !d.Deleted && d.Revision > w.InitialRevision && (d.SHA == w.Evidence || d.Source == owner) {
+		text, err := s.read(d)
+		if err != nil {
+			return err
+		}
+		w.Evidence = d.SHA
+		verified = strings.Contains(text, w.Contains)
+	}
+	if w.Evidence == prev {
+		w.Repeated++
+	} else {
+		w.Repeated = 0
+	}
+	switch {
+	case out.Point.Done && verified:
+		w.State = "completed"
+	case w.Version >= w.MaxSteps:
+		w.State = "budget_exhausted"
+	case w.Repeated >= 2:
+		w.State = "stalled"
+	default:
+		if out.Point.Done {
+			w.Progress += "（交付文件未通过验收，请继续修正。）"
+		}
+		if err = queueWork(tx, e.ProjectID, w, now); err != nil {
+			return err
+		}
+	}
+	if w.State != "ready" {
+		status := map[string]string{"completed": "验收通过", "budget_exhausted": "已达到分段上限", "stalled": "连续两轮交付文件无变化"}[w.State]
+		if err = queueMessage(tx, Message{ID: "work-" + w.ID, Thread: w.Thread, Kind: "message", Text: fmt.Sprintf("%s · %s · %s", w.ID, status, w.Output), EventID: e.ID, At: now}); err != nil {
+			return err
+		}
+	}
+	return put(tx, "work", w.ID, w)
+}

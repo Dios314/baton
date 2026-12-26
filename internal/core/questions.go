@@ -51,6 +51,7 @@ type Receipt struct {
 	ID string `json:"answer_id"`
 }
 type Question struct {
+	WorkID   string           `json:"work_id,omitempty"`
 	ID       string           `json:"question_id"`
 	Thread   string           `json:"thread_id"`
 	Rev      int              `json:"question_rev"`
@@ -180,7 +181,7 @@ func invalidateQuestions(tx *sql.Tx) error {
 		}
 		if !ok {
 			q.State = "superseded"
-			if err = put(tx, "question", q.ID, q); err != nil {
+			if err = saveQuestion(tx, q); err != nil {
 				return err
 			}
 		}
@@ -216,7 +217,7 @@ func ask(tx *sql.Tx, thread string, a Ask, now time.Time) (Question, error) {
 		}
 		q.Refs[path] = d.Revision
 	}
-	if err = put(tx, "question", q.ID, q); err != nil {
+	if err = saveQuestion(tx, q); err != nil {
 		return q, err
 	}
 	return q, queueMessage(tx, Message{ID: q.ID, Thread: thread, Kind: "question", QuestionID: q.ID, Text: a.Context, At: now})
@@ -238,7 +239,7 @@ func maintainQuestions(tx *sql.Tx, now time.Time) error {
 		default:
 			continue
 		}
-		if err = put(tx, "question", q.ID, q); err != nil {
+		if err = saveQuestion(tx, q); err != nil {
 			return err
 		}
 	}
@@ -280,10 +281,14 @@ func (s *Store) Answer(id string, a Answer) (reply Receipt, err error) {
 		reply = Receipt{Answer: a, ID: ID("ans")}
 		q.Reply = &reply
 		q.State = "answered"
-		if e = put(tx, "question", q.ID, q); e != nil {
+		if e = saveQuestion(tx, q); e != nil {
 			return e
 		}
-		_, e = enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
+		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
+		if e == nil && q.WorkID != "" {
+			entry.WorkID = q.WorkID
+			return put(tx, "event", entry.ID, entry)
+		}
 		return e
 	})
 	if err == nil {
@@ -312,7 +317,7 @@ func (s *Store) Dismiss(id, reason string) error {
 		}
 		q.State = "dismissed"
 		q.Reason = reason
-		return put(tx, "question", id, q)
+		return saveQuestion(tx, q)
 	})
 }
 func (s *Store) Questions() ([]Question, error) {

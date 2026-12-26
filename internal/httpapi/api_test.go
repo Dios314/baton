@@ -18,7 +18,7 @@ import (
 
 func serve(t *testing.T, root string) (string, func()) {
 	t.Helper()
-	s, err := New(root, agent.Demo{}, nil)
+	s, err := New(root, agent.Demo{}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

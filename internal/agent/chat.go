@@ -44,7 +44,7 @@ type toolSpec struct {
 	Parameters  json.RawMessage `json:"parameters"`
 }
 
-func specs(connector bool) []any {
+func specs(connector, work bool) []any {
 	defs := []toolSpec{
 		{"read_file", "Read a project file by its relative path.", json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`)},
 		{"write_file", "Stage a UTF-8 file under work/, artifacts/, memory/ or inputs/. Use a single filename per directory.", json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`)},
@@ -52,6 +52,9 @@ func specs(connector bool) []any {
 		{"cancel_timer", "Cancel a timer on this thread by key and version.", json.RawMessage(`{"type":"object","properties":{"key":{"type":"string"},"version":{"type":"integer"}},"required":["key","version"]}`)},
 		{"ask_user", "End this run by asking the user for facts or preferences. Use stable ids and a work path. Recommendations are not answers.", contracts.AskUser()},
 		{"silent", "Commit staged changes and finish without a notification.", json.RawMessage(`{"type":"object","properties":{}}`)},
+	}
+	if work {
+		defs = append(defs, toolSpec{"checkpoint", "Save this segment and yield. Write your progress to the requested output file first. Set done only when all requirements are met.", json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string"},"done":{"type":"boolean"}},"required":["summary","done"]}`)})
 	}
 	if connector {
 		defs = append(defs, toolSpec{"invoke", "Invoke the host connector. Use a stable semantic key for each external operation across retries.", json.RawMessage(`{"type":"object","properties":{"key":{"type":"string"},"args":{"type":"object"}},"required":["key","args"]}`)})
@@ -125,10 +128,14 @@ func (c Chat) Run(ctx context.Context, in core.Turn, tools *core.Tools) (core.Ou
 	if err != nil {
 		return core.Output{}, err
 	}
-	messages := []message{{Role: "system", Content: instruction}, {Role: "user", Content: string(b)}}
+	system := instruction
+	if in.Work != nil {
+		system += "\n当前有分段工作 work。每次只推进一个可核查步骤，先读取已有交付物并更新 work.output。必须用 checkpoint 或 ask_user 结束。普通回复和 silent 不会推进长程工作。"
+	}
+	messages := []message{{Role: "system", Content: system}, {Role: "user", Content: string(b)}}
 	tokens := 0
 	for range 10 {
-		payload := map[string]any{"model": c.Model, "messages": messages, "tools": specs(c.EnableConnector)}
+		payload := map[string]any{"model": c.Model, "messages": messages, "tools": specs(c.EnableConnector, in.Work != nil)}
 		data, err := request(ctx, c.Endpoint, c.APIKey, "", payload)
 		if err != nil {
 			return core.Output{}, err
@@ -159,9 +166,16 @@ func (c Chat) Run(ctx context.Context, in core.Turn, tools *core.Tools) (core.Ou
 		messages = append(messages, msg)
 		for i, fn := range msg.Calls {
 			name := fn.Function.Name
-			if name == "ask_user" || name == "silent" {
+			if name == "ask_user" || name == "silent" || name == "checkpoint" {
 				if i != len(msg.Calls)-1 {
 					return core.Output{}, fmt.Errorf("terminal tool must be last")
+				}
+				if name == "checkpoint" && in.Work != nil {
+					var point core.Checkpoint
+					if err = json.Unmarshal([]byte(fn.Function.Args), &point); err != nil {
+						return core.Output{}, err
+					}
+					return core.Output{Outcome: "silent", Point: &point, Tokens: tokens}, nil
 				}
 				if name == "silent" {
 					return core.Output{Outcome: "silent", Tokens: tokens}, nil

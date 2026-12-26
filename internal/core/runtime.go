@@ -36,6 +36,7 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	Work    *Work             `json:"work,omitempty"`
 	Now     time.Time         `json:"now"`
 	Project Project           `json:"project"`
 	Event   Event             `json:"event"`
@@ -44,6 +45,7 @@ type Turn struct {
 	Context map[string]string `json:"context"`
 }
 type Output struct {
+	Point   *Checkpoint
 	Outcome string
 	Message string
 	Request *Ask
@@ -254,7 +256,7 @@ func (s *Store) guard(tx *sql.Tx, run Run) (Control, error) {
 	if err != nil {
 		return c, err
 	}
-	ok, err := current(tx, e.Event)
+	ok, err := eligible(tx, e)
 	if err != nil {
 		return c, err
 	}
@@ -285,12 +287,12 @@ func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error)
 		if err = maintainQuestions(tx, now); err != nil {
 			return err
 		}
-		entries, err := list[Entry](tx, "event", "AND data->>'state'='pending' AND data->>'ready_ms'<=? ORDER BY seq LIMIT 64", now.UnixMilli())
+		entries, err := list[Entry](tx, "event", "AND data->>'state'='pending' AND data->>'ready_ms'<=? AND (? OR data->>'work_id' IS NULL) ORDER BY (data->>'type'='work.continue'), seq LIMIT 64", now.UnixMilli(), s.workEnabled.Load())
 		if err != nil {
 			return err
 		}
 		for _, e := range entries {
-			ok, err := current(tx, e.Event)
+			ok, err := eligible(tx, e)
 			if err != nil {
 				return err
 			}
@@ -377,15 +379,23 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 				return err
 			}
 		}
+		var question Question
 		switch out.Outcome {
 		case "ask":
-			if _, err = ask(tx, e.Thread, *out.Request, now); err != nil {
+			if question, err = ask(tx, e.Thread, *out.Request, now); err != nil {
 				return err
 			}
 		case "send":
 			if err = queueMessage(tx, Message{ID: "msg-" + e.ID, EventID: e.ID, Thread: e.Thread, Text: out.Message, Kind: "message", At: now}); err != nil {
 				return err
 			}
+		}
+		if e.WorkID != "" {
+			if err = s.advance(tx, e, out, question, run.ID, now); err != nil {
+				return err
+			}
+		} else if out.Point != nil {
+			return invalid("unexpected checkpoint")
 		}
 		e.State = "consumed"
 		e.Error = ""
@@ -441,6 +451,11 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		return false, err
 	}
 	turn, err := s.hydrate(p, e.Event)
+	if err == nil && e.WorkID != "" {
+		var w Work
+		w, err = get[Work](s.db, "work", e.WorkID)
+		turn.Work = &w
+	}
 	var out Output
 	t := &Tools{s: s, token: run, connector: conn, docs: map[string]Document{}, cancels: map[string]int64{}}
 	if err == nil {

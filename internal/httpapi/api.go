@@ -98,6 +98,15 @@ func (s *Service) Handler(webDir string) http.Handler {
 		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
+	route("GET", "work", func(_ *http.Request, p *core.Store) (any, error) { return p.Works() })
+	route("POST", "work", func(r *http.Request, p *core.Store) (any, error) {
+		v, e := decode[core.WorkSpec](r)
+		if e != nil {
+			return nil, e
+		}
+		return p.StartWork(v)
+	})
+	route("DELETE", "work/{key}", func(r *http.Request, p *core.Store) (any, error) { return nil, p.CancelWork(r.PathValue("key")) })
 	route("GET", "events", func(_ *http.Request, p *core.Store) (any, error) { return p.Events() })
 	route("POST", "events", func(r *http.Request, p *core.Store) (any, error) {
 		ev, e := decode[core.Event](r)

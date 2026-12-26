@@ -28,6 +28,7 @@ func run() error {
 	addr := flag.String("addr", "127.0.0.1:8787", "loopback address")
 	data := flag.String("data", "data", "directory containing projects")
 	web := flag.String("web", "web/dist", "compiled console directory, empty for API only")
+	longWork := flag.Bool("long-work", false, "enable optional checkpointed work")
 	flag.Parse()
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
@@ -49,7 +50,7 @@ func run() error {
 		return err
 	}
 	defer l.Close()
-	service, err := httpapi.New(*data, a, tool)
+	service, err := httpapi.New(*data, a, tool, *longWork)
 	if err != nil {
 		return err
 	}

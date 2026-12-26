@@ -13,6 +13,7 @@ import (
 )
 
 type Service struct {
+	longWork  bool
 	root      string
 	agent     core.Agent
 	connector core.Connector
@@ -23,7 +24,7 @@ type Service struct {
 	stores    map[string]*core.Store
 }
 
-func New(root string, a core.Agent, conn core.Connector) (*Service, error) {
+func New(root string, a core.Agent, conn core.Connector, longWork bool) (*Service, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
@@ -32,7 +33,7 @@ func New(root string, a core.Agent, conn core.Connector) (*Service, error) {
 		return nil, err
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	s := &Service{root: root, agent: a, connector: conn, ctx: ctx, stop: stop, stores: map[string]*core.Store{}}
+	s := &Service{longWork: longWork, root: root, agent: a, connector: conn, ctx: ctx, stop: stop, stores: map[string]*core.Store{}}
 	for _, d := range entries {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
@@ -59,7 +60,10 @@ func New(root string, a core.Agent, conn core.Connector) (*Service, error) {
 	}
 	return s, nil
 }
-func (s *Service) start(p *core.Store) { s.wg.Go(func() { p.Serve(s.ctx, s.agent, s.connector, nil) }) }
+func (s *Service) start(p *core.Store) {
+	p.EnableWork(s.longWork)
+	s.wg.Go(func() { p.Serve(s.ctx, s.agent, s.connector, nil) })
+}
 func (s *Service) Close() {
 	s.stop()
 	s.wg.Wait()
