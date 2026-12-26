@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -220,6 +221,18 @@ func (s *Store) render() error {
 	return nil
 }
 
+// Cold startup reconstructs both views for every project. Avoid fsync and
+// rename for identical private regular files. Always repair stale, missing,
+// non-private or symlinked metadata with the normal atomic replacement.
+func writeMetadata(path string, data []byte) error {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode() == 0600 && fi.Size() == int64(len(data)) {
+		if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+			return nil
+		}
+	}
+	return atomicFile(path, data)
+}
+
 func (s *Store) renderProject() error {
 	info, err := s.Info()
 	if err != nil {
@@ -229,10 +242,7 @@ func (s *Store) renderProject() error {
 	if err != nil {
 		return err
 	}
-	if err = atomicFile(filepath.Join(s.dir, "project.json"), b); err != nil {
-		return err
-	}
-	return nil
+	return writeMetadata(filepath.Join(s.dir, "project.json"), b)
 }
 func (s *Store) renderRuntime() error {
 	cfg, err := get[RuntimeConfig](s.db, "runtime", "config")
@@ -250,5 +260,5 @@ func (s *Store) renderRuntime() error {
 	if err != nil {
 		return err
 	}
-	return atomicFile(filepath.Join(dir, "runtime.json"), data)
+	return writeMetadata(filepath.Join(dir, "runtime.json"), data)
 }

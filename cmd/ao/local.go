@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"alwayson/internal/localdaemon"
 )
@@ -23,18 +22,14 @@ func daemonCommand(args []string, out, diag io.Writer, explicitAPI bool) int {
 		fmt.Fprintln(diag, "daemon 仅管理本机默认服务，请取消 API 覆盖")
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	if err := localdaemon.Command(ctx, args[0], out); err != nil {
+	if err := localdaemon.Command(context.Background(), args[0], out); err != nil {
 		fmt.Fprintln(diag, "baton daemon", err)
 		return 1
 	}
 	return 0
 }
 func ensureLocal() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	return localdaemon.Ensure(ctx)
+	return localdaemon.Ensure(context.Background())
 }
 
 // Local paths should not be transmitted to arbitrary API endpoints. The raw

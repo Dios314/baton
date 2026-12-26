@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,7 +24,7 @@ import (
 const (
 	unit    = "batond.service"
 	addr    = "127.0.0.1:8787"
-	budget  = 25 * time.Second
+	budget  = 2 * time.Minute
 	logHint = "journalctl --user -u batond.service -n 80 --no-pager"
 )
 
@@ -98,8 +99,34 @@ func probe(ctx context.Context, url string) (bool, error) {
 	return false, fmt.Errorf("%s 已被占用，%s 未返回兼容的 Baton 健康信息 (HTTP %d)，请检查端口或指定 --api", req.URL.Host, req.URL.Path, res.StatusCode)
 }
 
+func probeTimedOut(err error) bool {
+	var e net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &e) && e.Timeout()
+}
+
+// batond listens before restoring project databases. Only wait through a
+// header timeout if the user manager confirms a live service process.
+func (c controller) checkExisting(ctx context.Context) (bool, error) {
+	ready, err := c.probe(ctx)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err == nil || !probeTimedOut(err) {
+		return ready, err
+	}
+	s, showErr := c.show(ctx)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if showErr != nil || s.missing || !s.Active || s.PID <= 0 {
+		return false, err
+	}
+	err = c.waitReady(ctx)
+	return err == nil, err
+}
+
 func (c controller) ensure(ctx context.Context) error {
-	if ready, err := c.probe(ctx); ready || err != nil {
+	if ready, err := c.checkExisting(ctx); ready || err != nil {
 		return err
 	}
 	return c.install(ctx, true)
@@ -267,7 +294,7 @@ func (c controller) install(ctx context.Context, now bool) error {
 	defer dir.Close()
 	if now {
 		// Another CLI may have finished startup while we waited for the lock.
-		if ready, err := c.probe(ctx); ready || err != nil {
+		if ready, err := c.checkExisting(ctx); ready || err != nil {
 			return err
 		}
 	}
@@ -290,7 +317,7 @@ func (c controller) install(ctx context.Context, now bool) error {
 		}
 	}
 	switch {
-	case !s.Enabled && now:
+	case !s.Enabled && now && !s.Active:
 		_, err = c.run(ctx, "systemctl", "--user", "enable", "--now", unit)
 	case !s.Enabled:
 		_, err = c.run(ctx, "systemctl", "--user", "enable", unit)
@@ -304,20 +331,23 @@ func (c controller) install(ctx context.Context, now bool) error {
 }
 
 func (c controller) waitReady(ctx context.Context) error {
-	for {
+	for ctx.Err() == nil {
 		ready, err := c.probe(ctx)
+		if ctx.Err() != nil {
+			break
+		}
 		if ready {
 			return nil
 		}
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		if err != nil && !probeTimedOut(err) {
 			return err
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%s 未就绪，请检查 %s: %w", unit, logHint, ctx.Err())
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
+	return fmt.Errorf("%s 未就绪，请检查 %s: %w", unit, logHint, ctx.Err())
 }
 
 // Publish a fully written file without ever replacing a user file or symlink,

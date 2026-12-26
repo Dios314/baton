@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"alwayson/internal/tui"
 	tea "charm.land/bubbletea/v2"
@@ -44,9 +43,7 @@ func main() {
 		os.Exit(2)
 	}
 	if auto {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		err = localdaemon.Ensure(ctx)
-		cancel()
+		err = localdaemon.Ensure(context.Background())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "baton-tui", err)
 			os.Exit(1)

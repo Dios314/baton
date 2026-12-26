@@ -148,13 +148,137 @@ func (m *manager) changes() []string {
 	return changes
 }
 
+func TestEnsureColdStart(t *testing.T) {
+	if budget != 2*time.Minute {
+		t.Fatalf("startup budget: %v", budget)
+	}
+	for _, underLock := range []bool{false, true} {
+		t.Run(fmt.Sprintf("underLock=%t", underLock), func(t *testing.T) {
+			isolate(t)
+			m := &manager{loaded: true, active: true}
+			attempts := 0
+			c := controller{run: m.run, probe: func(context.Context) (bool, error) {
+				attempts++
+				if underLock && attempts == 1 {
+					// Another terminal starts the daemon before the locked probe.
+					return false, nil
+				}
+				switch attempts {
+				case 1, 2:
+					return false, fmt.Errorf("awaiting headers: %w", os.ErrDeadlineExceeded)
+				case 3:
+					return false, fmt.Errorf("awaiting headers: %w", context.DeadlineExceeded)
+				default:
+					return true, nil
+				}
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if err := c.ensure(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if attempts != 4 || len(m.calls) != 1 || len(m.changes()) != 0 {
+				t.Fatalf("probes=%d calls=%v", attempts, m.calls)
+			}
+		})
+	}
+}
+
+func TestEnsureRejectsUnconfirmedListener(t *testing.T) {
+	path := isolate(t)
+	timeout := fmt.Errorf("awaiting headers: %w", context.DeadlineExceeded)
+	mismatch := errors.New("incompatible health response")
+	const active = "LoadState=loaded\nActiveState=active\nMainPID=456\n"
+	for _, tc := range []struct {
+		name, status      string
+		showErr, probeErr error
+	}{
+		{"missing", "LoadState=not-found\n", nil, timeout},
+		{"inactive", "LoadState=loaded\nActiveState=inactive\nMainPID=456\n", nil, timeout},
+		{"no pid", "LoadState=loaded\nActiveState=active\nMainPID=0\n", nil, timeout},
+		{"show failed", active, errors.New("manager unavailable"), timeout},
+		{"wrong response", active, nil, mismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probes := 0
+			c := controller{
+				probe: func(context.Context) (bool, error) {
+					probes++
+					if probes > 1 {
+						t.Fatal("retried unconfirmed listener")
+					}
+					return false, tc.probeErr
+				},
+				run: func(_ context.Context, name string, args ...string) (string, error) {
+					if tc.probeErr == mismatch || name != "systemctl" || len(args) < 3 || !slices.Equal(args[:3], []string{"--user", "show", unit}) {
+						t.Fatalf("unexpected command: %s %v", name, args)
+					}
+					return tc.status, tc.showErr
+				},
+			}
+			if err := c.ensure(t.Context()); !errors.Is(err, tc.probeErr) {
+				t.Fatalf("lost probe error: %v", err)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Dir(path)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected install: %v", err)
+	}
+}
+
+func TestColdStartHonorsCallerDeadline(t *testing.T) {
+	isolate(t)
+	m := &manager{loaded: true, active: true}
+	c := controller{run: m.run, probe: func(context.Context) (bool, error) {
+		return false, fmt.Errorf("awaiting headers: %w", os.ErrDeadlineExceeded)
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	err := c.ensure(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), logHint) || len(m.changes()) != 0 {
+		t.Fatalf("deadline: %v calls=%v", err, m.calls)
+	}
+}
+
+func TestWaitReadyStopsOnCancelOrMismatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := controller{probe: func(context.Context) (bool, error) {
+		if ctx.Err() != nil {
+			t.Fatal("probed after cancellation")
+		}
+		cancel()
+		return false, os.ErrDeadlineExceeded
+	}}
+	for range 2 {
+		if err := c.waitReady(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancel: %v", err)
+		}
+	}
+	m := &manager{loaded: true, active: true}
+	mismatch := errors.New("wrong service")
+	c.run = m.run
+	c.probe = func(context.Context) (bool, error) {
+		if len(m.calls) == 0 {
+			return false, context.DeadlineExceeded
+		}
+		return false, mismatch
+	}
+	if err := c.ensure(t.Context()); !errors.Is(err, mismatch) || len(m.changes()) != 0 {
+		t.Fatalf("mismatch: %v calls=%v", err, m.calls)
+	}
+}
+
 func TestConcurrentEnsure(t *testing.T) {
 	path := isolate(t)
 	m := new(manager)
 	var attempts atomic.Int32
 	c := controller{run: m.run, probe: func(ctx context.Context) (bool, error) {
 		active, err := m.probe(ctx)
-		return active && attempts.Add(1) > 1, err
+		if active && attempts.Add(1) <= 3 {
+			return false, fmt.Errorf("awaiting headers: %w", os.ErrDeadlineExceeded)
+		}
+		return active, err
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
