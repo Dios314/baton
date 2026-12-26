@@ -1,7 +1,7 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 const url = process.argv[2];
 if (!url) throw Error("Run make e2e from the project root");
 const exe =
@@ -19,6 +19,18 @@ try {
     page.setDefaultTimeout(10000);
     const text = (v) => page.getByText(v, { exact: true }).first();
     const click = (v) => text(v).click();
+    const button = (v) =>
+      page.getByRole("button", { name: v, exact: true }).first();
+    const sidebar = async () => {
+      if (width < 992) await button("工作区菜单").click();
+    };
+    const navigate = async (v) => {
+      await sidebar();
+      await page
+        .getByRole("menuitem", { name: v, exact: true })
+        .first()
+        .click();
+    };
     const snap = async (name) => {
       if (process.env.SCREEN_DIR)
         await page.screenshot({
@@ -28,7 +40,7 @@ try {
     };
     try {
       await page.goto(url);
-      await click("新建项目");
+      await button("新建项目").click();
       await page.getByLabel("项目名称").fill("采购核价 " + width);
       await page.getByLabel("项目目标").fill("确认口径并写入对照表");
       await click("创建项目");
@@ -52,27 +64,61 @@ try {
       await click("只计货款 8800 元");
       await click("提交答案");
       await page.getByText(/已按「只计货款」写入 8800 元/).waitFor();
-      await click("暂停");
-      await text("恢复").waitFor();
-      await click("恢复");
-      await text("暂停").waitFor();
+      await page.locator(".artifact").getByText("8,800").first().waitFor();
+      assert.equal(await page.locator(".artifact").count(), 1);
+      await button("暂停").click();
+      await button("恢复").waitFor();
+      await button("恢复").click();
+      await button("暂停").waitFor();
       await snap("result");
       await click("报价演示");
+      await text("提交答案").waitFor();
       await click("关闭问题");
       await page
         .locator(".ant-popconfirm")
         .getByRole("button", { name: /确.*定|O.*K/ })
         .click();
       await text("已关闭").waitFor();
-      await click("定时器");
+      await navigate("定时器");
       await click("添加跟进");
       await page.getByLabel("跟进内容").fill("次日核价");
       await page.keyboard.press("Escape");
-      await click("执行记录");
+      await navigate("执行记录");
       await text("demo").waitFor();
-      await click("项目文件");
+      await navigate("项目文件");
       await click("artifacts/comparison.csv");
       await page.getByText(/T42,只计货款,8800,8800,350/).waitFor();
+      await page.keyboard.press("Escape");
+      await navigate("收件箱");
+      await sidebar();
+      await button("新建线程").click();
+      await page.getByLabel("线程名").fill("test-" + width);
+      await click("进入线程");
+      await page.locator(".ant-sender textarea").first().fill("独立线程");
+      await button("发送").click();
+      await page.getByText(/离线演示已收到「独立线程」/).waitFor();
+      assert.equal(await page.locator(".artifact").count(), 0);
+      await sidebar();
+      await page.getByRole("menuitem", { name: "主线程" }).click();
+      await page.locator(".artifact").waitFor();
+      // A later run replaces the current CSV at the same path.
+      await click("报价演示");
+      await click("含运费 9150 元");
+      await click("提交答案");
+      const latest = page
+        .locator(".conversation-item")
+        .filter({ hasText: "已按「含运费」写入 9150 元" });
+      await latest.locator(".artifact").getByText("9,150").first().waitFor();
+      assert.equal(await page.locator(".artifact").count(), 1);
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        latest.getByRole("button", { name: "下载", exact: true }).click(),
+      ]);
+      assert.equal(download.suggestedFilename(), "comparison.csv");
+      assert.match(
+        readFileSync(await download.path(), "utf8"),
+        /T42,含运费,9150,8800,350/,
+      );
       assert.deepEqual(errors, []);
       console.log("Quote and CSV passed at " + width + " px.");
     } catch (e) {

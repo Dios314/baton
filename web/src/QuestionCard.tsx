@@ -12,8 +12,8 @@ import {
   Flex,
   Alert,
 } from "antd";
-import { QuestionCircleOutlined, PaperClipOutlined } from "@ant-design/icons";
-import { useActions, when, type Choice, type Question } from "./api";
+import { CircleHelp, Paperclip, Check } from "lucide-react";
+import { useActions, type Choice, type Question } from "./api";
 import { useState } from "react";
 
 type Values = Record<string, { selected?: string | string[]; text?: string }>;
@@ -64,29 +64,32 @@ export default function QuestionCard({
   }
   return (
     <Card
+      className="question-card"
       title={
         <Space>
-          <QuestionCircleOutlined />
-          等待你回答
+          <CircleHelp />
+          需要你的意见
         </Space>
       }
-      extra={<Tag>{q.thread_id}</Tag>}
+      extra={
+        <Tag color="gold" variant="filled">
+          待回答
+        </Tag>
+      }
     >
       <Typography.Paragraph type="secondary">
-        {when(q.asked_at)} · {q.request.context}
+        {q.request.context}
       </Typography.Paragraph>
-      {q.request.attachments?.map((path) => (
+      {q.request.attachments?.map((path, i) => (
         <Button
           key={path}
           style={{ maxWidth: "100%" }}
           size="small"
           type="link"
-          icon={<PaperClipOutlined />}
+          icon={<Paperclip />}
           onClick={() => view(path)}
         >
-          <Typography.Text type="secondary" ellipsis={{ tooltip: path }}>
-            {path}
-          </Typography.Text>
+          查看附件 {i + 1}
         </Button>
       ))}
       <Form
@@ -120,7 +123,11 @@ export default function QuestionCard({
                           <Opt value={opt.id} key={opt.id}>
                             <Space wrap>
                               {opt.label}
-                              {opt.recommended && <Tag color="blue">推荐</Tag>}
+                              {opt.recommended && (
+                                <Tag variant="filled" color="purple">
+                                  推荐
+                                </Tag>
+                              )}
                               {opt.description && (
                                 <Typography.Text type="secondary">
                                   {opt.description}
@@ -158,7 +165,12 @@ export default function QuestionCard({
         })}
         {error && <Alert type="warning" title={error} showIcon />}
         <Flex gap="small" wrap>
-          <Button type="primary" loading={busy} htmlType="submit">
+          <Button
+            icon={<Check />}
+            type="primary"
+            loading={busy}
+            htmlType="submit"
+          >
             提交答案
           </Button>
           <Popconfirm

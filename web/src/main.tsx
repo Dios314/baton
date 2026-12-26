@@ -4,44 +4,36 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   App,
   ConfigProvider,
-  Layout,
-  Typography,
   Alert,
   Button,
-  Tag,
-  Flex,
-  Space,
-  Select,
   Empty,
+  Flex,
   Spin,
   Modal,
   Form,
   Input,
   Upload,
-  Card,
-  Grid,
+  Tooltip,
 } from "antd";
-import {
-  PlusOutlined,
-  CloudUploadOutlined,
-  DeploymentUnitOutlined,
-} from "@ant-design/icons";
+import { Plus, FolderUp, Layers, Activity } from "lucide-react";
 import zhCN from "antd/locale/zh_CN";
 import "antd/dist/reset.css";
+import "./workspace.css";
 import Workspace from "./Workspace";
 import { useActions, useData, type Project } from "./api";
 
-const client = new QueryClient();
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 800 } },
+});
 function Console() {
   const projects = useData<Project[]>("/projects");
   const health = useData<{ model: string }>("/health", 15000);
   const { submit, busy } = useActions();
   const [open, setOpen] = useState(false);
   const [id, setID] = useState(localStorage.getItem("project"));
-  const wide = Grid.useBreakpoint().md;
-  const select = (id: string) => {
-    localStorage.setItem("project", id);
-    setID(id);
+  const select = (key: string) => {
+    localStorage.setItem("project", key);
+    setID(key);
   };
   const current =
     projects.data?.find((p) => p.project_id === id) ?? projects.data?.[0];
@@ -49,84 +41,68 @@ function Console() {
     select(p.project_id);
     setOpen(false);
   };
-  const demo = health.data?.model === "demo";
   const error = projects.error || health.error;
+  const actions = (
+    <Flex gap={8} className="project-tools">
+      <Button block icon={<Plus />} onClick={() => setOpen(true)}>
+        新建项目
+      </Button>
+      <Tooltip title="导入项目快照">
+        <Upload
+          accept=".zip"
+          showUploadList={false}
+          beforeUpload={(f) => {
+            submit("/imports", f, "POST", picked);
+            return false;
+          }}
+        >
+          <Button aria-label="导入项目" icon={<FolderUp />} loading={busy} />
+        </Upload>
+      </Tooltip>
+    </Flex>
+  );
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Layout.Header
-        style={{
-          height: "auto",
-          lineHeight: "normal",
-          padding: wide ? "14px 5%" : "14px",
-        }}
-      >
-        <Flex wrap align="center" justify="space-between" gap="middle">
-          <Space size="middle">
-            <Typography.Title level={4} style={{ margin: 0, color: "white" }}>
-              <DeploymentUnitOutlined /> Always-on Agent
-            </Typography.Title>
-            <Tag color={demo ? "gold" : "geekblue"}>
-              {demo ? "离线演示" : (health.data?.model ?? "连接中")}
-            </Tag>
-          </Space>
-          <Flex wrap gap="small" align="center">
-            {current && (
-              <Select
-                aria-label="选择项目"
-                value={current.project_id}
-                onChange={select}
-                style={{ width: wide ? 200 : 142 }}
-                options={projects.data?.map((p) => ({
-                  label: p.title,
-                  value: p.project_id,
-                }))}
-              />
-            )}
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setOpen(true)}
-            >
-              新建项目
-            </Button>
-            <Upload
-              accept=".zip"
-              showUploadList={false}
-              beforeUpload={(f) => {
-                submit("/imports", f, "POST", picked);
-                return false;
-              }}
-            >
-              <Button icon={<CloudUploadOutlined />} loading={busy}>
-                导入
-              </Button>
-            </Upload>
-          </Flex>
+    <>
+      {projects.isLoading ? (
+        <Spin fullscreen />
+      ) : current ? (
+        <Workspace
+          key={current.project_id}
+          project={current}
+          projects={projects.data ?? []}
+          model={health.data?.model}
+          online={!error && !!health.data}
+          select={select}
+          create={() => setOpen(true)}
+          actions={actions}
+          error={error?.message}
+        />
+      ) : (
+        <Flex
+          className="first-project"
+          vertical
+          align="center"
+          justify="center"
+          gap={20}
+        >
+          <span className="mark">
+            <Activity />
+          </span>
+          {error && <Alert type="error" title={error.message} />}
+          <Empty
+            image={<Layers size={52} strokeWidth={1.3} />}
+            imageStyle={{ height: 56 }}
+            description={
+              <>
+                <h1>从一个项目开始</h1>
+                <p>在同一个地方查看对话、跟进和交付文件。</p>
+              </>
+            }
+          >
+            {actions}
+          </Empty>
         </Flex>
-      </Layout.Header>
-      <Layout.Content
-        style={{
-          maxWidth: 1280,
-          width: "100%",
-          margin: "0 auto",
-          padding: wide ? "30px 5%" : "16px",
-        }}
-      >
-        {error && <Alert type="error" title={error.message} showIcon />}
-        {projects.isLoading ? (
-          <Spin />
-        ) : current ? (
-          <Workspace key={current.project_id} project={current} demo={demo} />
-        ) : (
-          <Card>
-            <Empty description="创建项目，开始接收事件、跟进任务和处理提问。">
-              <Button type="primary" onClick={() => setOpen(true)}>
-                创建第一个项目
-              </Button>
-            </Empty>
-          </Card>
-        )}
-      </Layout.Content>
+      )}
       <Modal
         title="新建项目"
         open={open}
@@ -159,19 +135,63 @@ function Console() {
             <Input.TextArea
               rows={3}
               maxLength={4000}
-              placeholder="所有新会话都会读取这个目标"
+              placeholder="每次开启新会话时都会读取"
             />
           </Form.Item>
-          <Button htmlType="submit" type="primary" loading={busy}>
-            创建项目
-          </Button>
+          <Flex justify="end" gap={8}>
+            <Button onClick={() => setOpen(false)}>取消</Button>
+            <Button htmlType="submit" type="primary" loading={busy}>
+              创建项目
+            </Button>
+          </Flex>
         </Form>
       </Modal>
-    </Layout>
+    </>
   );
 }
 createRoot(document.getElementById("root")!).render(
-  <ConfigProvider locale={zhCN}>
+  <ConfigProvider
+    locale={zhCN}
+    button={{ autoInsertSpace: false }}
+    theme={{
+      token: {
+        colorPrimary: "#5846df",
+        colorInfo: "#5846df",
+        colorSuccess: "#168764",
+        colorText: "#212431",
+        colorTextSecondary: "#667085",
+        colorTextTertiary: "#7a8295",
+        colorBorder: "#dfe2eb",
+        colorBorderSecondary: "#edeef4",
+        colorBgLayout: "#f7f8fb",
+        colorFillAlter: "#f8f9fc",
+        controlHeight: 36,
+        borderRadius: 9,
+        borderRadiusLG: 14,
+        fontFamily:
+          'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif',
+      },
+      components: {
+        Button: { defaultShadow: "none", primaryShadow: "0 2px 4px #5341cb24" },
+        Menu: {
+          itemHeight: 40,
+          itemMarginInline: 0,
+          itemBg: "transparent",
+          itemSelectedBg: "#ebe9ff",
+          itemSelectedColor: "#5140cd",
+          itemColor: "#505970",
+          itemHoverBg: "#eff0f5",
+          iconSize: 18,
+        },
+        Table: {
+          headerBg: "#f8f9fb",
+          headerColor: "#657087",
+          headerSplitColor: "transparent",
+        },
+        Drawer: { paddingLG: 20 },
+      },
+    }}
+  >
     <QueryClientProvider client={client}>
       <App>
         <Console />

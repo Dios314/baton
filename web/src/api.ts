@@ -39,7 +39,7 @@ export type Choice = { id: string; selected?: string[]; text?: string };
 export type Entry = {
   event_id: string;
   thread_id: string;
-  payload: { text?: string };
+  payload: { text?: string; question_id?: string };
   type: string;
   state: string;
   occurred_at: string;
@@ -47,6 +47,7 @@ export type Entry = {
 };
 export type Message = {
   notification_id: string;
+  event_id?: string;
   thread_id: string;
   kind: string;
   text: string;
@@ -66,6 +67,7 @@ export type Timer = {
 };
 export type Run = {
   run_id: string;
+  event_id: string;
   thread_id: string;
   model: string;
   state: string;
@@ -74,7 +76,13 @@ export type Run = {
   started_at: string;
   tokens?: number;
 };
-export type Doc = { path: string; revision: number; bytes: number };
+export type Doc = {
+  path: string;
+  revision: number;
+  bytes: number;
+  source: string;
+  sha256: string;
+};
 export const when = (v: string) =>
   new Date(v).toLocaleString("zh-CN", {
     month: "2-digit",
@@ -135,3 +143,17 @@ export function useActions() {
     ) => mutation.mutate({ path, body, method }, { onSuccess: after }),
   };
 }
+
+export const clock = (v: string) =>
+  new Date(v).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+export const threadRule = {
+  pattern: /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,40}$/,
+  message: "请输入英文、数字、下划线或短横线",
+};
+export const uid = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
