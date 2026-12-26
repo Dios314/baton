@@ -33,6 +33,7 @@ const helpText = `导航
 工作
 
   i / Enter   在对话中写消息，Enter 发送
+  m           Chat 切换 Markdown / Mermaid 预览和原文
   g           切换当前项目的 CLI；在 Chat 中只切换本项目的 Chat Agent
   d           触发离线报价演示
   a           在对话中回答本线程的问题
@@ -245,11 +246,20 @@ func (m *model) hint() string {
 		if !m.data.chat {
 			return gold.Render("› ") + "Agent Chat 未启用 · 后端 /health 需返回 chat: true"
 		}
-		prompt := aqua.Render("› ") + strong.Render("i / Enter 聊天") + "   g 选 Agent"
-		if m.width >= 58 {
+		toggle := "m 原文"
+		if m.rawChat {
+			toggle = "m 预览"
+		}
+		prompt := aqua.Render("› ") + strong.Render("i / Enter 聊天") + "   " + toggle
+		if m.width >= 44 {
+			prompt += "   g 选 Agent"
+		} else {
+			prompt += "  g 选择"
+		}
+		if m.width >= 62 {
 			prompt += "   a 答复   Esc 返回"
 		}
-		if m.width >= 80 {
+		if m.width >= 82 {
 			prompt += "   6 任务   4 文件"
 		}
 		if m.notice != "" {

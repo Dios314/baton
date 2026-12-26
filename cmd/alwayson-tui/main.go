@@ -24,6 +24,9 @@ func serverFromEnv() string {
 }
 
 func main() {
+	if tui.DiagramWorker(os.Args[1:]) {
+		return
+	}
 	server := serverFromEnv()
 	flag.Func("server", "Baton（接力）服务地址，不含 /api。覆盖 BATON_API、AO_API，默认 "+defaultServer, func(value string) error {
 		server = value

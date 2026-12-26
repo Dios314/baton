@@ -65,7 +65,9 @@ func TestTerminal(t *testing.T) {
 	press("核对运费", "Enter")
 	wait("按 d")
 	press("d")
-	wait("按 a 回答")
+	// The empty-state hint also contains the shortcut. Wait for the
+	// question itself before trying to open the form.
+	wait("对照表采用哪种报价口径")
 	press("a")
 	wait("只计货款 8800 元")
 	press("Escape")
@@ -180,5 +182,28 @@ func TestTerminal(t *testing.T) {
 	wait("已请求重试")
 	press("1")
 	wait("native reply")
+	closeClient()
+
+	// Use a recorded chat payload and the compiled TUI to exercise the
+	// private diagram renderer, source toggle, and terminal width changes.
+	markdown := "## 项目进展\n\n```mermaid\nflowchart LR\n派工 --> 执行 --> 检查点 --> 验收\n```\n\n**验收中**"
+	chatServer := chatTestServer(t, &chatCapture{}, true, map[string]string{"main": "主线程", "chat": markdown}, nil, false)
+	defer chatServer.Close()
+	socket = t.TempDir() + "/tmux"
+	launch(chatServer.URL + "/api")
+	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
+	wait("主线程")
+	press("c")
+	wait("►")
+	wait("验收中")
+	press("m")
+	wait("flowchart LR")
+	wait("**验收中**")
+	press("m")
+	wait("►")
+	run("resize-window", "-x", "36", "-y", "26")
+	wait("图形过宽")
+	run("resize-window", "-x", "112", "-y", "26")
+	wait("►")
 	closeClient()
 }

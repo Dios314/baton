@@ -82,6 +82,8 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 
 Baton 让 Agent 通过 HTTP API、CLI 和内置 Skill 管理开发。按 `c` 进入当前项目的 `#chat` 线程，按 `g` 为 Chat 选择 Agent，按 `i` 或 Enter 输入。普通讨论直接回复。明确要求执行时，管理 Agent 可以安排开发、调脚本或定时跟进。需要你决定时按 `a` 答复。
 
+Chat 默认使用 [Glamour](https://github.com/charmbracelet/glamour) 排版 Markdown。标题、强调、列表、引用、表格和代码块都在终端内显示。将 Mermaid 放进标为 `mermaid` 的独立围栏代码块，[mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) 会在本机绘制流程图、时序图和实体关系图。终端只支持这些图的部分语法。图太宽、太复杂或解析失败时显示源码。渲染不会改写消息，也不会执行代码或加载远程图片。任务和 Bash 回执保持原有格式。
+
 例如，在 Chat 里选 Codex 讨论需求，让它把开发工作派给项目的 CodeBuddy。Chat 的选择不修改项目的开发配置。任务排队后由新会话执行，进度与交付记录保存在项目中。按 `6` 查看任务，按 `4` 查看文件。
 
 ```sh
@@ -102,6 +104,7 @@ baton work list report
 | `g` | 切换当前项目的 CLI。等待答复时也可切换，执行中禁止切换 |
 | `1`、`i` | 回到对话、输入消息，Enter 发送，Esc 取消 |
 | `c` | 进入项目内固定 `#chat` 线程的 Chat 视图。`g` 选择本 Chat Agent，`Enter`/`i` 输入，`Enter` 发送，`a` 答复，`Esc` 返回。旧“对话”和原有快捷键仍保留 |
+| `m` | 在 Chat 中切换 Markdown 和 Mermaid 预览与原文。输入时照常键入字母 |
 | `d`、`a` | 在对话中触发离线报价、回答问题。方向键选择，空格切换多选，Enter 确认 |
 | `2`、`3` | 查看所有问题、定时跟进。问题页按 `a` 或 Enter 回答选中问题。跟进页按 `n` 安排新提醒，如 `15m` |
 | `4`、`5`、`6` | 打开文件、执行记录、长程任务。Enter 查看详情，Esc 返回 |

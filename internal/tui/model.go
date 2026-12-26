@@ -40,6 +40,8 @@ type model struct {
 	retry                *action
 	chatAgents           map[string]string
 	chatBack             location
+	rawChat              bool
+	chatCache            map[chatRenderKey]string
 }
 
 type poll struct{}
@@ -98,6 +100,9 @@ func (m *model) navigate(where location) tea.Cmd {
 	m.keys = nil
 	m.title, m.detail = "", nil
 	m.file = nil
+	if where.project != m.loc.project || where.page != chatView {
+		m.chatCache = nil
+	}
 	m.loc = where
 	return m.refresh()
 }
@@ -364,6 +369,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.goTo(page(k[0] - '1'))
 	case "c":
 		return m, m.openChat()
+	case "m":
+		if m.loc.page == chatView && m.data.chat {
+			m.rawChat = !m.rawChat
+			m.layout(false)
+		}
+		return m, nil
 	case "tab", "right", "shift+tab", "left":
 		order := []page{chat, chatView, questions, timers, files, runs, work}
 		at := slices.Index(order, m.loc.page)

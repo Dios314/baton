@@ -94,13 +94,26 @@ func questionText(q core.Question, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+type messageKind int
+
+const (
+	plainBody messageKind = iota
+	userBody
+	agentBody
+)
+
 type entry struct {
+	kind      messageKind
 	at        time.Time
 	who, body string
 	style     lipgloss.Style
 }
 
 func conversation(t core.Thread, width int, demo bool, works ...core.Work) string {
+	return renderConversation(t, width, demo, nil, works...)
+}
+
+func renderConversation(t core.Thread, width int, demo bool, render func(string, bool) string, works ...core.Work) string {
 	var rows []entry
 	// Place work at its first visible event. A long-running job must never
 	// push new chat replies off the bottom of the viewport.
@@ -111,7 +124,7 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 				at = e.At
 			}
 		}
-		rows = append(rows, entry{at, "任务 · " + one(w.ID), chatWork(w, width-2), aqua})
+		rows = append(rows, entry{plainBody, at, "任务 · " + one(w.ID), chatWork(w, width-2), aqua})
 	}
 	replied := map[string]time.Time{}
 	for _, e := range t.Events {
@@ -140,25 +153,29 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 		if e.State == "pending" {
 			text += "  · 排队中"
 		}
-		rows = append(rows, entry{e.At, who, text, style})
+		kind := plainBody
+		if e.Type == "user.message" {
+			kind = userBody
+		}
+		rows = append(rows, entry{kind, e.At, who, text, style})
 	}
 	for _, q := range t.Questions {
 		body := questionText(q, width-2)
 		if at, ok := replied[q.ID]; ok && q.Reply != nil {
 			body = strings.TrimSuffix(body, "\n"+fieldBlock("答复", replyText(q), width-2))
-			rows = append(rows, entry{at, "你 · 已答复", replyText(q), aqua})
+			rows = append(rows, entry{plainBody, at, "你 · 已答复", replyText(q), aqua})
 		}
 		style := violet
 		if q.State == "open" {
 			style = gold
 			body += "\n按 a 回答，或按 2 查看项目内全部问题"
 		}
-		rows = append(rows, entry{q.Asked, "Agent · " + state(q.State), body, style})
+		rows = append(rows, entry{plainBody, q.Asked, "Agent · " + state(q.State), body, style})
 	}
 	for _, m := range t.Messages {
 		if m.Kind != "question" && m.State == "delivered" {
 			actor := "Agent"
-			body := m.Text
+			kind := plainBody
 			if strings.HasPrefix(m.ID, "work-") {
 				actor = "Baton · 任务回执"
 			} else if strings.EqualFold(one(m.Agent), "bash") {
@@ -167,9 +184,9 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 				if m.Agent != "" {
 					actor += " · " + one(m.Agent)
 				}
-				body = formatAgentReply(m.Text, width-2)
+				kind = agentBody
 			}
-			rows = append(rows, entry{m.At, actor, body, violet})
+			rows = append(rows, entry{kind, m.At, actor, m.Text, violet})
 		}
 	}
 	if len(rows) == 0 {
@@ -186,7 +203,18 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 		if !r.at.IsZero() {
 			heading += "   " + subtle.Render(stamp(r.at))
 		}
-		text := ansi.Hardwrap(clean(r.body), width-2, true)
+		// Only locally rendered Markdown may supply styles. Never parse
+		// script output, task receipts or questions as Markdown.
+		var text string
+		switch {
+		case render != nil && r.kind != plainBody:
+			text = render(r.body, r.kind == agentBody)
+		case r.kind == agentBody:
+			text = formatAgentReply(r.body, width-2)
+		default:
+			text = clean(r.body)
+		}
+		text = ansi.Hardwrap(text, width-2, true)
 		out = append(out, heading+"\n  "+strings.ReplaceAll(text, "\n", "\n  "))
 	}
 	return strings.Join(out, "\n\n")
@@ -375,6 +403,12 @@ func chatWork(w core.Work, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+type chatRenderKey struct {
+	source string
+	width  int
+	agent  bool
+}
+
 func (m *model) chatContent(width int) string {
 	if !m.data.chat {
 		return chatUnsupported(width)
@@ -383,7 +417,41 @@ func (m *model) chatContent(width int) string {
 	if len(t.Events)+len(t.Messages)+len(t.Questions)+len(m.data.works) == 0 {
 		return chatEmpty(width)
 	}
-	return conversation(t, width, false, m.data.works...)
+	// Reuse only the messages on this screen. Periodic polling and
+	// changes to receipts need not re-layout a single diagram.
+	previous := m.chatCache
+	var diagramTime time.Duration
+	draw := func(src string, width int) string {
+		if diagramTime >= 1200*time.Millisecond {
+			return mermaidFallback("本屏图表渲染超过时间限制。", clean(src))
+		}
+		start := time.Now()
+		body := isolatedDiagram(src, width)
+		diagramTime += time.Since(start)
+		return body
+	}
+	next := make(map[chatRenderKey]string)
+	render := func(source string, agent bool) string {
+		if m.rawChat {
+			return clean(source)
+		}
+		k := chatRenderKey{source, width - 2, agent}
+		if body, ok := previous[k]; ok {
+			next[k] = body
+			return body
+		}
+		if body, ok := next[k]; ok {
+			return body
+		}
+		body := renderMarkdown(source, k.width, agent, draw)
+		next[k] = body
+		return body
+	}
+	content := renderConversation(t, width, false, render, m.data.works...)
+	if !m.rawChat {
+		m.chatCache = next
+	}
+	return content
 }
 
 func (m *model) buildTable(w, h int, reset bool) {
