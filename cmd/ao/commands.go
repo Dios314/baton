@@ -40,6 +40,8 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   mcp bind|unbind PROJECT PROFILE NAME [--revision N]    绑定或解绑 MCP
   profile list PROJECT                          查看配置档案
   profile put PROJECT NAME JSON [--revision N]  写入档案（JSON 对象）
+  profile tune PROJECT NAME --revision N --agent NAME [--model NAME] [--effort NAME]
+                                                原子调整并启用项目档案
   profile use PROJECT NAME [--revision N]       启用档案
   profile clear PROJECT [--revision N]          清除当前档案
   profile inspect PROJECT [NAME]                预检执行器、Skill、MCP 和宿主依赖
@@ -105,17 +107,22 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   work list PROJECT                              查看长程工作
   work create PROJECT JSON                       创建长程工作
   work dispatch [PROJECT] --goal TEXT --output artifacts/FILE --contains TEXT
-      [--steps 4] [--id ID] [--thread NAME]      创建异步分段任务（不等待，默认当前同项目线程或 chat）
+      [--steps 4] [--id ID] [--thread NAME]
+      [--profile NAME] [--agent NAME] [--model NAME] [--effort NAME]
+                                                创建异步分段任务（不等待，默认当前同项目线程或 chat）
+  work tune PROJECT WORK_ID --config-version N
+      [--profile NAME] [--agent NAME] [--model NAME] [--effort NAME] | --inherit
+                                                调整任务执行配置（--inherit 清除覆盖）
   work cancel PROJECT WORK_ID                    取消长程工作
   chat send [PROJECT] (--text TEXT | --file FILE | --image FILE | --image-id ID ...)
-      [--agent NAME] [--thread NAME] [--key KEY]
+      [--agent NAME] [--profile NAME] [--model NAME] [--effort NAME] [--thread NAME] [--key KEY]
                                                 发送 Chat 消息（最多 4 张图，异步入队，默认 chat，key 自动生成）
   chat history [PROJECT] [--thread NAME]         查看 Chat 线程历史（默认 chat）
   chat sessions [PROJECT]                        列出 Chat 会话（无参数优先当前项目，否则全局）
   chat session [PROJECT] THREAD                  查看 Chat 会话摘要（core.ChatSession JSON）
   chat resume [PROJECT] THREAD [--text TEXT | --file FILE | --image FILE | --image-id ID ...]
-      [--agent NAME] [--thread NAME] [--key KEY]
-                                                恢复会话，发送时沿用 chat_agent，以位置参数 THREAD 为准
+      [--agent NAME] [--profile NAME] [--model NAME] [--effort NAME] [--thread NAME] [--key KEY]
+                                                恢复会话，发送时沿用 chat_agent 及 execution，以位置参数 THREAD 为准
                                                 无文本或图片时只查看该线程历史
   image upload PROJECT FILE                      上传 PNG/JPEG/GIF/WebP 图片（普通文件，最多 8 MiB）
   image list PROJECT                             列出项目图片
@@ -226,6 +233,9 @@ func (c *client) command(args []string) error {
 		return fmt.Errorf("无效项目 ID，%w", errUsage)
 	}
 	p := "/projects/" + project
+	if cmd == "profile tune" {
+		return c.profileTune(project, args)
+	}
 	if handled, err := c.runtimeCommand(project, cmd, args); handled {
 		return err
 	}
@@ -349,6 +359,8 @@ func (c *client) command(args []string) error {
 			body["reason"] = *reason
 		}
 		return c.send("POST", p+"/questions/"+id+"/dismiss", body)
+	case "work tune":
+		return c.workTune(p, id, args)
 	case "operation reconcile":
 		receipt := f.String("receipt", "", "")
 		if parse(f, args) != nil || *receipt == "" {

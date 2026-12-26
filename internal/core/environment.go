@@ -163,23 +163,6 @@ func validBinding(names []string, exists func(string) bool) bool {
 	return true
 }
 
-func ValidEffort(provider, effort string) bool {
-	if effort == "" {
-		return true
-	}
-	switch provider {
-	case "codebuddy":
-		return slices.Contains([]string{"minimal", "low", "medium", "high", "xhigh", "max"}, effort)
-	case "codex":
-		return slices.Contains([]string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}, effort)
-	case "claude":
-		return slices.Contains([]string{"low", "medium", "high", "max"}, effort)
-	case "agy":
-		return slices.Contains([]string{"none", "low", "medium", "high", "xhigh", "max"}, effort)
-	}
-	return false
-}
-
 func (c RuntimeConfig) validate() error {
 	if c.Env == nil || c.Skills == nil || c.Profiles == nil || c.MCP == nil {
 		return invalid("incomplete runtime config")
@@ -244,7 +227,7 @@ func (c *RuntimeConfig) edit(a RuntimeChange) error {
 		return invalid("name required")
 	}
 	bind := strings.HasSuffix(a.Op, ".bind") || strings.HasSuffix(a.Op, ".unbind")
-	writes := slices.Contains([]string{"env.set", "skill.install", "mcp.add", "profile.put"}, a.Op)
+	writes := slices.Contains([]string{"env.set", "skill.install", "mcp.add", "profile.put", "profile.tune"}, a.Op)
 	if bind != (a.Profile != "") || writes != (a.Value != nil) || a.Op == "profile.clear" && a.Name != "" {
 		return invalid("unexpected runtime fields")
 	}
@@ -282,6 +265,20 @@ func (c *RuntimeConfig) edit(a RuntimeChange) error {
 		c.MCP[a.Name] = v
 	case "mcp.remove":
 		delete(c.MCP, a.Name)
+	case "profile.tune":
+		// A redacted profile from GET cannot be written back. Update only the
+		// three execution fields, in the same transaction as activation.
+		var x Execution
+		if err := decodeRuntimeValue(a.Value, &x); err != nil {
+			return err
+		}
+		if a.Revision == nil || x.Profile != "" || x.Provider == "" || !ValidModelID(x.Model) {
+			return invalid("profile.tune requires revision, provider and a valid model")
+		}
+		p := c.Profiles[a.Name]
+		p.Provider, p.Model, p.Effort = x.Provider, x.Model, x.Effort
+		c.Profiles[a.Name] = p
+		c.Active = a.Name
 	case "profile.put":
 		var v struct {
 			Profile

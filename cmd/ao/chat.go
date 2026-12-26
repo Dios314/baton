@@ -56,6 +56,9 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 	text := f.String("text", "", "")
 	file := f.String("file", "", "")
 	agent := f.String("agent", "", "")
+	profile := f.String("profile", "", "")
+	model := f.String("model", "", "")
+	effort := f.String("effort", "", "")
 	thread := f.String("thread", "chat", "")
 	key := f.String("key", "", "")
 	var refs []imageRef
@@ -64,6 +67,11 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 	if err := parse(f, rest); err != nil {
 		return err
 	}
+	if err := validateExecution(*profile, *agent, *model, *effort); err != nil {
+		return err
+	}
+	profileSet, agentSet := specified(f, "profile"), specified(f, "agent")
+	modelSet, effortSet := specified(f, "model"), specified(f, "effort")
 	if *text != "" && *file != "" {
 		return errUsage
 	}
@@ -106,8 +114,9 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 		}
 		uploads[i] = &upload{name: filepath.Base(ref.file), data: data, mime: mime}
 	}
+	exec := execution{Profile: *profile, Model: *model, Effort: *effort}
 	if resume != "" {
-		chosen, err := c.resumeAgent(project, resume)
+		summary, err := c.resumeSummary(project, resume)
 		if err != nil {
 			return err
 		}
@@ -115,9 +124,41 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 			return c.send("GET", "/projects/"+project+"/threads/"+resume, nil)
 		}
 		*thread = resume
-		if *agent == "" {
-			*agent = chosen
+		oldExec := execution{}
+		if summary.Execution != nil {
+			oldExec = *summary.Execution
 		}
+		switch {
+		case profileSet || agentSet:
+			// Switching the profile or agent starts from that new selection
+			// and drops every other override restored from the summary.
+			exec = execution{Profile: *profile, Model: *model, Effort: *effort}
+			if agentSet {
+				if *agent == "default" {
+					*agent = ""
+				}
+			} else {
+				*agent = "default"
+			}
+		case modelSet || effortSet:
+			exec = oldExec
+			if modelSet && *model != exec.Model {
+				exec.Effort = ""
+			}
+			if modelSet {
+				exec.Model = *model
+			}
+			if effortSet {
+				exec.Effort = *effort
+			}
+			*agent = summary.Agent
+		default:
+			exec = oldExec
+			*agent = summary.Agent
+		}
+	} else if agentSet && *agent == "default" {
+		// Chat keeps --agent as the top-level selector; default clears it.
+		*agent = ""
 	}
 	var images []string
 	for i, ref := range refs {
@@ -138,6 +179,7 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 	if *agent != "" {
 		body["agent"] = *agent
 	}
+	exec.put(body)
 	if len(images) > 0 {
 		body["images"] = images
 	}
@@ -184,7 +226,14 @@ func (c *client) workDispatch(args []string) error {
 	steps := f.Int("steps", 4, "")
 	id := f.String("id", "", "")
 	thread := f.String("thread", "", "")
+	profile := f.String("profile", "", "")
+	agent := f.String("agent", "", "")
+	model := f.String("model", "", "")
+	effort := f.String("effort", "", "")
 	if err := parse(f, rest); err != nil {
+		return err
+	}
+	if err := validateExecution(*profile, *agent, *model, *effort); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*goal) == "" || strings.TrimSpace(*contains) == "" || !artifactPath(*output) {
@@ -217,5 +266,10 @@ func (c *client) workDispatch(args []string) error {
 		"work_id": *id, "thread_id": *thread, "goal": *goal,
 		"output": *output, "must_contain": *contains, "max_steps": *steps,
 	}
+	exec := execution{Profile: *profile, Provider: *agent, Model: *model, Effort: *effort}
+	if exec.Provider == "default" {
+		exec.Provider = ""
+	}
+	exec.put(body)
 	return c.send("POST", "/projects/"+project+"/work", body)
 }

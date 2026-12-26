@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -40,7 +41,8 @@ const helpText = `导航
   Ctrl+V      粘贴 PNG 截图，也可拖入本机图片路径
   Ctrl+X      移除最后一张待发送图片，Esc 放弃整条消息
   v           查看对话图片，n / p 翻页，Esc 返回
-  g           切换当前项目的 CLI；在 Chat 中只切换本会话的 Agent
+  g           调整底座、模型和推理强度。首页改项目，Chat 改会话，6 改任务
+  Ctrl+G      在输入消息时调整本会话配置，保留草稿
   d           触发离线报价演示
   a           在对话中回答本线程的问题
   2           查看全部问题，选中后按 a 或 Enter 回答
@@ -210,7 +212,17 @@ func (m *model) nav(w int) string {
 		return violet.Render(one(m.title))
 	}
 	if m.form != nil {
-		return violet.Render("填写信息") + "  " + subtle.Render("Esc 取消")
+		if m.data.tunable {
+			switch m.loc.page {
+			case dashboard:
+				return violet.Render("项目设置")
+			case chatView:
+				return violet.Render("Chat · " + one(m.loc.thread))
+			case work:
+				return violet.Render("长程任务")
+			}
+		}
+		return violet.Render("填写信息")
 	}
 	tabs := []struct {
 		key, label string
@@ -256,7 +268,15 @@ func (m *model) hint() string {
 		if errs := m.form.Errors(); len(errs) > 0 {
 			return gold.Render(one(errs[0].Error()))
 		}
-		return "↑↓ 选择   空格 多选   Enter 确认   Shift+Tab 返回   Esc 取消"
+		switch m.form.GetFocusedField().(type) {
+		case *huh.MultiSelect[string]:
+			return "↑↓ 选择   空格 多选   Enter 确认   Shift+Tab 上一步"
+		case *huh.Select[string]:
+			return "↑↓ 选择   Enter 确认   Shift+Tab 上一步"
+		case *huh.Confirm:
+			return "← → 选择   Enter 确认"
+		}
+		return "Enter 确认   Shift+Tab 上一步"
 	case m.title != "":
 		return "↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"
 	case m.composing:
@@ -295,7 +315,7 @@ func (m *model) hint() string {
 		}
 		prompt := aqua.Render("› ") + strong.Render("i / Enter 聊天") + "   " + toggle
 		if m.width >= 44 {
-			prompt += "   g 选 Agent"
+			prompt += "   g 配置"
 		} else {
 			prompt += "  g 选择"
 		}
@@ -320,7 +340,7 @@ func (m *model) hint() string {
 		if m.data.model == "demo" {
 			h += "   d 报价演示"
 		} else {
-			h += "   g 切换 CLI"
+			h += "   g 项目配置"
 		}
 		if m.width >= 76 {
 			h += "   ↑↓ 滚动   s 暂停/恢复"
@@ -341,6 +361,9 @@ func (m *model) hint() string {
 	case work:
 		if !m.data.longWork {
 			return "长程任务未启用 · 启动后端时加 -long-work"
+		}
+		if m.data.tunable {
+			return "n 新建长程任务   g 调整任务   Enter 进度   x 取消   y 重试"
 		}
 		return "n 新建长程任务   Enter 进度   x 取消任务   y 重试失败任务"
 	}
@@ -366,6 +389,9 @@ func (m *model) View() tea.View {
 	brand := badge.Render(" Baton（接力） ")
 	title := strong.Render(one(m.data.status.Title))
 	if m.loc.page == dashboard {
+		if m.data.tunable && w >= 70 {
+			modelName = agentDisplay(m.data.settings.Agent)
+		}
 		title = strong.Render("工作台")
 	}
 	if m.loc.page == sessionList && !m.history.projectOnly {
@@ -396,6 +422,14 @@ func (m *model) View() tea.View {
 	}
 	if m.loc.page == dashboard {
 		foot = "2 待答   5 运行   6 长程   r 刷新"
+		if m.data.tunable {
+			foot = "g 项目配置   2 待答   5 运行   6 长程"
+		}
+	}
+	if m.loc.page == work && m.data.tunable && m.title == "" {
+		if i := m.grid.Cursor(); i >= 0 && i < len(m.data.works) {
+			foot = "执行配置  " + m.scopeLabel(m.data.works[i].Execution)
+		}
 	}
 	if m.loc.page == sessionList {
 		foot = "↑↓ 选择   0 仪表盘"
@@ -408,8 +442,11 @@ func (m *model) View() tea.View {
 		}
 		help = "Ctrl+C 退出"
 	}
+	if m.composing && m.loc.page == chatView && m.data.tunable {
+		foot = "Ctrl+G 配置  " + foot
+	}
 	if m.form != nil || m.retry != nil {
-		foot = "Esc 返回"
+		foot = "Esc 取消"
 		help = "Ctrl+C 退出"
 	}
 	if m.images.picker != nil {

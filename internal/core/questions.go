@@ -51,6 +51,7 @@ type Receipt struct {
 	ID string `json:"answer_id"`
 }
 type Question struct {
+	Execution     Execution        `json:"execution,omitzero"`
 	ScriptEvent   string           `json:"script_event_id,omitempty"`
 	ScriptVersion int64            `json:"script_version,omitempty"`
 	ChatAgent     string           `json:"chat_agent,omitempty"`
@@ -289,7 +290,7 @@ func (s *Store) Answer(id string, a Answer) (reply Receipt, err error) {
 		if e = saveQuestion(tx, q); e != nil {
 			return e
 		}
-		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", ChatAgent: q.ChatAgent, Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
+		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", ChatAgent: q.ChatAgent, Execution: q.Execution, Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
 		if e == nil && q.ScriptEvent != "" {
 			// saveQuestion already woke the script's original event.
 			entry.State = "consumed"

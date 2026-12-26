@@ -173,6 +173,19 @@ func (s *Store) RuntimeView(kind, profile, fallback string, choices []AgentInfo)
 			view.Items = skillIndex(c.Skills)
 		case "mcp":
 			view.Items = serverIndex(c.MCP)
+		case "executions":
+			// This view only contains fields needed to select an execution. A client
+			// cannot accidentally resubmit masked environment values.
+			if ctrl.Agent != "" {
+				fallback = ctrl.Agent
+			}
+			selected := c.plan(c.Active, fallback, choices).Agent
+			view.Agent = &selected
+			items := map[string]Profile{}
+			for name, p := range c.Profiles {
+				items[name] = Profile{Provider: p.Provider, Model: p.Model, Effort: p.Effort}
+			}
+			view.Items = items
 		case "profile":
 			// Only advertise names of variables, never their contents.
 			for k, v := range c.Profiles {
@@ -224,28 +237,8 @@ func chatProvider(choices []AgentInfo, name string) (AgentInfo, error) {
 	return AgentInfo{}, invalid("unknown chat agent")
 }
 
-// planForAgent resolves chat selection. "default" (or the same provider as
-// the project plan) keeps the profile's model and effort. A different provider
-// uses the host's model and effort for that installed CLI while retaining the
-// project environment, skills, MCP servers and instructions.
-func (c RuntimeConfig) planForAgent(profile, fallback, chat string, choices []AgentInfo) (SessionPlan, error) {
-	follow := c.plan(profile, fallback, choices)
-	follow.projectAgent = follow.Agent.Name
-	if chat == "" || chat == "default" {
-		return follow, nil
-	}
-	chosen, err := chatProvider(choices, chat)
-	if err != nil {
-		return SessionPlan{}, err
-	}
-	if chat == follow.Agent.Name {
-		return follow, nil
-	}
-	follow.Agent = chosen
-	return follow, nil
-}
-
-func (r *Run) selectRuntime(tx *sql.Tx, choices []AgentInfo, chat string) error {
+// Resolve the new run atomically at claim. Later edits only affect future claims.
+func (r *Run) selectRuntime(tx *sql.Tx, choices []AgentInfo, entry Entry) error {
 	if r.Phase == ExecuteScript || choices == nil {
 		return nil
 	}
@@ -253,7 +246,20 @@ func (r *Run) selectRuntime(tx *sql.Tx, choices []AgentInfo, chat string) error 
 	if err != nil {
 		return err
 	}
-	plan, err := cfg.planForAgent(cfg.Active, r.Agent, chat, choices)
+	var x Execution
+	if chat := chatChoice(entry); chat != "" {
+		x = entry.Execution
+		if chat != "default" {
+			x.Provider = chat
+		}
+	} else if entry.WorkID != "" {
+		w, err := get[Work](tx, "work", entry.WorkID)
+		if err != nil {
+			return err
+		}
+		x = w.Execution
+	}
+	plan, err := cfg.executionPlan(r.Agent, choices, x)
 	if err != nil {
 		return err
 	}

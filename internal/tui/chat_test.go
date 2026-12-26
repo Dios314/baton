@@ -186,7 +186,7 @@ func TestChatViewSwitchAgentAndReturn(t *testing.T) {
 	if m.form != nil {
 		t.Fatalf("picker did not complete:\n%s", m.form.View())
 	}
-	if got := m.chatAgents["test"]; got != "claude" {
+	if got := m.selections["test"].Provider; got != "claude" {
 		t.Fatalf("selected agent = %q, want claude", got)
 	}
 	m.loc.project = "other"
@@ -273,7 +273,7 @@ func TestChatSendRoutingAndIdempotentRetry(t *testing.T) {
 	}
 
 	// A selected agent is sent only in the request body.
-	m.chatAgents["test"] = "claude"
+	m.selections["test"] = core.Execution{Provider: "claude"}
 	if pressKey(m, keyRune('i')); !m.composing {
 		t.Fatal("i did not start input")
 	}

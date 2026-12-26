@@ -13,8 +13,18 @@ import (
 	"charm.land/huh/v2"
 )
 
+func formTheme(_ bool) *huh.Styles {
+	theme := huh.ThemeCatppuccin(true)
+	theme.Group.Title = violet
+	theme.Group.Description = subtle
+	theme.Focused.Title = strong
+	theme.Focused.SelectSelector = aqua.SetString("› ")
+	theme.Focused.SelectedOption = aqua
+	theme.Blurred.SelectedOption = violet
+	return theme
+}
 func (m *model) dialog(groups []*huh.Group, done func() tea.Cmd) tea.Cmd {
-	m.form = huh.NewForm(groups...).WithTheme(huh.ThemeFunc(huh.ThemeCatppuccin)).WithShowHelp(false)
+	m.form = huh.NewForm(groups...).WithTheme(huh.ThemeFunc(formTheme)).WithShowHelp(false)
 	m.finish = done
 	m.layout(false)
 	return m.form.Init()
@@ -109,9 +119,14 @@ func (m *model) newWork() tea.Cmd {
 			}
 			return nil
 		})).Title("新建长程任务 · #" + m.loc.thread).Description("需要后端启用 -long-work")
-	return m.dialog([]*huh.Group{g}, func() tea.Cmd {
+	var x core.Execution
+	groups := []*huh.Group{g}
+	if m.data.tunable {
+		groups = append(groups, m.executionGroups("新任务", &x)...)
+	}
+	return m.dialog(groups, func() tea.Cmd {
 		n, _ := strconv.Atoi(steps)
-		body := core.WorkSpec{ID: core.ID("w"), Thread: m.loc.thread, Goal: goal, Output: "artifacts/" + output, Contains: contains, MaxSteps: n}
+		body := core.WorkSpec{ID: core.ID("w"), Thread: m.loc.thread, Goal: goal, Output: "artifacts/" + output, Contains: contains, MaxSteps: n, Execution: x}
 		return m.post("work", body, m.loc, "长程任务已提交")
 	})
 }
@@ -226,7 +241,7 @@ func (m *model) answer(q core.Question) tea.Cmd {
 		next := m.answerNext(q.Thread)
 		if q.ChatAgent != "" && m.data.chat {
 			next = location{m.loc.project, q.Thread, chatView}
-			m.remember(core.ChatSession{ProjectID: m.loc.project, Thread: q.Thread, Agent: q.ChatAgent})
+			m.remember(core.ChatSession{ProjectID: m.loc.project, Thread: q.Thread, Agent: q.ChatAgent, Execution: q.Execution})
 		}
 		return m.post("questions/"+q.ID+"/answer", reply, next, "答复已提交")
 	})
@@ -241,7 +256,7 @@ func (m *model) selectChatAgent() tea.Cmd {
 		follow += "（" + one(m.data.model) + "）"
 	}
 	options = append(options, huh.NewOption(follow, ""))
-	current := m.chatAgents[m.agentKey()]
+	current := m.chatAgent()
 	known := map[string]bool{"": true}
 	for _, a := range m.data.agents {
 		if !a.Available {
@@ -259,16 +274,11 @@ func (m *model) selectChatAgent() tea.Cmd {
 	}
 	sel := huh.NewSelect[string]().Title("选择 Chat Agent").Description("仅影响本会话，发送后记住选择。").Options(options...).Value(&current)
 	return m.dialog([]*huh.Group{huh.NewGroup(sel)}, func() tea.Cmd {
-		if m.chatAgents == nil {
-			m.chatAgents = map[string]string{}
+		if m.selections == nil {
+			m.selections = map[string]core.Execution{}
 		}
-		if current == "" {
-			m.chatAgents[m.agentKey()] = ""
-			m.notice = "Chat 将跟随项目配置"
-		} else {
-			m.chatAgents[m.agentKey()] = current
-			m.notice = "Chat Agent 已切换为 " + current
-		}
+		m.selections[m.agentKey()] = core.Execution{Provider: current}
+		m.notice = "当前会话 · " + m.chatAgentLabel()
 		m.layout(false)
 		return nil
 	})

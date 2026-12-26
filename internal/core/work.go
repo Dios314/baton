@@ -11,24 +11,27 @@ import (
 // Work is opt-in. An ordinary event never creates a work item. The accept
 // condition comes from the caller, independently of generated progress text.
 type WorkSpec struct {
-	ID       string `json:"work_id"`
-	Thread   string `json:"thread_id"`
-	Goal     string `json:"goal"`
-	Output   string `json:"output"`
-	Contains string `json:"must_contain"`
-	MaxSteps int    `json:"max_steps"`
+	ID        string    `json:"work_id"`
+	Thread    string    `json:"thread_id"`
+	Goal      string    `json:"goal"`
+	Output    string    `json:"output"`
+	Contains  string    `json:"must_contain"`
+	MaxSteps  int       `json:"max_steps"`
+	Execution Execution `json:"execution,omitzero"`
 }
 type Work struct {
 	WorkSpec
-	Version         int    `json:"version"`
-	State           string `json:"state"`
-	Progress        string `json:"progress,omitempty"`
-	Evidence        string `json:"evidence_sha256,omitempty"`
-	Question        string `json:"question_id,omitempty"`
-	InitialRevision int64  `json:"initial_revision"`
-	Repeated        int    `json:"unchanged_steps"`
-	FailedEvent     string `json:"failed_event_id,omitempty"`
-	Error           string `json:"error,omitempty"`
+	Version           int        `json:"version"`
+	ConfigVersion     int        `json:"config_version"`
+	OriginalExecution *Execution `json:"original_execution,omitempty"`
+	State             string     `json:"state"`
+	Progress          string     `json:"progress,omitempty"`
+	Evidence          string     `json:"evidence_sha256,omitempty"`
+	Question          string     `json:"question_id,omitempty"`
+	InitialRevision   int64      `json:"initial_revision"`
+	Repeated          int        `json:"unchanged_steps"`
+	FailedEvent       string     `json:"failed_event_id,omitempty"`
+	Error             string     `json:"error,omitempty"`
 }
 type Checkpoint struct {
 	Summary string `json:"summary"`
@@ -37,7 +40,13 @@ type Checkpoint struct {
 
 func (s *Store) EnableWork(enabled bool) { s.workEnabled.Store(enabled); s.signal() }
 func (s *Store) Works() ([]Work, error)  { return list[Work](s.db, "work", "ORDER BY seq DESC") }
-func (s *Store) StartWork(spec WorkSpec) (w Work, err error) {
+func (s *Store) StartWork(spec WorkSpec) (Work, error) {
+	if spec.Execution != (Execution{}) {
+		return Work{}, invalid("execution override requires a host runtime")
+	}
+	return s.StartWorkWithExecution(spec, "", nil)
+}
+func (s *Store) StartWorkWithExecution(spec WorkSpec, fallback string, choices []AgentInfo) (w Work, err error) {
 	if !s.workEnabled.Load() {
 		return w, fmt.Errorf("%w: start with -long-work", ErrPaused)
 	}
@@ -54,7 +63,7 @@ func (s *Store) StartWork(spec WorkSpec) (w Work, err error) {
 		}
 		old, e := get[Work](tx, "work", spec.ID)
 		if e == nil {
-			if old.WorkSpec != spec {
+			if creationSpec(old) != spec {
 				return ErrConflict
 			}
 			w = old
@@ -63,11 +72,87 @@ func (s *Store) StartWork(spec WorkSpec) (w Work, err error) {
 		if !errors.Is(e, ErrMissing) {
 			return e
 		}
+		if spec.Execution != (Execution{}) {
+			cfg, e := loadRuntime(tx)
+			if e != nil {
+				return e
+			}
+			provider := fallback
+			if c.Agent != "" {
+				provider = c.Agent
+			}
+			if _, e = cfg.executionPlan(provider, choices, spec.Execution); e != nil {
+				return e
+			}
+		}
 		w = Work{WorkSpec: spec, State: "ready", InitialRevision: c.Revision}
+		if spec.Execution != (Execution{}) {
+			original := spec.Execution
+			w.OriginalExecution = &original
+		}
 		if e = put(tx, "work", w.ID, w); e != nil {
 			return e
 		}
 		return queueWork(tx, c.ID, w, s.clock())
+	})
+	if err == nil {
+		s.signal()
+	}
+	return
+}
+
+func creationSpec(w Work) WorkSpec {
+	spec := w.WorkSpec
+	if w.OriginalExecution != nil {
+		spec.Execution = *w.OriginalExecution
+	} else {
+		spec.Execution = Execution{}
+	}
+	return spec
+}
+
+func (s *Store) SetWorkExecution(id string, change WorkExecutionChange, fallback string, choices []AgentInfo) (w Work, err error) {
+	err = s.transaction(func(tx *sql.Tx) error {
+		if change.Execution == nil || change.ConfigVersion == nil {
+			return invalid("execution and config_version required")
+		}
+		c, e := control(tx)
+		if e != nil {
+			return e
+		}
+		if c.Status == "frozen" {
+			return ErrPaused
+		}
+		current, e := get[Work](tx, "work", id)
+		if e != nil {
+			return e
+		}
+		switch current.State {
+		case "ready", "waiting_human", "failed":
+		default:
+			return ErrConflict
+		}
+		if *change.ConfigVersion != current.ConfigVersion {
+			return ErrConflict
+		}
+		cfg, e := loadRuntime(tx)
+		if e != nil {
+			return e
+		}
+		provider := fallback
+		if c.Agent != "" {
+			provider = c.Agent
+		}
+		if _, e = cfg.executionPlan(provider, choices, *change.Execution); e != nil {
+			return e
+		}
+		current.Execution = *change.Execution
+		current.ConfigVersion++
+		if e = put(tx, "work", current.ID, current); e != nil {
+			return e
+		}
+		w = current
+		return nil
 	})
 	if err == nil {
 		s.signal()

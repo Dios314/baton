@@ -91,6 +91,8 @@ type document struct {
 	Content string
 }
 type snapshot struct {
+	tunable     bool
+	settings    executionSettings
 	sessions    []core.ChatSession
 	hasSessions bool
 	status      core.Status
@@ -118,12 +120,13 @@ func (c client) read(loc location) (snapshot, error) {
 	defer cancel()
 	var s snapshot
 	var health struct {
-		ChatSessions bool `json:"chat_sessions"`
-		Model        string
-		Agents       []core.AgentInfo
-		LongWork     *bool `json:"long_work"`
-		Images       bool
-		Chat         bool `json:"chat"`
+		ExecutionSettings bool `json:"execution_settings"`
+		ChatSessions      bool `json:"chat_sessions"`
+		Model             string
+		Agents            []core.AgentInfo
+		LongWork          *bool `json:"long_work"`
+		Images            bool
+		Chat              bool `json:"chat"`
 	}
 	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
 		return s, err
@@ -132,6 +135,7 @@ func (c client) read(loc location) (snapshot, error) {
 	s.agents = health.Agents
 	s.chat = health.Chat
 	s.hasSessions = health.ChatSessions
+	s.tunable = health.ExecutionSettings
 	s.images = health.Images
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
@@ -166,6 +170,14 @@ func (c client) read(loc location) (snapshot, error) {
 	}
 	loc.project = s.status.ID
 	get := func(path string, v any) error { return c.do(ctx, "GET", loc.path(path), nil, v) }
+	if s.tunable && loc.page != sessionList {
+		if err := get("runtime/executions", &s.settings); err != nil {
+			return s, err
+		}
+		if s.settings.Agent.Name != "" {
+			s.model = s.settings.Agent.Name
+		}
+	}
 	var err error
 	switch loc.page {
 	case chat, chatView:

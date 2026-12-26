@@ -47,6 +47,10 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 - 当前图片优先预置于 `images/`，会话预置总量最多 32 MiB。用 `"$BATON_CLI_PATH" image list "$BATON_PROJECT_ID"` 查询历史图片。缺少原图可用 `"$BATON_CLI_PATH" image download "$BATON_PROJECT_ID" ID --out ./local.png`。派工时注明需要查看的图片 ID 和相对路径。
 - 需要回图时，在会话临时根目录准备 PNG、JPEG、GIF 或 WebP，单张最多 8 MiB、2000 万像素。运行 `"$BATON_CLI_PATH" image upload "$BATON_PROJECT_ID" ./result.png`。把返回的完整 `path` 放进回复的 Markdown 图片链接，如 `![结果](images/<id>.png)`，用真实路径替换示例。禁止将二进制写入受管文本目录，勿把本机绝对路径或外部 URL 当作交付。
 
+## 尊重人工调整
+
+用 `profile inspect` 查看项目配置，用 `work list` 核对任务的 `execution` 和 `config_version`。默认沿用人的选择。明确指定时才给 `work dispatch` 添加 `--profile`、`--agent`、`--model`、`--effort`。要调整已有任务，使用 `work tune PROJECT WORK_ID --config-version N` 加完整配置或 `--inherit`。版本冲突后先重读，保留人工修改。这些修改从下一轮开始，不需要取消、重建或重复派工。项目默认值由空闲时的 `profile tune PROJECT NAME --revision N --agent NAME` 调整。Chat 的选择只影响自己的会话。
+
 ## 查看和接续会话
 
 用 `"$BATON_CLI_PATH" chat sessions "$BATON_PROJECT_ID"` 查看项目里的 Chat 会话，用 `chat session PROJECT THREAD` 查看上轮实际 Agent、模型及可选的原生会话 ID。恢复以项目 ID 和线程 ID 为准。只读历史使用 `chat resume PROJECT THREAD`，不会触发执行。接续发送需要明确授权、沿用原线程、每条新消息用新键、重试复用原键。管理会话内禁止递归派发 Chat。执行器按项目材料接力，交接需要的内容仍要保存进项目。

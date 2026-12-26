@@ -19,15 +19,16 @@ const (
 )
 
 type chatEventRow struct {
-	Source string
-	Type   string
-	Agent  string
-	State  string
-	Error  string
-	At     time.Time
-	Text   string
-	Images int
-	Seq    int64
+	Execution Execution
+	Source    string
+	Type      string
+	Agent     string
+	State     string
+	Error     string
+	At        time.Time
+	Text      string
+	Images    int
+	Seq       int64
 }
 
 type chatRunRow struct {
@@ -135,6 +136,7 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 		rows, err := tx.Query(`
 			SELECT coalesce(data->>'thread_id',''),
 			       coalesce(data->>'source',''), coalesce(data->>'type',''), coalesce(data->>'chat_agent',''),
+        coalesce(data->>'$.execution.profile',''),coalesce(data->>'$.execution.model',''),coalesce(data->>'$.execution.effort',''),
 			       coalesce(data->>'state',''), coalesce(data->>'error',''), coalesce(data->>'occurred_at',''),
 			       coalesce(json_extract(data,'$.payload.text'),''),
 			       CASE WHEN json_type(data,'$.images')='array' THEN json_array_length(data,'$.images') ELSE 0 END,
@@ -147,7 +149,7 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 		for rows.Next() {
 			var th, atText string
 			var ev chatEventRow
-			if err = rows.Scan(&th, &ev.Source, &ev.Type, &ev.Agent, &ev.State, &ev.Error, &atText, &ev.Text, &ev.Images, &ev.Seq); err != nil {
+			if err = rows.Scan(&th, &ev.Source, &ev.Type, &ev.Agent, &ev.Execution.Profile, &ev.Execution.Model, &ev.Execution.Effort, &ev.State, &ev.Error, &atText, &ev.Text, &ev.Images, &ev.Seq); err != nil {
 				return err
 			}
 			if atText != "" {
@@ -265,7 +267,7 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 			Updated:   a.last.At,
 			Turns:     a.turns,
 			State:     chatState(a.last.State, a.last.Error),
-			Agent:     a.last.Agent,
+			Agent:     a.last.Agent, Execution: a.last.Execution,
 		}
 		if a.open {
 			item.State = chatStateWait

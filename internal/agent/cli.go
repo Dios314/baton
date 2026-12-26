@@ -210,7 +210,11 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	}
 	args, input := arguments(name, launch.model, prompt, h.timeout)
 	if launch.effort != "" {
-		launch.flags = append(launch.flags, "--effort", launch.effort)
+		flag := "--effort"
+		if name == "qodercli" {
+			flag = "--reasoning-effort"
+		}
+		launch.flags = append(launch.flags, flag, launch.effort)
 	}
 	args = appendCLIArgs(name, args, launch.flags, prepared.event)
 	cmd := exec.CommandContext(ctx, p.path, args...)

@@ -382,7 +382,7 @@ func chatEmpty(w int) string {
 		"输入需求开始对话。按 Esc 退出输入，按 h 查看会话。", "",
 		violet.Render("查进度"), "  现在有哪些任务在等我确认？", "",
 		violet.Render("派开发"), "  请派开发给库存模块补边界测试，交付 artifacts/stock_test.go。", "",
-		subtle.Render("用 g 选择对话 Agent。派出的任务仍按项目的开发配置执行。"),
+		subtle.Render("Ctrl+G 调整会话配置。派工默认使用项目配置。"),
 	}
 	return ansi.Hardwrap(strings.Join(lines, "\n"), w, true)
 }

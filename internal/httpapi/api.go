@@ -61,7 +61,7 @@ func (s *Service) Handler(_ string) http.Handler {
 	bash := capable && shell.BashAvailable()
 	host, agentHost := s.agent.(core.AgentHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	api.HandleFunc("GET /skill", func(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +126,15 @@ func (s *Service) Handler(_ string) http.Handler {
 			if err != nil {
 				return nil, core.ErrInvalid
 			}
+			if in.Op == "profile.tune" {
+				var x core.Execution
+				if json.Unmarshal(in.Value, &x) != nil {
+					return nil, core.ErrInvalid
+				}
+				if err = s.checkAgent(x.Provider); err != nil {
+					return nil, err
+				}
+			}
 			rev, err := p.ChangeRuntime(in)
 			return map[string]any{"revision": rev, "ok": err == nil}, err
 		})
@@ -137,7 +146,7 @@ func (s *Service) Handler(_ string) http.Handler {
 			if in.Key == "" {
 				in.Key = r.Header.Get("Idempotency-Key")
 			}
-			return p.Chat(in, host.Agents())
+			return p.ChatWithDefault(in, host.Agents(), s.agent.Name())
 		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
@@ -226,8 +235,20 @@ func (s *Service) Handler(_ string) http.Handler {
 		if e != nil {
 			return nil, e
 		}
-		return p.StartWork(v)
+		if !agentHost {
+			return p.StartWork(v)
+		}
+		return p.StartWorkWithExecution(v, s.agent.Name(), host.Agents())
 	})
+	if agentHost {
+		route("PUT", "work/{key}/execution", func(r *http.Request, p *core.Store) (any, error) {
+			change, err := decode[core.WorkExecutionChange](r)
+			if err != nil {
+				return nil, err
+			}
+			return p.SetWorkExecution(r.PathValue("key"), change, s.agent.Name(), host.Agents())
+		})
+	}
 	route("DELETE", "work/{key}", func(r *http.Request, p *core.Store) (any, error) { return nil, p.CancelWork(r.PathValue("key")) })
 	route("GET", "events", func(_ *http.Request, p *core.Store) (any, error) { return p.Events() })
 	route("GET", "events/{event}", func(r *http.Request, p *core.Store) (any, error) { return p.Event(r.PathValue("event")) })

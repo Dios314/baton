@@ -73,15 +73,14 @@ func (m *model) remember(s core.ChatSession) {
 		m.currentChat = map[string]string{}
 	}
 	m.currentChat[s.ProjectID] = s.Thread
-	if m.chatAgents == nil {
-		m.chatAgents = map[string]string{}
+	if m.selections == nil {
+		m.selections = map[string]core.Execution{}
 	}
-	key := sessionKey(s.ProjectID, s.Thread)
+	x := s.Execution
 	if s.Agent != "" && s.Agent != "default" {
-		m.chatAgents[key] = s.Agent
-	} else {
-		delete(m.chatAgents, key)
+		x.Provider = s.Agent
 	}
+	m.selections[sessionKey(s.ProjectID, s.Thread)] = x
 }
 
 func (m *model) openSession(s core.ChatSession) tea.Cmd {
@@ -287,10 +286,11 @@ func (m *model) historyBody(w, h int) string {
 	if s.Effort != "" {
 		last += "  ·  " + one(s.Effort)
 	}
-	next := one(s.Agent)
-	if next == "" || next == "default" {
-		next = "跟随项目"
+	x := s.Execution
+	if s.Agent != "" && s.Agent != "default" {
+		x.Provider = s.Agent
 	}
+	next := requestedExecution(x)
 	details := []string{
 		fieldRow("项目", one(s.ProjectID)+"   ·   "+fmt.Sprint(s.Turns)+" 轮"),
 		fieldRow("会话", "#"+one(s.Thread)),

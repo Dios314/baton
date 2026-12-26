@@ -25,6 +25,16 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 - `usage_reported=true` 表示收到用量，此时省略 `tokens` 代表明确的零。两者都缺失表示未知。旧记录中的正数仍有效，过去缺失的回执无法补填。CLI 数据仅用于追踪，不作账单。
 - 已进入外部执行阶段的事件在异常退出、暂停、超时或崩溃后不会自动重放。核实 CLI 原生工具已产生的外部效果后，再用 `POST /events/{id}/retry` 手动重试。只有通过宿主连接器的写入有可核对的操作回执。
 
+## 人工调整执行配置
+
+`GET /health` 中的 `execution_settings` 表示支持以下接口。项目路径以 `/projects/{id}` 开始。
+
+- `GET /runtime/executions` 返回 `revision`、`active`、项目当前执行器 `agent` 和具名配置 `items`。各项只包含底座、模型、强度，不返回变量或工具参数。
+- `POST /runtime` 可传 `{"op":"profile.tune","name":"dev","revision":7,"value":{"provider":"codebuddy","model":"deepseek-v4.1-flash","effort":"max"}}`。在同一事务中更新这三个字段并激活，省略模型或强度时恢复默认值。既有环境、技能、MCP 和指令不变。新名称会创建配置。运行中、版本冲突或冻结时拒绝写入。
+- `POST /chat` 与 `POST /work` 可附加 `execution` 对象。四个可选字段依次是 `profile`、`provider`、`model`、`effort`。指定 Profile 使用它的绑定，否则继承项目配置。更换底座使用新底座自己的默认值，模型与强度的显式覆盖最后生效。原有 Chat 顶层 `agent` 兼容，勿与 `execution.provider` 冲突。会话摘要将底座选择保存在 `chat_agent`，其他覆盖保存在 `execution`，与实际运行记录分开。相同幂等键不能用于两套配置。
+- `PUT /work/{key}/execution` 接收 `{"config_version":0,"execution":{"profile":"review"}}`，对象整体替换，传空对象恢复继承。版本从 0 开始，成功加一，过期版本返回 409。支持 ready、waiting_human 和 failed，失败任务仍需按原流程重试。运行中修改只影响后续领取的轮次。任务进度、验收、原派工幂等身份保持不变。
+- Qoder CLI 通过 `--reasoning-effort` 传参，其他适配器使用 `--effort`。Baton 校验参数形状和支持的强度。模型是否授权及该模型能否使用某一强度以底座实际执行为准。
+
 ## Chat 会话
 
 当 `GET /health` 中 `chat_sessions` 为真，以下只读接口可用。

@@ -316,6 +316,22 @@ baton --api http://127.0.0.1:8788/api project activate report --source-stopped
 ```
 
 
+## 选择执行配置
+
+`baton agents` 列出可用底座。用 `baton profile list PROJECT` 查看名称和项目版本，`profile inspect` 预检。下面的数字仅为示例，请先核对项目的 `revision` 和任务的 `config_version`。
+
+```sh
+baton profile tune report dev --revision 7 --agent codebuddy --model deepseek-v4.1-flash --effort max
+baton chat send report --thread release --agent codex --model gpt-6.3-astra --effort max --text '检查交付情况'
+baton chat resume report release --text '继续'
+baton work dispatch report --id review-1 --profile dev --goal '审查交付物' --output artifacts/review.md --contains '结论'
+baton work list report
+baton work tune report review-1 --config-version 0 --agent claude --effort high
+baton work tune report review-1 --config-version 1 --inherit
+```
+
+`profile tune` 调整并启用项目配置，保留其余绑定。Chat 和派工支持 `--profile`、`--agent`、`--model`、`--effort`。恢复会话时默认沿用已有选择，改底座或 Profile 会重置旧覆盖，单独改模型会清除之前的显式强度，`--agent default` 恢复跟随项目。单独任务的调整在下轮领取时生效，不会打断正在执行的进程。
+
 ## 会话配置
 
 `baton env`、`baton profile`、`baton skill` 和 `baton mcp` 的项目参数紧跟子命令。添加或切换后用 `baton profile inspect PROJECT` 预检。详见[会话配置](RUNTIME.md)。

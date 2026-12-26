@@ -10,6 +10,7 @@ import (
 )
 
 type Event struct {
+	Execution Execution      `json:"execution,omitzero"`
 	Images    []Image        `json:"images,omitempty"`
 	ScriptID  string         `json:"script_id,omitempty"`
 	ChatAgent string         `json:"chat_agent,omitempty"`
@@ -52,7 +53,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	}
 	if len(prior) > 0 {
 		a := prior[0]
-		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || fingerprint(a.Images) != fingerprint(e.Images) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
+		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || a.Execution != e.Execution || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || fingerprint(a.Images) != fingerprint(e.Images) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
 			return Entry{}, ErrConflict
 		}
 		return a, nil
@@ -100,7 +101,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 }
 
 func (s *Store) Enqueue(e Event) (entry Entry, err error) {
-	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" || len(e.Images) > 0 {
+	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" || e.Execution != (Execution{}) || len(e.Images) > 0 {
 		return entry, invalid("reserved event")
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -156,16 +157,24 @@ func (s *Store) management(developer string) (*Management, error) {
 }
 
 type ChatInput struct {
-	Images []string `json:"images,omitempty"`
-	Thread string   `json:"thread_id,omitempty"`
-	Key    string   `json:"key,omitempty"`
-	Text   string   `json:"text"`
-	Agent  string   `json:"agent,omitempty"`
+	Execution Execution `json:"execution,omitzero"`
+	Images    []string  `json:"images,omitempty"`
+	Thread    string    `json:"thread_id,omitempty"`
+	Key       string    `json:"key,omitempty"`
+	Text      string    `json:"text"`
+	Agent     string    `json:"agent,omitempty"`
 }
 
 // Chat enqueues a project conversation message. The selected provider is
 // validated against the host's installed list; "default" follows the project.
-func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error) {
+func (s *Store) Chat(in ChatInput, choices []AgentInfo) (Entry, error) {
+	fallback := ""
+	if len(choices) > 0 {
+		fallback = choices[0].Name
+	}
+	return s.ChatWithDefault(in, choices, fallback)
+}
+func (s *Store) ChatWithDefault(in ChatInput, choices []AgentInfo, fallback string) (entry Entry, err error) {
 	if in.Thread == "" {
 		in.Thread = "chat"
 	}
@@ -188,6 +197,14 @@ func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error)
 		ids = append(ids, id)
 	}
 	agent := in.Agent
+	if in.Execution.Provider != "" {
+		if agent != "" && agent != in.Execution.Provider {
+			return entry, invalid("conflicting agent and execution.provider")
+		}
+		agent = in.Execution.Provider
+		// Canonicalize old and new wire formats for idempotency.
+		in.Execution.Provider = ""
+	}
 	if agent == "" {
 		agent = "default"
 	}
@@ -204,6 +221,22 @@ func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error)
 		if c.Status == "frozen" {
 			return ErrPaused
 		}
+		if in.Execution != (Execution{}) {
+			cfg, err := loadRuntime(tx)
+			if err != nil {
+				return err
+			}
+			if c.Agent != "" {
+				fallback = c.Agent
+			}
+			x := in.Execution
+			if agent != "default" {
+				x.Provider = agent
+			}
+			if _, err = cfg.executionPlan(fallback, choices, x); err != nil {
+				return err
+			}
+		}
 		var images []Image
 		for _, id := range ids {
 			img, e := get[Image](tx, "image", id)
@@ -215,7 +248,7 @@ func (s *Store) Chat(in ChatInput, choices []AgentInfo) (entry Entry, err error)
 			}
 			images = append(images, img)
 		}
-		entry, e = enqueue(tx, Event{ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message", Payload: map[string]any{"text": in.Text}, ChatAgent: agent, Images: images}, s.clock())
+		entry, e = enqueue(tx, Event{ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message", Payload: map[string]any{"text": in.Text}, ChatAgent: agent, Execution: in.Execution, Images: images}, s.clock())
 		return e
 	})
 	if err == nil {

@@ -7,9 +7,10 @@ import (
 )
 
 type chatSessionSummary struct {
-	ProjectID string `json:"project_id"`
-	Thread    string `json:"thread_id"`
-	Agent     string `json:"chat_agent"`
+	ProjectID string     `json:"project_id"`
+	Thread    string     `json:"thread_id"`
+	Agent     string     `json:"chat_agent"`
+	Execution *execution `json:"execution,omitempty"`
 }
 
 // chatSessions lists Chat sessions, preferring the current project when no
@@ -75,16 +76,16 @@ func (c *client) chatResume(args []string) error {
 	return c.sendToChat(project, thread, args)
 }
 
-func (c *client) resumeAgent(project, thread string) (string, error) {
+func (c *client) resumeSummary(project, thread string) (chatSessionSummary, error) {
 	var s chatSessionSummary
 	if _, err := c.readJSON(context.Background(), "GET", "/projects/"+project+"/chat/sessions/"+thread, nil, &s); err != nil {
-		return "", err
+		return s, err
 	}
 	if s.ProjectID != project || s.Thread != thread {
-		return "", fmt.Errorf("返回会话与请求不符")
+		return s, fmt.Errorf("返回会话与请求不符")
 	}
 	if s.Agent == "" {
 		s.Agent = "default"
 	}
-	return s.Agent, nil
+	return s, nil
 }

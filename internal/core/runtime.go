@@ -456,8 +456,8 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 					continue
 				}
 			}
-			if err = next.selectRuntime(tx, choices, chatChoice(e)); err != nil {
-				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalid) {
+			if err = next.selectRuntime(tx, choices, e); err != nil {
+				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrMissing) {
 					if err = quarantine(tx, e, err.Error()); err != nil {
 						return err
 					}
@@ -572,6 +572,12 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 			}
 			if question, err = createQuestion(tx, e.Thread, *out.Request, now, chatAgent); err != nil {
 				return err
+			}
+			if chatAgent != "" && e.Execution != (Execution{}) {
+				question.Execution = e.Execution
+				if err = saveQuestion(tx, question); err != nil {
+					return err
+				}
 			}
 			run.QuestionID = question.ID
 		case "send":

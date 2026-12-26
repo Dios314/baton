@@ -6,6 +6,7 @@ import "time"
 // Agent selects the next provider ("default" follows the project). The last
 // observed execution may differ from that selection.
 type ChatSession struct {
+	Execution Execution `json:"execution,omitzero"`
 	ProjectID string    `json:"project_id"`
 	Thread    string    `json:"thread_id"`
 	Title     string    `json:"title"`

@@ -44,7 +44,7 @@ type model struct {
 	detail               func(int) string
 	file                 *document
 	retry                *action
-	chatAgents           map[string]string
+	selections           map[string]core.Execution
 	chatBack             location
 	rawChat              bool
 	chatCache            map[chatRenderKey]string
@@ -84,7 +84,7 @@ func New(server string) tea.Model {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}},
 		loc: location{thread: "main"}, width: 80, height: 24,
-		input: input, scroll: viewport.New(), chatAgents: map[string]string{},
+		input: input, scroll: viewport.New(), selections: map[string]core.Execution{},
 	}
 }
 func tick() tea.Cmd {
@@ -149,8 +149,11 @@ func (m *model) chatLoc() location {
 	}
 	return location{m.loc.project, thread, chatView}
 }
-func (m *model) chatAgent() string { return m.chatAgents[m.agentKey()] }
+func (m *model) chatAgent() string { return m.selections[m.agentKey()].Provider }
 func (m *model) chatAgentLabel() string {
+	if m.data.tunable {
+		return m.scopeLabel(m.selections[m.agentKey()])
+	}
 	if a := m.chatAgent(); a != "" {
 		return one(a)
 	}
@@ -191,9 +194,9 @@ func (m *model) chatSend() tea.Cmd {
 		return m.openHistory()
 	}
 	body := core.ChatInput{Thread: m.chatLoc().thread, Key: core.ID("chat"), Text: text}
-	if a := m.chatAgent(); a != "" {
-		body.Agent = a
-	}
+	body.Execution = m.selections[m.agentKey()]
+	body.Agent = body.Execution.Provider
+	body.Execution.Provider = ""
 	m.composing = false
 	m.input.Blur()
 	if len(m.images.files) > 0 {
@@ -312,10 +315,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		first := !m.ready
 		m.data, m.ready, m.problem = v.data, true, ""
 		if first && m.loc.page == chatView {
-			if _, ok := m.chatAgents[m.agentKey()]; !ok {
+			if _, ok := m.selections[m.agentKey()]; !ok {
 				for _, e := range v.data.thread.Events {
 					if e.Source == "chat" && e.ChatAgent != "" {
-						m.remember(core.ChatSession{ProjectID: m.loc.project, Thread: m.loc.thread, Agent: e.ChatAgent})
+						m.remember(core.ChatSession{ProjectID: m.loc.project, Thread: m.loc.thread, Agent: e.ChatAgent, Execution: e.Execution})
 						break
 					}
 				}
@@ -383,6 +386,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.loc.page == sessionList && m.history.searching && m.title == "" {
 		return m, m.searchInput(msg)
+	}
+	if m.composing && m.loc.page == chatView && pressed && key.String() == "ctrl+g" && m.images.picker == nil && !m.images.reading && m.data.tunable {
+		return m, m.adjustChat()
 	}
 	if m.composing && m.loc.page == chatView && pressed && key.String() == "ctrl+r" && m.input.Value() == "" && len(m.images.files) == 0 && !m.images.reading && m.images.picker == nil {
 		m.composing = false
@@ -523,6 +529,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "t":
 		return m, m.goTo(threads)
 	case "g":
+		if m.data.tunable {
+			switch m.loc.page {
+			case chatView:
+				return m, m.adjustChat()
+			case work:
+				return m, m.adjustWork()
+			case projects:
+				m.notice = "先按 Enter 打开项目，再按 g 调整配置"
+				return m, nil
+			default:
+				return m, m.adjustProject()
+			}
+		}
 		if m.loc.page == chatView {
 			if !m.data.chat {
 				m.notice = "Agent Chat 未启用"
@@ -730,6 +749,7 @@ func workDetail(w core.Work, width int) string {
 			lines = append(lines, fieldBlock(label, clean(value), width))
 		}
 	}
+	add("执行配置", requestedExecution(w.Execution))
 	add("进度", w.Progress)
 	add("交付", w.Output)
 	add("验收条件", "包含 "+w.Contains)
