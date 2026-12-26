@@ -2,7 +2,41 @@
 
 基础地址为 `http://127.0.0.1:8787/api`。请求和响应默认使用 JSON。成功一般返回 200，参数错误为 400，找不到对象为 404，重复键异文、冻结或版本冲突为 409。不同业务项目互相隔离。默认入口只在可信的本机使用。
 
-## 创建项目与投递
+## 选择会话执行器
+
+单独运行真实 CLI 时使用 `/api`，同时提供局域网演示时使用本机 `/cli/api`。下例用于双入口，执行最后一个请求会使用真实 CLI 额度。
+
+```sh
+base=http://127.0.0.1:8787/cli/api
+curl -fsS "$base/agents"
+curl -fsS "$base/projects" -H 'Content-Type: application/json' \
+  -d '{"project_id":"report","title":"报告","goal":"按确认的口径撰写报告","agent":"codex"}'
+p="$base/projects/report"
+curl -fsS -X PUT "$p/agent" -H 'Content-Type: application/json' -d '{"agent":"claude"}'
+curl -fsS "$p/events" -H 'Content-Type: application/json' \
+  -d '{"source":"client","source_event_id":"report-1","thread_id":"main","type":"user.message","payload":{"text":"请先问我按周还是按月汇总，在收到答复前不要代选。"}}'
+```
+
+- `GET /agents` 返回程序名、`available` 和可选的模型配置。可用表示服务启动时找到了程序。登录、配额和联网情况由实际调用确认。
+- 支持 `codex`、`claude`、`qodercli`、`codebuddy`、`agy`。创建时省略 `agent` 会沿用宿主默认值。显式选择会持久化到项目，执行中切换返回 409，不支持的名称返回 400，程序缺失返回 503。
+- `GET /runs` 记录执行器 `agent`、`model`（未覆盖模型时回退为执行器名）、是否进入外部执行阶段 `external`。成功时记录 CLI 实际返回的 `session_id` 和 `tokens`，缺失或零值会省略。不得将这些用量直接作为账单。
+- 已进入外部执行阶段的事件在异常退出、暂停、超时或崩溃后不会自动重放。核实 CLI 原生工具已产生的外部效果后，再用 `POST /events/{id}/retry` 手动重试。只有通过宿主连接器的写入有可核对的操作回执。
+
+## 会话结果协议
+
+CLI 启动时从临时目录读取 `.alwayson/turn.json` 中的当前事件、线程历史、问题与答复、项目文件清单和可选分段任务。可直接读取项目材料。普通最终文本进入 Outbox。结构化动作可写入 `.alwayson/result.json`，或以整个最终回复返回单个 JSON 对象。文件优先，顶层 `alwayson` 是保留字段。
+
+| 动作 | 示例 |
+|---|---|
+| 询问 | `{"alwayson":"ask_user","question":"按哪种口径？","options":["含运费","只计货款"]}` |
+| 发送并登记一次跟进 | `{"alwayson":"send","message":"已安排","timers":[{"key":"review","due_at":"2099-01-01T00:00:00Z","instruction":"核实答复"}]}` |
+| 静默取消跟进 | `{"alwayson":"silent","cancel_timers":[{"key":"review","version":1}]}` |
+| 分段检查点 | `{"alwayson":"checkpoint","summary":"已整理第一批材料","done":false}` |
+| 可选宿主连接器 | `{"alwayson":"silent","operations":[{"key":"report-v1","args":{"dry":true}}]}` |
+
+简单提问省略 `options` 即为自由文本。完整多题用 `request`，结构见工作目录的 `.alwayson/ask.schema.json`。提问会结束会话，答复生成 `question.answered` 事件并交给届时选中的 CLI。分段任务只接受 `checkpoint` 和 `ask_user`。每次会话都在新的临时目录运行，材料提交须通过项目版本、执行权、文件及动作检查。
+
+## 离线示例项目与投递
 
 ```sh
 base=http://127.0.0.1:8787/api
@@ -35,10 +69,11 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 
 ## 路由索引
 
-下表路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects` 和 `GET /api/health`。健康检查返回 `ok`、`model`、`mode` 和 `long_work`，最后一项表示当前宿主是否启用了分段任务。
+下表路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects`、`GET /api/agents` 和 `GET /api/health`。健康检查返回 `ok`、默认 `agent`（兼容字段 `model`）、`agents`、`mode` 和 `long_work`。
 
 | 方法和路径 | 说明 |
 |---|---|
+| `PUT /agent` | 持久化当前项目的执行器，正文 `{"agent":"qodercli"}` |
 | `GET /status` | 项目版本、活动状态、待处理数、待答数、失败数、下次触发 |
 | `GET /events`、`GET /runs`、`GET /outbox` | 各自最近 100 条，时间倒序 |
 | `POST /events`、`POST /events/{id}/retry` | 接收事件或重试已隔离事件 |
@@ -59,7 +94,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 
 文件写入格式为 `{"expected_revision":1,"content":"正文"}`。版本来自项目 `/status`，单文件限制 2 MiB UTF-8。支持 `AGENTS.md`、`goal.md` 及 `inputs/`、`work/`、`memory/`、`artifacts/` 下的一级文件。标识和文件名使用 1–64 个英文字母、数字、下划线、短横线或点，首位不能是点。普通 JSON 请求最大 4 MiB。
 
-定时器必填 `thread_id`、`key`、`instruction`，一次性安排加 `due_at`。周期安排使用 `due_at` 和 `every_seconds`（最少 60 秒），或使用 `daily` 如 `09:30` 按项目时区每天触发。离线错过多个周期时合并。`cancel_on` 可绑定同线程后续事件类型。模型工具只能创建一次性跟进。
+定时器必填 `thread_id`、`key`、`instruction`，一次性安排加 `due_at`。周期安排使用 `due_at` 和 `every_seconds`（最少 60 秒），或使用 `daily` 如 `09:30` 按项目时区每天触发。离线错过多个周期时合并。`cancel_on` 可绑定同线程后续事件类型。CLI 会话结果只能创建一次性跟进。
 
 ## 快照
 
@@ -76,7 +111,7 @@ curl -fsS -H 'Content-Type: application/json' -d '{"source_stopped":true}' http:
 
 ## 可选长程工作
 
-在开启 `-long-work` 的宿主上提交以下示例。离线演示会分两步写入含有 `DEMO_COMPLETE` 的交付文件。真实模型使用 `checkpoint` 保存进度，或用 `ask_user` 暂停并等待决定。
+在开启 `-long-work` 的宿主上提交以下示例。离线演示会分两步写入含有 `DEMO_COMPLETE` 的交付文件。真实 CLI 使用 `checkpoint` 保存进度，或用 `ask_user` 暂停并等待决定。
 
 ```sh
 curl -sS "$p/work" -H 'Content-Type: application/json' \

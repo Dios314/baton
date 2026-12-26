@@ -100,9 +100,33 @@ type Create struct {
 	Title    string `json:"title"`
 	Goal     string `json:"goal"`
 	Timezone string `json:"timezone"`
+	Agent    string `json:"agent,omitempty"`
+}
+
+func (s *Service) agents() []core.AgentInfo {
+	if host, ok := s.agent.(core.AgentHost); ok {
+		return host.Agents()
+	}
+	return []core.AgentInfo{{Name: s.agent.Name(), Available: true}}
+}
+func (s *Service) checkAgent(name string) error {
+	for _, v := range s.agents() {
+		if v.Name == name {
+			if !v.Available {
+				return fmt.Errorf("%w: %s is not installed", core.ErrUnavailable, name)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: unsupported agent", core.ErrInvalid)
 }
 
 func (s *Service) create(in Create, data []byte) (core.Control, error) {
+	if in.Agent != "" {
+		if err := s.checkAgent(in.Agent); err != nil {
+			return core.Control{}, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var p *core.Store
@@ -121,6 +145,12 @@ func (s *Service) create(in Create, data []byte) (core.Control, error) {
 	}
 	if err != nil {
 		return core.Control{}, err
+	}
+	if in.Agent != "" {
+		if err = p.SetAgent(in.Agent); err != nil {
+			p.Close()
+			return core.Control{}, err
+		}
 	}
 	c, err := p.Info()
 	if err != nil {

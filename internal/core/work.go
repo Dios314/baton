@@ -41,7 +41,7 @@ func (s *Store) StartWork(spec WorkSpec) (w Work, err error) {
 	if !s.workEnabled.Load() {
 		return w, fmt.Errorf("%w: start with -long-work", ErrPaused)
 	}
-	if !identifier.MatchString(spec.ID) || !identifier.MatchString(spec.Thread) || spec.MaxSteps < 1 || spec.MaxSteps > 100 || strings.TrimSpace(spec.Goal) == "" || !validPath(spec.Output) || !strings.HasPrefix(spec.Output, "artifacts/") || strings.TrimSpace(spec.Contains) == "" {
+	if !identifier.MatchString(spec.ID) || !identifier.MatchString(spec.Thread) || spec.MaxSteps < 1 || spec.MaxSteps > 100 || strings.TrimSpace(spec.Goal) == "" || !ValidPath(spec.Output) || !strings.HasPrefix(spec.Output, "artifacts/") || strings.TrimSpace(spec.Contains) == "" {
 		return w, invalid("work_id, thread_id, goal, output, must_contain and max_steps (1-100) required")
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -104,7 +104,8 @@ func eligible(tx *sql.Tx, e Entry) (bool, error) {
 	return current(tx, e.Event)
 }
 func (s *Store) CancelWork(id string) error {
-	return s.transaction(func(tx *sql.Tx) error {
+	var stopped string
+	err := s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
 		if err != nil {
 			return err
@@ -118,6 +119,19 @@ func (s *Store) CancelWork(id string) error {
 		}
 		if w.State != "ready" && w.State != "waiting_human" {
 			return ErrConflict
+		}
+		if c.Owner != "" {
+			run, e := get[Run](tx, "run", c.Owner)
+			if e != nil {
+				return e
+			}
+			event, e := get[Entry](tx, "event", run.EventID)
+			if e != nil {
+				return e
+			}
+			if event.WorkID == w.ID {
+				stopped = c.Owner
+			}
 		}
 		w.State = "cancelled"
 		if w.Question != "" {
@@ -135,6 +149,10 @@ func (s *Store) CancelWork(id string) error {
 		}
 		return put(tx, "work", id, w)
 	})
+	if err == nil {
+		s.cancelRun(stopped)
+	}
+	return err
 }
 func saveQuestion(tx *sql.Tx, q Question) error {
 	if q.WorkID != "" && q.State != "open" {

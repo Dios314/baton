@@ -214,3 +214,29 @@ func (m *model) answer(q core.Question) tea.Cmd {
 		return m.post("questions/"+q.ID+"/answer", reply, m.chatAt(q.Thread), "答复已提交")
 	})
 }
+
+func (m *model) selectAgent() tea.Cmd {
+	if len(m.data.agents) < 2 {
+		m.notice = "当前是演示服务，请连接本机 CLI 后端"
+		return nil
+	}
+	var options []huh.Option[string]
+	for _, a := range m.data.agents {
+		if a.Available {
+			label := a.Name
+			if a.Model != "" {
+				label += "  · " + one(a.Model)
+			}
+			options = append(options, huh.NewOption(label, a.Name))
+		}
+	}
+	if len(options) == 0 {
+		m.notice = "未找到已安装的 CLI"
+		return nil
+	}
+	name := m.data.model
+	sel := huh.NewSelect[string]().Title("选择当前项目的 CLI").Description("下一次运行使用新会话，项目材料和待答问题保留。").Options(options...).Value(&name)
+	return m.dialog([]*huh.Group{huh.NewGroup(sel)}, func() tea.Cmd {
+		return m.send(action{"PUT", m.loc.path("agent"), map[string]string{"agent": name}, m.loc, "已切换到 " + name})
+	})
+}

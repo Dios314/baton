@@ -24,12 +24,13 @@ import (
 )
 
 var (
-	ErrMissing  = errors.New("not found")
-	ErrConflict = errors.New("version or idempotency conflict")
-	ErrInvalid  = errors.New("invalid input")
-	ErrFenced   = errors.New("run no longer owns the project")
-	ErrPaused   = errors.New("project inactive")
-	identifier  = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,63}$`)
+	ErrMissing     = errors.New("not found")
+	ErrConflict    = errors.New("version or idempotency conflict")
+	ErrInvalid     = errors.New("invalid input")
+	ErrFenced      = errors.New("run no longer owns the project")
+	ErrUnavailable = errors.New("agent unavailable")
+	ErrPaused      = errors.New("project inactive")
+	identifier     = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,63}$`)
 )
 
 func invalid(format string, args ...any) error {
@@ -55,6 +56,7 @@ type Project struct {
 
 type Control struct {
 	Project
+	Agent  string `json:"agent,omitempty"`
 	Status string `json:"status"`
 	Epoch  int64  `json:"epoch"`
 	Owner  string `json:"owner,omitempty"`
@@ -69,6 +71,9 @@ type Store struct {
 	now         func() time.Time
 	wake        chan struct{}
 	renderMu    sync.Mutex
+	activeMu    sync.Mutex
+	activeID    string
+	stopRun     func()
 }
 
 // Records are discriminated JSON documents, so export can use the same format

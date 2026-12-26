@@ -23,7 +23,7 @@ type Document struct {
 	Deleted  bool   `json:"deleted,omitempty"`
 }
 
-func validPath(path string) bool {
+func ValidPath(path string) bool {
 	if path == "AGENTS.md" || path == "goal.md" {
 		return true
 	}
@@ -70,7 +70,7 @@ func atomicFile(path string, b []byte) error {
 }
 
 func (s *Store) stage(path, content, source string) (Document, error) {
-	if !validPath(path) || len(content) > MaxFile || !utf8.ValidString(content) {
+	if !ValidPath(path) || len(content) > MaxFile || !utf8.ValidString(content) {
 		return Document{}, invalid("file name or size: %q", path)
 	}
 	b := []byte(content)
@@ -113,7 +113,7 @@ func (s *Store) File(path string) (Document, string, error) {
 }
 
 func (s *Store) Edit(path string, text *string, expected int64) error {
-	if !validPath(path) {
+	if !ValidPath(path) {
 		return invalid("path")
 	}
 	doc := Document{Path: path, Deleted: true, Source: "user"}
@@ -174,7 +174,7 @@ func (s *Store) render() error {
 		return err
 	}
 	for _, d := range docs {
-		if !validPath(d.Path) {
+		if !ValidPath(d.Path) {
 			return invalid("document path")
 		}
 		path := filepath.Join(s.dir, d.Path)

@@ -33,6 +33,8 @@ func write(w http.ResponseWriter, v any, err error) {
 		switch {
 		case errors.Is(err, core.ErrMissing):
 			status = 404
+		case errors.Is(err, core.ErrUnavailable):
+			status = 503
 		case errors.Is(err, core.ErrPaused), errors.Is(err, core.ErrConflict), errors.Is(err, core.ErrFenced):
 			status = 409
 		case errors.Is(err, core.ErrInvalid):
@@ -49,8 +51,9 @@ func write(w http.ResponseWriter, v any, err error) {
 func (s *Service) Handler(webDir string) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "mode": "privileged", "long_work": s.longWork}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork}, nil)
 	})
+	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	api.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) { v, e := s.projects(); write(w, v, e) })
 	api.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {
 		v, e := decode[Create](r)
@@ -98,6 +101,21 @@ func (s *Service) Handler(webDir string) http.Handler {
 		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
+	route("PUT", "agent", func(r *http.Request, p *core.Store) (any, error) {
+		v, err := decode[struct {
+			Agent string `json:"agent"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.checkAgent(v.Agent); err != nil {
+			return nil, err
+		}
+		if err = p.SetAgent(v.Agent); err != nil {
+			return nil, err
+		}
+		return p.Status()
+	})
 	route("GET", "work", func(_ *http.Request, p *core.Store) (any, error) { return p.Works() })
 	route("POST", "work", func(r *http.Request, p *core.Store) (any, error) {
 		v, e := decode[core.WorkSpec](r)

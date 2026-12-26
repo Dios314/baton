@@ -246,13 +246,17 @@ func (m *model) buildTable(w, h int, reset bool) {
 			add(f.Path, f.Path, fmt.Sprint(f.Revision), fmt.Sprintf("%d B", f.Bytes))
 		}
 	case runs:
-		titles = [3]string{"线程 / 模型", "结果", "本地时间"}
+		titles = [3]string{"线程 / 执行器", "结果", "本地时间"}
 		for _, r := range s.runs {
 			result := state(r.State)
 			if r.Outcome != "" && r.State == "completed" {
 				result = state(r.Outcome)
 			}
-			add(r.ID, "# "+r.Thread+"  ·  "+r.Model, result, stamp(r.At))
+			name := r.Agent
+			if name == "" {
+				name = r.Model
+			}
+			add(r.ID, "# "+r.Thread+"  ·  "+name, result, stamp(r.At))
 		}
 	case work:
 		titles = [3]string{"任务目标", "状态", "分段 / 上限"}

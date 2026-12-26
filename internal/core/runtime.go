@@ -18,6 +18,9 @@ type Run struct {
 	Thread    string     `json:"thread_id"`
 	EventID   string     `json:"event_id"`
 	Model     string     `json:"model"`
+	Agent     string     `json:"agent,omitempty"`
+	Session   string     `json:"session_id,omitempty"`
+	External  bool       `json:"external,omitempty"`
 	Epoch     int64      `json:"epoch"`
 	Revision  int64      `json:"revision"`
 	At        time.Time  `json:"started_at"`
@@ -37,6 +40,7 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	Agent   string            `json:"agent,omitempty"`
 	Work    *Work             `json:"work,omitempty"`
 	Now     time.Time         `json:"now"`
 	Project Project           `json:"project"`
@@ -46,6 +50,8 @@ type Turn struct {
 	Context map[string]string `json:"context"`
 }
 type Output struct {
+	Session string
+	Model   string
 	Point   *Checkpoint
 	Outcome string
 	Message string
@@ -55,6 +61,47 @@ type Output struct {
 type Agent interface {
 	Name() string
 	Run(context.Context, Turn, *Tools) (Output, error)
+}
+
+// A host may offer several external runtimes. Only the host supplies
+// executables and launch options. Projects store just a provider name.
+type AgentInfo struct {
+	Name      string `json:"name"`
+	Available bool   `json:"available"`
+	Model     string `json:"model,omitempty"`
+}
+type AgentHost interface {
+	Agent
+	Agents() []AgentInfo
+	Timeout() time.Duration
+}
+
+func (s *Store) SetAgent(name string) error {
+	return s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil {
+			return err
+		}
+		if c.Status == "frozen" {
+			return ErrPaused
+		}
+		if c.Agent == name {
+			return nil
+		}
+		if c.Owner != "" {
+			return ErrConflict
+		}
+		c.Agent = name
+		return save(tx, c)
+	})
+}
+
+func (s *Store) cancelRun(id string) {
+	s.activeMu.Lock()
+	defer s.activeMu.Unlock()
+	if id != "" && id == s.activeID {
+		s.stopRun()
+	}
 }
 
 func (s *Store) Thread(id string) (t Thread, err error) {
@@ -197,7 +244,13 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	run.End = &now
 	e.State = "pending"
 	e.Ready = 0
-	if err = put(tx, "event", e.ID, e); err != nil {
+	if run.External {
+		run.Error = "CLI interrupted; verify native side effects before retry"
+		err = quarantine(tx, e, run.Error)
+	} else {
+		err = put(tx, "event", e.ID, e)
+	}
+	if err != nil {
 		return err
 	}
 	if err = put(tx, "run", run.ID, run); err != nil {
@@ -209,6 +262,7 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	return save(tx, *c)
 }
 func (s *Store) Control(action string) error {
+	var stopped string
 	err := s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
 		if err != nil {
@@ -228,6 +282,7 @@ func (s *Store) Control(action string) error {
 			return invalid("control action")
 		}
 		if action == "pause" {
+			stopped = c.Owner
 			if err = interrupt(tx, &c, s.clock()); err != nil {
 				return err
 			}
@@ -238,6 +293,7 @@ func (s *Store) Control(action string) error {
 		return save(tx, c)
 	})
 	if err == nil {
+		s.cancelRun(stopped)
 		s.signal()
 	}
 	return err
@@ -276,6 +332,9 @@ func advanceClock(tx *sql.Tx, c Control, now time.Time) error {
 }
 
 func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error) {
+	return s.claimFor(model, Lease)
+}
+func (s *Store) claimFor(model string, lease time.Duration) (p Project, entry Entry, run Run, err error) {
 	err = s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
 		if err != nil || c.Status != "active" {
@@ -335,12 +394,15 @@ func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error)
 			}
 			c.Epoch++
 			c.Owner = ID("run")
-			c.Until = now.Add(Lease).UnixMilli()
+			c.Until = now.Add(lease).UnixMilli()
 			e.State = "claimed"
 			e.Attempts++
 			p = c.Project
 			entry = e
-			run = Run{ID: c.Owner, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Model: model, Epoch: c.Epoch, Revision: c.Revision, At: now, State: "running"}
+			if c.Agent != "" {
+				model = c.Agent
+			}
+			run = Run{ID: c.Owner, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: model, Model: model, Epoch: c.Epoch, Revision: c.Revision, At: now, State: "running"}
 			if err = put(tx, "run", run.ID, run); err != nil {
 				return err
 			}
@@ -444,6 +506,10 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		run.Outcome = out.Outcome
 		run.End = &now
 		run.Tokens = out.Tokens
+		run.Session = out.Session
+		if out.Model != "" {
+			run.Model = out.Model
+		}
 		c.Owner = ""
 		c.Until = 0
 		if err = put(tx, "event", e.ID, e); err != nil {
@@ -473,7 +539,7 @@ func (s *Store) fail(run Run, e Entry, cause error) error {
 		e.Ready = now.Add(backoff(e.Attempts)).UnixMilli()
 		c.Owner = ""
 		c.Until = 0
-		if e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
+		if run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
 			err = quarantine(tx, e, run.Error)
 		} else {
 			err = put(tx, "event", e.ID, e)
@@ -489,11 +555,20 @@ func (s *Store) fail(run Run, e Entry, cause error) error {
 }
 
 func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, error) {
-	p, e, run, err := s.claim(agent.Name())
+	limit := Lease - 5*time.Second
+	host, external := agent.(AgentHost)
+	if external {
+		limit = host.Timeout()
+	}
+	p, e, run, err := s.claimFor(agent.Name(), limit+5*time.Second)
 	if err != nil || run.ID == "" {
 		return false, err
 	}
 	turn, err := s.hydrate(p, e.Event)
+	turn.Agent = run.Agent
+	if !external && run.Agent != agent.Name() {
+		err = ErrUnavailable
+	}
 	if err == nil && e.WorkID != "" {
 		var w Work
 		w, err = get[Work](s.db, "work", e.WorkID)
@@ -502,8 +577,18 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	var out Output
 	t := &Tools{s: s, token: run, connector: conn, docs: map[string]Document{}, cancels: map[string]int64{}}
 	if err == nil {
-		step, cancel := context.WithTimeout(ctx, Lease-5*time.Second)
-		defer cancel()
+		step, cancel := context.WithTimeout(ctx, limit)
+		s.activeMu.Lock()
+		s.activeID, s.stopRun = run.ID, cancel
+		s.activeMu.Unlock()
+		defer func() {
+			cancel()
+			s.activeMu.Lock()
+			if s.activeID == run.ID {
+				s.activeID, s.stopRun = "", nil
+			}
+			s.activeMu.Unlock()
+		}()
 		out, err = agent.Run(step, turn, t)
 		if err == nil {
 			err = step.Err()
@@ -513,7 +598,7 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		err = s.finish(t, e, out)
 	}
 	if err != nil {
-		return true, errors.Join(err, s.fail(run, e, err))
+		return true, errors.Join(err, s.fail(t.token, e, err))
 	}
 	if len(t.docs) > 0 {
 		err = s.render()

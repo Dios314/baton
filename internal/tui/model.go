@@ -307,6 +307,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.goTo(chat)
 	case "t":
 		return m, m.goTo(threads)
+	case "g":
+		return m, m.selectAgent()
 	case "s":
 		if m.data.status.ID == "" {
 			return m, nil
@@ -319,6 +321,22 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.post(path, nil, m.loc, "项目已"+label)
 		})
 	case "y":
+		if m.loc.page == runs && len(m.keys) > 0 {
+			i := m.grid.Cursor()
+			run := m.data.runs[i]
+			if run.State != "failed" && run.State != "interrupted" {
+				return m, nil
+			}
+			for _, newer := range m.data.runs[:i] {
+				if newer.EventID == run.EventID {
+					m.notice = "此事件已有更新的运行记录"
+					return m, nil
+				}
+			}
+			return m, m.confirm("已核实外部操作，使用当前执行器重试此事件？", func() tea.Cmd {
+				return m.post("events/"+run.EventID+"/retry", nil, m.loc, "已请求重试")
+			})
+		}
 		if m.loc.page == work && len(m.keys) > 0 {
 			w := m.data.works[m.grid.Cursor()]
 			if w.State == "failed" && w.FailedEvent != "" {
@@ -426,7 +444,19 @@ func (m *model) choose(key string) tea.Cmd {
 		m.show("定时跟进 · #"+t.Thread, t.Instruction+"\n\n"+t.Due.Local().Format(time.DateTime)+"  "+state(t.State))
 	case runs:
 		run := m.data.runs[i]
-		m.show("运行记录 · #"+run.Thread, fmt.Sprintf("%s  %s  %s\n\n模型  %s\nToken  %d\n运行  %s\n事件  %s\n\n%s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome), run.Model, run.Tokens, run.ID, run.EventID, run.Error))
+		details := "执行器  " + run.Agent
+		if run.Agent == "" {
+			details = "模型  " + run.Model
+		} else if run.Model != run.Agent {
+			details += "\n模型  " + run.Model
+		}
+		if run.Session != "" {
+			details += "\n会话  " + run.Session
+		}
+		if run.Tokens > 0 {
+			details += fmt.Sprintf("\nToken  %d", run.Tokens)
+		}
+		m.show("运行记录 · #"+run.Thread, fmt.Sprintf("%s  %s  %s\n\n%s\n运行  %s\n事件  %s\n\n%s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome), details, run.ID, run.EventID, run.Error))
 	case work:
 		w := m.data.works[i]
 		m.show("长程任务 · #"+w.Thread, fmt.Sprintf("%s\n\n%s  %d / %d 步\n%s\n\n交付  %s\n验收条件  包含 %s\n摘要  %s\n%s", w.Goal, state(w.State), w.Version, w.MaxSteps, w.Progress, w.Output, w.Contains, w.Evidence, w.Error))

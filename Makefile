@@ -1,4 +1,4 @@
-.PHONY: all server terminal tui serve web test e2e tui-e2e run
+.PHONY: all server terminal tui cli serve web test e2e tui-e2e run
 
 all: server terminal web
 
@@ -13,6 +13,9 @@ serve: server
 
 tui: terminal
 	./bin/alwayson-tui $(ARGS)
+
+cli: terminal
+	./bin/alwayson-tui -server http://127.0.0.1:8787/cli
 
 tui-e2e: terminal
 	ALWAYSON_TUI_TEST=1 go test -count=1 -run '^TestTerminal$$' -v ./internal/tui

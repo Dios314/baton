@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,10 @@ func TestTerminal(t *testing.T) {
 		}
 		return string(out)
 	}
-	run("new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "../../bin/alwayson-tui", "-server", server.URL)
+	launch := func(url string) {
+		run("new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "../../bin/alwayson-tui", "-server", url)
+	}
+	launch(server.URL)
 	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
 	wait := func(needle string) {
 		t.Helper()
@@ -111,11 +115,62 @@ func TestTerminal(t *testing.T) {
 	wait("DEMO_COMPLETE")
 	press("Escape")
 	wait("新建长程任务")
-	press("q")
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if exec.Command("tmux", "-S", socket, "has-session", "-t", "test").Run() != nil {
-			return
+	closeClient := func() {
+		press("q")
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if exec.Command("tmux", "-S", socket, "has-session", "-t", "test").Run() != nil {
+				return
+			}
 		}
+		t.Fatal("terminal did not exit")
 	}
-	t.Fatal("terminal did not exit")
+	closeClient()
+	// The terminal offers the installed provider names, never an arbitrary command.
+	binary := filepath.Join(t.TempDir(), "fake")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"native reply\"}'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"CODEX", "CLAUDE", "QODERCLI", "CODEBUDDY", "AGY"} {
+		t.Setenv("ALWAYSON_"+n+"_BIN", binary)
+	}
+	host, err := agent.NewHost("codex", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, err := httpapi.New(t.TempDir(), host, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cli.Close()
+	local := httptest.NewServer(cli.Handler(""))
+	defer local.Close()
+	socket = t.TempDir() + "/tmux"
+	launch(local.URL)
+	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
+	wait("从一个项目开始")
+	press("n")
+	wait("项目名称")
+	press("真实入口", "Enter")
+	press("测试项目", "Enter")
+	wait("按 i")
+	// The fake returns a Claude result, so Codex must reject it. Switch
+	// provider before retrying the same event, without submitting a new one.
+	press("i")
+	press("hello", "Enter")
+	press("5")
+	wait("失败")
+	press("g")
+	wait("选择当前项目的 CLI")
+	wait("qodercli")
+	wait("codebuddy")
+	wait("agy")
+	press("Down", "Enter")
+	wait("已切换到 claude")
+	press("y")
+	wait("已核实外部操作")
+	press("y")
+	wait("已请求重试")
+	press("1")
+	wait("native reply")
+	closeClient()
 }

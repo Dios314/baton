@@ -242,7 +242,7 @@ func Import(root string, b []byte) (*Store, error) {
 			case "event", "question", "timer", "meta", "message", "operation", "run", "work":
 			case "version", "doc":
 				var d Document
-				if json.Unmarshal(r.Data, &d) != nil || !validPath(d.Path) || d.Revision > snap.Revision || d.Revision < 1 || r.Kind == "doc" && r.ID != d.Path {
+				if json.Unmarshal(r.Data, &d) != nil || !ValidPath(d.Path) || d.Revision > snap.Revision || d.Revision < 1 || r.Kind == "doc" && r.ID != d.Path {
 					return invalid("file record")
 				}
 				if !d.Deleted {

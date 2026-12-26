@@ -32,11 +32,13 @@ const helpText = `导航
 工作
 
   i / Enter   在对话中写消息，Enter 发送
+  g           切换当前项目的 CLI，影响下一次运行
   d           触发离线报价演示
   a           回答本线程的问题，或查看待答列表
   Space       切换多选项，Enter 确认
   x           关闭选中问题，取消选中跟进或长程任务
   s           暂停或恢复当前项目
+  y           核实外部操作后，重试失败的运行或长程任务
   r           刷新，提交失败时使用原请求重试
   q / Ctrl+C  退出终端，后端继续运行`
 
@@ -221,6 +223,8 @@ func (m *model) hint() string {
 		h := aqua.Render("i 写消息") + "   a 回答问题"
 		if m.data.model == "demo" {
 			h += "   d 报价演示"
+		} else {
+			h += "   g 切换 CLI"
 		}
 		if m.width >= 76 {
 			h += "   ↑↓ 滚动   s 暂停/恢复"
@@ -237,7 +241,7 @@ func (m *model) hint() string {
 	case files:
 		return "↑↓ 选择   Enter 预览文件"
 	case runs:
-		return "↑↓ 选择   Enter 查看运行详情"
+		return "↑↓ 选择   Enter 查看运行详情   y 重试失败事件"
 	case work:
 		if !m.data.longWork {
 			return "长程任务未启用 · 启动后端时加 -long-work"

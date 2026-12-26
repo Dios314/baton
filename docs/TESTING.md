@@ -1,6 +1,6 @@
 # 验收与边界
 
-`make test` 执行静态分析、Go 功能测试和竞态检查。`make e2e` 构建控制台并启动临时 Go 服务执行 Chromium 脚本。测试均使用隔离目录，未连接付费模型、邮箱或真实写入服务。
+`make test` 执行静态分析、Go 功能测试和竞态检查。`make e2e` 构建控制台并启动临时 Go 服务执行 Chromium 脚本。以下默认测试使用隔离目录和本地模拟程序。真实 CLI 验证需要单独设置文末的环境变量，可能消耗额度。
 
 | 设计用例 | 主要自动测试 | 实际验证 |
 |---|---|---|
@@ -8,20 +8,36 @@
 | A03、A04 | `TestA03A04ThreadOrderLeaseFencingAndPause` | 同项目顺序运行、旧租约拒绝、暂停仍可收事件。每轮领取一个事件 |
 | A05、A06 | `TestA05A06Timers`、`TestCalendarDST`、`TestReplyDuringModelAndLatestProjectRevision` | 补发合并、取消、迟到抑制、夏令时及推理期间消息先到 |
 | A07、A09、A10 | `TestA07A09A10AskAcrossRestart`、`TestQuoteHTTPTransfer` | 新会话读取目标与记忆、等待时推进其他线程、15 个并发答复收敛、报价 CSV 对照 |
-| A08、A12 | `TestA08A12Operations`、`TestChatToolLoopAndSessionReplacement` | 工具直接执行、未知回执隔离、重启核对、模拟 HTTP 模型切换 |
+| A08、A12 | `TestA08A12Operations`、`TestTimerAndHostOperation` | HTTP 连接器、幂等键、回执隔离、重启核对、CLI 结果中的定时跟进 |
 | A11 | `TestA11InvalidAndSuperseded`、`TestQuestionExpiryAndReminder` | 版本过期、缺必填、撤销、输入变更、过期提醒、组合题 |
 | A13 | `TestA13DeliveryIndependent` | 模拟出站失败、重试成功，未重新执行模型 |
 | A14 | `TestA14FrozenTransfer`、`TestQuoteHTTPTransfer` | 损坏归档拒绝，第二个数据根默认冻结，确认后按原问题恢复 |
 | A15 | `TestA15WorkOptionalPriorityRecoveryAndAcceptance`、`TestWorkStops`、`TestLongWorkHTTP` | 默认关闭长程扩展运行核心测试。开启后检查优先级、交付物、停止条件、人机交接和重启 |
 | 常驻调度 | `TestServeIndependentSchedulingAndDelivery`、`TestOutboxRechecksExpirationAndRequiresReceipt` | 挂起推理时入队定时事件、提醒与过期。挂起投递时继续处理事件。投递前再查有效期，空回执进入未知状态 |
 | 外部写入恢复 | `TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry`、`TestUnconfirmedToolBlocksOnlyItsEvent` | 模拟回执落盘前中断。自动与手动重试均被拦截，核对后恢复原任务，其他线程照常处理 |
-| 跨会话交付 | `TestCheckpointQuestionAndModelHandoff` | 模拟模型 HTTP 端点，真实适配器和存储。拒绝未达标的草稿，提问后关闭服务，换模型名重开同一目录，核对重复答复、最终 CSV 与文件摘要 |
-| 终端 | `make tui-e2e`、`TestReconnectAndIgnoreOldRead`、`TestAmbiguousRetryRetainsInputKey` | tmux 真实终端运行客户端，创建项目、问答、切换线程、缩至 46 列阅读 CSV、安排和取消提醒、完成两步交付。另测重连、过时响应丢弃、原键重试和终端控制字符过滤 |
+| CLI 接入 | `TestFiveCLIs`、`TestCLIStopsOnBadResult` | 五种命令参数、输入材料、临时环境、输出解析、会话元数据、异常退出及非法文件拒绝 |
+| CLI 恢复 | `TestInterruptedExternalRunRequiresExplicitRetry`、`TestMissingAndTimedOutCLI`、`TestPauseCancelsAndFencesCLI` | 崩溃重开、程序缺失、超时、暂停、执行中禁止切换、人工重试 |
+| 双入口 | `TestListenNetwork`、`TestDistinctProjectRoots`、`TestLocalAgentsAreSeparate` | 真实 CLI 只接受本机访问，检查来源与 Host，拒绝重叠目录与符号链接别名 |
+| 跨会话交付 | `TestCheckpointQuestionAndModelHandoff` | 使用临时 CLI 脚本，跑完整 HTTP、进程和存储链路。拒绝未达标的草稿，提问后切换 CLI，重开同一目录，核对重复答复、最终 CSV 与文件摘要 |
+| 终端 | `make tui-e2e`、`TestReconnectAndIgnoreOldRead`、`TestAmbiguousRetryRetainsInputKey` | tmux 真实终端运行客户端，创建项目、问答、切换线程、缩至 46 列阅读 CSV、安排和取消提醒、完成两步交付。另测切换 CLI 后手动重试失败事件、重连、过时响应丢弃、原键重试和终端控制字符过滤 |
 | 控制台 | `TestBrowser` | 1280 与 390 像素，建项目、提问、空答校验、刷新恢复、选择货款、暂停恢复、关闭问题、查看记录、切换线程收发消息、核对 CSV 预览和同名更新后的下载内容 |
+
+## 可选真实 CLI 验证
+
+在运行后端的同一系统用户下先安装并登录各 CLI。请勿将以下变量长期导出。两项测试都会新建临时项目，只使用合成任务。
+
+```sh
+ALWAYSON_LIVE_AGENTS=codex,claude,qodercli,codebuddy,agy \
+  go test -count=1 -timeout=150s -v -run '^TestLiveCLI$' ./internal/agent
+ALWAYSON_LIVE_HANDOFF=1 \
+  go test -count=1 -timeout=270s -v -run '^TestLiveHandoff$' ./internal/agent
+```
+
+第一项逐家校验读取随机标记、写入交付文件、Outbox 投递及运行元数据。第二项让 Codex 产出草稿并提问，关闭并重开项目存储，把执行器切换到 Claude Code，重复提交同一个答复，再检查最终文件、检查点和运行次数。
 
 ## 范围说明
 
-- 重启、过期和回执丢失测试采用独立临时目录、可控时钟、注入中断记录和模拟服务。未做跨物理机故障、真实第三方提供商或长期负载测试。
+- 重启、过期和回执丢失测试采用独立临时目录、可控时钟、注入中断记录和模拟服务。未做跨物理机故障或长期负载测试。
 - 本地 UI 的投递凭据代表消息进入项目动态。对外通知渠道需实现支持通知 ID 去重的 `Sink`。外部写工具与用户通知各有独立记录。
 - 默认会话每次从项目冷启动。大文本按需读取。模型返回格式不匹配、预算耗尽、服务不可用会留下错误记录。查看运行明细后再决定是否重试。
 - 记忆删除移除当前视图和后续上下文，历史文件版本仍可随备份导出。项目只接受自己生成的可信快照。界面依赖项按锁文件安装，Vite 会提示主 JS 包超过 500 kB，当前构建的浏览器路径已实测。

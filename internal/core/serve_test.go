@@ -197,6 +197,34 @@ func TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry(t *testing.T) {
 	}
 }
 
+func TestInterruptedExternalRunRequiresExplicitRetry(t *testing.T) {
+	s, _ := testStore(t)
+	entry := push(t, s, "main", "native-tools")
+	_, _, run, err := s.claim("codex")
+	check(t, err)
+	check(t, (&Tools{s: s, token: run}).BeginExternal())
+	// Simulate a process crash after launch, before storing any output.
+	check(t, s.Close())
+	restarted, err := Open(s.dir)
+	check(t, err)
+	defer restarted.Close()
+	if ok, err := restarted.Step(t.Context(), agentFunc(send), nil); err != nil || ok {
+		t.Fatalf("unexpected replay: %v, %v", ok, err)
+	}
+	st, err := restarted.Status()
+	check(t, err)
+	interrupted, err := restarted.Run(run.ID)
+	check(t, err)
+	if st.Failed != 1 || st.Owner != "" || st.Pending != 0 || !interrupted.External || interrupted.State != "interrupted" {
+		t.Fatalf("lost interruption state: %+v %+v", st, interrupted)
+	}
+	check(t, restarted.Retry(entry.ID))
+	step(t, restarted, send)
+	if !errors.Is(restarted.Retry(entry.ID), ErrConflict) {
+		t.Fatal("replayed a completed event")
+	}
+}
+
 func TestUnconfirmedToolBlocksOnlyItsEvent(t *testing.T) {
 	s, _ := testStore(t)
 	entry := push(t, s, "orders", "write")

@@ -65,7 +65,7 @@ type Question struct {
 }
 
 func (a Ask) Validate() error {
-	if strings.TrimSpace(a.Key) == "" || strings.TrimSpace(a.Context) == "" || !strings.HasPrefix(a.Resume.Work, "work/") || !validPath(a.Resume.Work) || strings.TrimSpace(a.Resume.Step) == "" || len(a.Items) < 1 || len(a.Items) > 10 {
+	if strings.TrimSpace(a.Key) == "" || strings.TrimSpace(a.Context) == "" || !strings.HasPrefix(a.Resume.Work, "work/") || !ValidPath(a.Resume.Work) || strings.TrimSpace(a.Resume.Step) == "" || len(a.Items) < 1 || len(a.Items) > 10 {
 		return invalid("ask_user needs a key, context, work reference, resume step and 1-10 questions")
 	}
 	seen := map[string]bool{}

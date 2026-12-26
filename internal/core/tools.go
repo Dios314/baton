@@ -38,6 +38,18 @@ type Tools struct {
 	cancels   map[string]int64
 }
 
+// Native CLIs can execute their own tools outside the runtime's operation
+// ledger. Fence the launch and persist the replay policy before exec.
+func (t *Tools) BeginExternal() error {
+	return t.s.transaction(func(tx *sql.Tx) error {
+		if _, err := t.s.guard(tx, t.token); err != nil {
+			return err
+		}
+		t.token.External = true
+		return put(tx, "run", t.token.ID, t.token)
+	})
+}
+
 func (t *Tools) Read(path string) (string, error) {
 	if err := t.policy.Allow("read_file"); err != nil {
 		return "", err

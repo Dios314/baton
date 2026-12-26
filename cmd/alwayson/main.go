@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -29,21 +30,35 @@ func run() error {
 	data := flag.String("data", "data", "directory containing projects")
 	web := flag.String("web", "web/dist", "compiled console directory, empty for API only")
 	longWork := flag.Bool("long-work", false, "enable optional checkpointed work")
+	provider := flag.String("agent", "demo", "default session provider: codex, claude, qodercli, codebuddy, agy or demo")
+	timeout := flag.Duration("session-timeout", 15*time.Minute, "maximum duration of an external CLI session")
+	localData := flag.String("local-agent-data", "", "optional separate root for loopback-only CLI API under /cli, on a demo host")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	var a core.Agent = agent.Demo{}
-	model, url := os.Getenv("ALWAYSON_MODEL"), os.Getenv("ALWAYSON_CHAT_URL")
-	tool := agent.Connector(os.Getenv("ALWAYSON_TOOL_URL"), os.Getenv("ALWAYSON_TOOL_KEY"))
-	if model != "" || url != "" {
-		if url == "" || model == "" {
-			return errors.New("set ALWAYSON_MODEL and ALWAYSON_CHAT_URL together")
-		}
-		a = agent.Chat{Endpoint: url, Model: model, APIKey: os.Getenv("ALWAYSON_API_KEY"), EnableConnector: tool != nil}
+	if os.Getenv("ALWAYSON_CHAT_URL") != "" || os.Getenv("ALWAYSON_MODEL") != "" {
+		return errors.New("embedded model loop removed: unset ALWAYSON_CHAT_URL and ALWAYSON_MODEL, select an installed -agent CLI")
 	}
-	network, err := listenNetwork(*addr, model == "" && tool == nil)
+	tool := agent.Connector(os.Getenv("ALWAYSON_TOOL_URL"), os.Getenv("ALWAYSON_TOOL_KEY"))
+	var a core.Agent = agent.Demo{}
+	if *provider != "demo" {
+		host, err := agent.NewHost(*provider, *timeout)
+		if err != nil {
+			return err
+		}
+		a = host
+	}
+	network, err := listenNetwork(*addr, *provider == "demo" && tool == nil)
 	if err != nil {
 		return err
+	}
+	if *localData != "" {
+		if *provider != "demo" {
+			return errors.New("-local-agent-data is only supported on a demo host")
+		}
+		if err := separateRoots(*data, *localData); err != nil {
+			return err
+		}
 	}
 	if network == "tcp4" {
 		log.Printf("LAN demo enabled: anyone able to reach this port can read and change demo projects")
@@ -58,7 +73,20 @@ func run() error {
 		return err
 	}
 	defer service.Close()
-	server := http.Server{Handler: service.Handler(*web), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
+	handler := service.Handler(*web)
+	if *localData != "" {
+		host, err := agent.NewHost("codex", *timeout)
+		if err != nil {
+			return err
+		}
+		local, err := httpapi.New(*localData, host, nil, *longWork)
+		if err != nil {
+			return err
+		}
+		defer local.Close()
+		handler = withLocalAgents(handler, local.Handler(""))
+	}
+	server := http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(l) }()
 	log.Printf("Always-on Agent http://%s model=%s mode=privileged", l.Addr(), a.Name())
@@ -70,6 +98,40 @@ func run() error {
 		defer cancel()
 		return server.Shutdown(wait)
 	}
+}
+
+// Check the resolved locations before either service opens any projects.
+func separateRoots(preview, local string) error {
+	resolve := func(path string) (string, error) {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			return "", err
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(abs)
+	}
+	a, err := resolve(preview)
+	if err != nil {
+		return err
+	}
+	b, err := resolve(local)
+	if err != nil {
+		return err
+	}
+	ab, err := filepath.Rel(a, b)
+	if err != nil {
+		return err
+	}
+	ba, err := filepath.Rel(b, a)
+	if err != nil {
+		return err
+	}
+	if filepath.IsLocal(ab) || filepath.IsLocal(ba) {
+		return errors.New("CLI projects and demo projects require separate data roots")
+	}
+	return nil
 }
 
 // Keep privileged host integrations on loopback. Explicit IPv4 wildcard
@@ -86,4 +148,25 @@ func listenNetwork(addr string, demo bool) (string, error) {
 		return "tcp4", nil
 	}
 	return "", fmt.Errorf("use a loopback IP, or 0.0.0.0 for demo mode without external integrations")
+}
+
+// Keep the LAN preview physically separate from privileged CLI projects.
+// Require both a local peer and a local Host. Forwarded headers are ignored.
+func withLocalAgents(preview, local http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", preview)
+	restricted := http.StripPrefix("/cli", local)
+	mux.HandleFunc("/cli/", func(w http.ResponseWriter, r *http.Request) {
+		peer, _, err := net.SplitHostPort(r.RemoteAddr)
+		host, _, e := net.SplitHostPort(r.Host)
+		if e != nil {
+			host = r.Host
+		}
+		if err != nil || !net.ParseIP(peer).IsLoopback() || (!net.ParseIP(host).IsLoopback() && host != "localhost") {
+			http.NotFound(w, r)
+			return
+		}
+		restricted.ServeHTTP(w, r)
+	})
+	return mux
 }
