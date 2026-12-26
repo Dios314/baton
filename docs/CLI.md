@@ -55,7 +55,22 @@ baton chat send report --image-id IMAGE_ID
 
 ## Agent First Chat
 
-用 `c` 进入项目的 `#chat` 线程，按 `g` 选择管理 Agent，按 `i` 或 Enter 输入，Enter 发送，`a` 回答问题，Esc 退出输入或返回。CLI 对应操作如下。
+在交互终端运行 `baton` 进入仪表盘，默认定位最近一次 Chat 所在的项目。按 `p` 切换项目。首页按 `c` 新建对话并直接输入，按 Enter 继续本项目最近会话。新会话的首条消息成功入队后才出现在列表里。按 Esc 退出输入，按 `h` 浏览会话，按 `/` 搜索，Tab 切换范围，空格查看详情，Enter 继续。Chat 内可用 `n` 新建、`g` 选管理 Agent、`a` 答复、`i` 输入。输入框支持 `/resume`、`/new`，空输入时 Ctrl+R 打开会话列表。按 `0` 返回仪表盘。
+
+```bash
+baton
+baton resume
+baton resume report chat
+baton sessions
+baton chat sessions report
+baton chat session report chat
+baton chat resume report chat
+baton chat resume report chat --text '继续上次的比较' --key more-1
+```
+
+`baton resume` 在终端里打开会话选择器。后面几条 `chat` 子命令供脚本和 Agent 使用，输出 JSON。只指定项目和线程时，`chat resume` 仅读取历史。带文字或图片时，它校验会话存在，沿用上次选择的 Agent，支持用 `--agent` 显式更改。`default` 随项目当前配置。未指定项目时，列表命令优先用会话环境变量，否则列出全部项目。
+
+恢复使用 Baton 项目内的线程记录、图片、任务和问题。每次发送启动新的执行进程，原生会话 ID 用于追溯。线程接口沿用最近 30 个事件及 30 条消息的窗口，历史会话索引不受这一窗口限制。旧的默认线程仍然叫 `chat`。
 
 ```sh
 baton chat send report --text '目前有哪些工作待验收？'

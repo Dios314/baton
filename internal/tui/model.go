@@ -20,6 +20,10 @@ import (
 )
 
 type model struct {
+	history              historyView
+	currentChat          map[string]string
+	projectHome          bool
+	startTyping          bool
 	images               imageDraft
 	thumbs               thumbnails
 	api                  client
@@ -102,10 +106,15 @@ func (m *model) navigate(where location) tea.Cmd {
 	m.keys = nil
 	m.title, m.detail = "", nil
 	m.file = nil
-	if where.project != m.loc.project || where.page != chatView {
+	if where.project != m.loc.project || where.thread != m.loc.thread || where.page != chatView {
+		m.rawChat = false
 		m.chatCache = nil
 		m.thumbs = thumbnails{}
 		m.images = imageDraft{}
+	}
+	m.startTyping = false
+	if where.page == sessionList {
+		m.history.visible = nil
 	}
 	m.loc = where
 	return m.refresh()
@@ -131,9 +140,16 @@ func (m *model) openChat() tea.Cmd {
 	return m.navigate(m.chatLoc())
 }
 func (m *model) chatLoc() location {
-	return location{m.loc.project, chatThread, chatView}
+	thread := m.currentChat[m.loc.project]
+	if m.loc.page == chatView {
+		thread = m.loc.thread
+	}
+	if thread == "" {
+		thread = chatThread
+	}
+	return location{m.loc.project, thread, chatView}
 }
-func (m *model) chatAgent() string { return m.chatAgents[m.loc.project] }
+func (m *model) chatAgent() string { return m.chatAgents[m.agentKey()] }
 func (m *model) chatAgentLabel() string {
 	if a := m.chatAgent(); a != "" {
 		return one(a)
@@ -144,8 +160,8 @@ func (m *model) chatAgentLabel() string {
 	return "跟随项目"
 }
 func (m *model) answerNext(thread string) location {
-	if m.loc.page == chatView || (thread == chatThread && m.data.chat) {
-		return m.chatLoc()
+	if m.loc.page == chatView || (m.data.chat && (thread == chatThread || m.currentChat[m.loc.project] == thread)) {
+		return location{m.loc.project, thread, chatView}
 	}
 	return m.chatAt(thread)
 }
@@ -165,7 +181,16 @@ func (m *model) chatSend() tea.Cmd {
 	if text == "" && len(m.images.files) == 0 {
 		return nil
 	}
-	body := core.ChatInput{Thread: chatThread, Key: core.ID("chat"), Text: text}
+	if len(m.images.files) == 0 && (text == "/resume" || text == "/sessions" || text == "/new") {
+		m.composing = false
+		m.input.Blur()
+		m.input.Reset()
+		if text == "/new" {
+			return m.beginChat(m.loc.project)
+		}
+		return m.openHistory()
+	}
+	body := core.ChatInput{Thread: m.chatLoc().thread, Key: core.ID("chat"), Text: text}
 	if a := m.chatAgent(); a != "" {
 		body.Agent = a
 	}
@@ -286,12 +311,28 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		first := !m.ready
 		m.data, m.ready, m.problem = v.data, true, ""
-		if len(v.data.projects) == 0 {
+		if first && m.loc.page == chatView {
+			if _, ok := m.chatAgents[m.agentKey()]; !ok {
+				for _, e := range v.data.thread.Events {
+					if e.Source == "chat" && e.ChatAgent != "" {
+						m.remember(core.ChatSession{ProjectID: m.loc.project, Thread: m.loc.thread, Agent: e.ChatAgent})
+						break
+					}
+				}
+			}
+		}
+		if len(v.data.projects) == 0 && m.loc.page != dashboard {
 			m.loc = location{thread: "main", page: projects}
 		} else if m.loc.project == "" {
 			m.loc.project = v.data.status.ID
 		}
 		m.layout(first)
+		if m.startTyping && m.loc.page == chatView && m.data.chat {
+			m.startTyping = false
+			m.composing = true
+			m.input.Placeholder = "输入消息，/resume 查看会话，Esc 返回"
+			return m, m.input.Focus()
+		}
 		return m, m.previewImages()
 	case result:
 		m.busy = false
@@ -307,6 +348,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.notice = v.op.note
 		m.input.Reset()
+		m.input.Placeholder = "输入消息，Enter 发送"
 		return m, tea.Batch(m.navigate(v.op.next), tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return settled{v.op.next} }))
 	case opened:
 		m.busy = false
@@ -339,6 +381,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	}
+	if m.loc.page == sessionList && m.history.searching && m.title == "" {
+		return m, m.searchInput(msg)
+	}
+	if m.composing && m.loc.page == chatView && pressed && key.String() == "ctrl+r" && m.input.Value() == "" && len(m.images.files) == 0 && !m.images.reading && m.images.picker == nil {
+		m.composing = false
+		m.input.Blur()
+		return m, m.openHistory()
+	}
 	if cmd, handled := m.imageKeys(msg); handled {
 		return m, cmd
 	}
@@ -353,6 +403,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "esc":
 				m.composing = false
 				m.input.Blur()
+				m.input.Placeholder = "输入消息，Enter 发送"
 				m.input.Reset()
 				return m, nil
 			}
@@ -397,16 +448,37 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.thumbs = thumbnails{}
 		return m, m.refresh()
 	case "p":
+		m.projectHome = m.loc.page == dashboard || m.loc.page == sessionList
 		return m, m.goTo(projects)
+	case "0":
+		return m, m.navigate(location{m.loc.project, "main", dashboard})
 	}
 	if !m.ready {
 		return m, nil
 	}
 	if len(m.data.projects) == 0 {
-		if k == "n" || k == "enter" {
+		if k == "n" || k == "enter" || k == "c" {
 			return m, m.createProject()
 		}
 		return m, nil
+	}
+	if m.loc.page == sessionList {
+		return m, m.historyKeys(k, key)
+	}
+	if k == "h" || k == "ctrl+r" {
+		return m, m.openHistory()
+	}
+	if m.loc.page == dashboard {
+		switch k {
+		case "c":
+			return m, m.beginChat(m.loc.project)
+		case "enter":
+			return m, m.recentChat()
+		case "n":
+			return m, m.createProject()
+		case "esc":
+			return m, nil
+		}
 	}
 	switch k {
 	case "1", "2", "3", "4", "5", "6":
@@ -436,6 +508,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.goTo(next)
 	case "esc":
+		if m.loc.page == projects && m.projectHome {
+			return m, m.navigate(location{m.loc.project, "main", dashboard})
+		}
 		if m.loc.page == chatView {
 			m.retry = nil
 			back := m.chatBack
@@ -505,6 +580,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.goTo(questions)
 	case "n":
+		if m.loc.page == chatView && m.data.chat {
+			return m, m.beginChat(m.loc.project)
+		}
 		switch m.loc.page {
 		case projects:
 			return m, m.createProject()
@@ -583,8 +661,16 @@ func (m *model) choose(key string) tea.Cmd {
 	}
 	switch m.loc.page {
 	case projects:
+		if m.projectHome {
+			return m.navigate(location{m.keys[i], "main", dashboard})
+		}
 		return m.navigate(location{m.keys[i], "main", chat})
 	case threads:
+		for _, s := range m.data.sessions {
+			if s.Thread == m.keys[i] {
+				return m.openSession(s)
+			}
+		}
 		if m.keys[i] == chatThread && m.data.chat {
 			return m.openChat()
 		}

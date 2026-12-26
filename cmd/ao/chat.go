@@ -47,6 +47,11 @@ func (c *client) chatSend(args []string) error {
 	if err != nil {
 		return err
 	}
+	return c.sendToChat(project, "", rest)
+}
+
+// Parse and stage text and attachments once, including on resume.
+func (c *client) sendToChat(project, resume string, rest []string) error {
 	f := flags()
 	text := f.String("text", "", "")
 	file := f.String("file", "", "")
@@ -78,7 +83,7 @@ func (c *client) chatSend(args []string) error {
 	if len(refs) > maxChatImages {
 		return fmt.Errorf("一次最多发送 %d 张图片，%w", maxChatImages, errUsage)
 	}
-	if *text == "" && len(refs) == 0 {
+	if *text == "" && len(refs) == 0 && (resume == "" || len(rest) > 0) {
 		return errUsage
 	}
 
@@ -100,6 +105,19 @@ func (c *client) chatSend(args []string) error {
 			return err
 		}
 		uploads[i] = &upload{name: filepath.Base(ref.file), data: data, mime: mime}
+	}
+	if resume != "" {
+		chosen, err := c.resumeAgent(project, resume)
+		if err != nil {
+			return err
+		}
+		if len(rest) == 0 {
+			return c.send("GET", "/projects/"+project+"/threads/"+resume, nil)
+		}
+		*thread = resume
+		if *agent == "" {
+			*agent = chosen
+		}
 	}
 	var images []string
 	for i, ref := range refs {

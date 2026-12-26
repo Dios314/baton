@@ -61,7 +61,7 @@ func (s *Service) Handler(_ string) http.Handler {
 	bash := capable && shell.BashAvailable()
 	host, agentHost := s.agent.(core.AgentHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "images": agentHost}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	api.HandleFunc("GET /skill", func(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +117,7 @@ func (s *Service) Handler(_ string) http.Handler {
 	}
 	if agentHost {
 		s.imageRoutes(api)
+		s.chatSessionRoutes(api)
 		route("GET", "runtime/{kind}", func(r *http.Request, p *core.Store) (any, error) {
 			return p.RuntimeView(r.PathValue("kind"), r.URL.Query().Get("profile"), s.agent.Name(), s.agents())
 		})

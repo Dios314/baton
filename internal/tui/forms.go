@@ -57,12 +57,21 @@ func (m *model) createProject() tea.Cmd {
 			zone = "UTC"
 		}
 		data := map[string]string{"project_id": id, "title": strings.TrimSpace(title), "goal": goal, "timezone": zone}
-		return m.send(action{"POST", "/projects", data, location{id, "main", chat}, "项目已创建"})
+		dest := chat
+		if m.data.hasSessions {
+			dest = dashboard
+		}
+		return m.send(action{"POST", "/projects", data, location{id, "main", dest}, "项目已创建"})
 	})
 }
 func (m *model) newThread() tea.Cmd {
 	var name string
 	return m.dialog([]*huh.Group{huh.NewGroup(field("线程名", &name).Validate(validID).Placeholder("如 follow-up")).Title("新建或打开线程")}, func() tea.Cmd {
+		for _, s := range m.data.sessions {
+			if s.Thread == name {
+				return m.openSession(s)
+			}
+		}
 		if name == chatThread && m.data.chat {
 			return m.openChat()
 		}
@@ -214,11 +223,16 @@ func (m *model) answer(q core.Question) tea.Cmd {
 				reply.Choices = append(reply.Choices, c)
 			}
 		}
-		return m.post("questions/"+q.ID+"/answer", reply, m.answerNext(q.Thread), "答复已提交")
+		next := m.answerNext(q.Thread)
+		if q.ChatAgent != "" && m.data.chat {
+			next = location{m.loc.project, q.Thread, chatView}
+			m.remember(core.ChatSession{ProjectID: m.loc.project, Thread: q.Thread, Agent: q.ChatAgent})
+		}
+		return m.post("questions/"+q.ID+"/answer", reply, next, "答复已提交")
 	})
 }
 
-// selectChatAgent changes only this project's Chat view selection. It never
+// selectChatAgent changes only this conversation. It never
 // writes the project agent setting; an empty value follows project config.
 func (m *model) selectChatAgent() tea.Cmd {
 	options := []huh.Option[string]{}
@@ -227,7 +241,7 @@ func (m *model) selectChatAgent() tea.Cmd {
 		follow += "（" + one(m.data.model) + "）"
 	}
 	options = append(options, huh.NewOption(follow, ""))
-	current := m.chatAgents[m.loc.project]
+	current := m.chatAgents[m.agentKey()]
 	known := map[string]bool{"": true}
 	for _, a := range m.data.agents {
 		if !a.Available {
@@ -243,16 +257,16 @@ func (m *model) selectChatAgent() tea.Cmd {
 	if !known[current] {
 		current = ""
 	}
-	sel := huh.NewSelect[string]().Title("选择 Chat Agent").Description("只在本项目的 Chat 视图生效，不修改项目配置。").Options(options...).Value(&current)
+	sel := huh.NewSelect[string]().Title("选择 Chat Agent").Description("仅影响本会话，发送后记住选择。").Options(options...).Value(&current)
 	return m.dialog([]*huh.Group{huh.NewGroup(sel)}, func() tea.Cmd {
 		if m.chatAgents == nil {
 			m.chatAgents = map[string]string{}
 		}
 		if current == "" {
-			delete(m.chatAgents, m.loc.project)
+			m.chatAgents[m.agentKey()] = ""
 			m.notice = "Chat 将跟随项目配置"
 		} else {
-			m.chatAgents[m.loc.project] = current
+			m.chatAgents[m.agentKey()] = current
 			m.notice = "Chat Agent 已切换为 " + current
 		}
 		m.layout(false)

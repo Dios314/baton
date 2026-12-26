@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"alwayson/internal/tui"
 )
 
 const (
@@ -39,6 +41,9 @@ type client struct {
 }
 
 func main() {
+	if tui.DiagramWorker(os.Args[1:]) {
+		return
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -60,7 +65,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 	}
 	f := flags()
 	f.StringVar(&base, "api", base, "")
-	if f.Parse(args) != nil || f.NArg() == 0 {
+	if f.Parse(args) != nil {
 		fmt.Fprintln(diag, "请用 baton --help 查看用法")
 		return 2
 	}
@@ -71,6 +76,9 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 		return 2
 	}
 	// 每个请求独占一个 HTTP/1 连接，避免复用连接或 HTTP/2 流重试导致写入重放。
+	if f.NArg() == 0 || f.Arg(0) == "resume" {
+		return terminalUI(base, f.Args(), in, out, diag)
+	}
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	c := &client{

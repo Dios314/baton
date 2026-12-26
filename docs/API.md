@@ -25,6 +25,20 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 - `usage_reported=true` 表示收到用量，此时省略 `tokens` 代表明确的零。两者都缺失表示未知。旧记录中的正数仍有效，过去缺失的回执无法补填。CLI 数据仅用于追踪，不作账单。
 - 已进入外部执行阶段的事件在异常退出、暂停、超时或崩溃后不会自动重放。核实 CLI 原生工具已产生的外部效果后，再用 `POST /events/{id}/retry` 手动重试。只有通过宿主连接器的写入有可核对的操作回执。
 
+## Chat 会话
+
+当 `GET /health` 中 `chat_sessions` 为真，以下只读接口可用。
+
+| 路径 | 返回值 |
+| --- | --- |
+| `GET /chat/sessions` | 全部项目中的会话，最近的在前 |
+| `GET /projects/{id}/chat/sessions` | 该项目的会话数组 |
+| `GET /projects/{id}/chat/sessions/{thread}` | 单条摘要，找不到时返回 404 |
+
+会话以 `project_id` 和 `thread_id` 共同标识。摘要包含标题、Chat 消息轮次 `turns`、`state`、最近会话事件时间 `updated_at`、恢复时选择的 `chat_agent`。最近一次管理 Agent 执行提供 `agent`、`model`、`effort`、`run_id` 和可选的原生 `session_id`。开发任务和 Bash 回执不会改写管理 Agent 的记录。
+
+打开会话读取原有 `GET /projects/{id}/threads/{thread}`。继续时向原 `POST /projects/{id}/chat` 传同一 `thread_id`、选定的 `agent` 和新消息的幂等键。打开和搜索不入队。已有 `chat` 线程自动纳入会话列表。
+
 ## Agent First Chat
 
 `GET /health` 返回 `chat` 能力。使用真实 CLI 入口的项目，向 `POST /projects/{id}/chat` 提交以下 JSON。

@@ -70,9 +70,11 @@ const (
 	projects
 	threads
 	chatView
+	dashboard
+	sessionList
 )
 
-// chatThread is the fixed project thread shown by the Agent Chat view.
+// chatThread remains the default thread for clients without session support.
 const chatThread = "chat"
 
 type location struct {
@@ -89,21 +91,23 @@ type document struct {
 	Content string
 }
 type snapshot struct {
-	status    core.Status
-	projects  []core.Status
-	model     string
-	agents    []core.AgentInfo
-	longWork  bool
-	chat      bool
-	images    bool
-	goal      string
-	thread    core.Thread
-	names     []string
-	questions []core.Question
-	timers    []core.Timer
-	docs      []core.Document
-	runs      []core.Run
-	works     []core.Work
+	sessions    []core.ChatSession
+	hasSessions bool
+	status      core.Status
+	projects    []core.Status
+	model       string
+	agents      []core.AgentInfo
+	longWork    bool
+	chat        bool
+	images      bool
+	goal        string
+	thread      core.Thread
+	names       []string
+	questions   []core.Question
+	timers      []core.Timer
+	docs        []core.Document
+	runs        []core.Run
+	works       []core.Work
 }
 
 // Fetch only the active screen. A failed read never replaces a good screen
@@ -114,11 +118,12 @@ func (c client) read(loc location) (snapshot, error) {
 	defer cancel()
 	var s snapshot
 	var health struct {
-		Model    string
-		Agents   []core.AgentInfo
-		LongWork *bool `json:"long_work"`
-		Images   bool
-		Chat     bool `json:"chat"`
+		ChatSessions bool `json:"chat_sessions"`
+		Model        string
+		Agents       []core.AgentInfo
+		LongWork     *bool `json:"long_work"`
+		Images       bool
+		Chat         bool `json:"chat"`
 	}
 	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
 		return s, err
@@ -126,11 +131,20 @@ func (c client) read(loc location) (snapshot, error) {
 	s.model = health.Model
 	s.agents = health.Agents
 	s.chat = health.Chat
+	s.hasSessions = health.ChatSessions
 	s.images = health.Images
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
 		return s, err
+	}
+	if s.hasSessions && (loc.page == dashboard || loc.page == sessionList) {
+		if err := c.do(ctx, "GET", "/chat/sessions", nil, &s.sessions); err != nil {
+			return s, err
+		}
+		if loc.project == "" && len(s.sessions) > 0 {
+			loc.project = s.sessions[0].ProjectID
+		}
 	}
 	for _, p := range s.projects {
 		if loc.project == "" || loc.project == p.ID {
@@ -159,7 +173,9 @@ func (c client) read(loc location) (snapshot, error) {
 			if !s.chat {
 				return s, nil
 			}
-			loc.thread = chatThread
+			if loc.thread == "" {
+				loc.thread = chatThread
+			}
 		}
 		if err = get("threads/"+url.PathEscape(loc.thread), &s.thread); err != nil {
 			return s, err
@@ -187,6 +203,11 @@ func (c client) read(loc location) (snapshot, error) {
 			}
 		}
 	case threads:
+		if s.hasSessions {
+			if err = get("chat/sessions", &s.sessions); err != nil {
+				return s, err
+			}
+		}
 		var entries []core.Entry
 		if err = get("events", &entries); err != nil {
 			return s, err
@@ -206,6 +227,9 @@ func (c client) read(loc location) (snapshot, error) {
 		}
 		add("main")
 		add(loc.thread)
+		for _, entry := range s.sessions {
+			add(entry.Thread)
+		}
 		for _, q := range s.questions {
 			add(q.Thread)
 		}

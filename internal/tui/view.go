@@ -23,7 +23,9 @@ var (
 const helpText = `导航
 
   1–6         对话、问题、跟进、文件、运行、长程任务
-  c           Agent Chat（固定 #chat 线程），Esc 返回原对话
+  0           回到仪表盘。仪表盘按 c 新对话，Enter 继续最近会话
+  h           历史会话，Tab 切换全部 / 当前项目，/ 搜索，空格详情，Enter 继续
+  c           打开 Chat，n 新对话，输入 /resume 或 /new，Esc 返回
   Tab / ← →   切换页面
   p / t       项目列表、线程列表
   n           在列表中新建项目、线程、跟进或长程任务
@@ -38,7 +40,7 @@ const helpText = `导航
   Ctrl+V      粘贴 PNG 截图，也可拖入本机图片路径
   Ctrl+X      移除最后一张待发送图片，Esc 放弃整条消息
   v           查看对话图片，n / p 翻页，Esc 返回
-  g           切换当前项目的 CLI；在 Chat 中只切换本项目的 Chat Agent
+  g           切换当前项目的 CLI；在 Chat 中只切换本会话的 Agent
   d           触发离线报价演示
   a           在对话中回答本线程的问题
   2           查看全部问题，选中后按 a 或 Enter 回答
@@ -67,6 +69,13 @@ func (m *model) layout(reset bool) {
 	w, h := max(32, m.width-4), max(6, m.height-6)
 	if m.form != nil {
 		m.form.WithWidth(w).WithHeight(h)
+		return
+	}
+	if m.title == "" && m.loc.page == dashboard {
+		return
+	}
+	if m.title == "" && m.loc.page == sessionList {
+		m.buildSessions(w, h)
 		return
 	}
 	if m.title == "" && m.loc.page != chat && m.loc.page != chatView {
@@ -149,13 +158,19 @@ func (m *model) body(w, h int) string {
 		}
 		return subtle.Render("正在连接…")
 	}
-	if len(m.data.projects) == 0 {
+	if len(m.data.projects) == 0 && m.loc.page != dashboard {
 		return "\n" + strong.Render("从一个项目开始") + "\n\n按 n 新建项目，填写名称和目标。"
+	}
+	if m.loc.page == dashboard {
+		return dashboardBody(m.data, m.data.sessions, w, h)
+	}
+	if m.loc.page == sessionList {
+		return m.historyBody(w, h)
 	}
 	if m.loc.page == chat || m.loc.page == chatView {
 		var title string
 		if m.loc.page == chatView {
-			title = violet.Render("# ") + strong.Render(chatThread) + subtle.Render("  Agent ") + gold.Render(m.chatAgentLabel())
+			title = violet.Render("# ") + strong.Render(one(m.loc.thread)) + subtle.Render("  Agent ") + gold.Render(m.chatAgentLabel())
 		} else {
 			title = violet.Render("# ") + strong.Render(m.loc.thread)
 		}
@@ -201,7 +216,7 @@ func (m *model) nav(w int) string {
 		key, label string
 		pg         page
 	}{
-		{"1", "对话", chat}, {"c", "Chat", chatView}, {"2", "问题", questions}, {"3", "跟进", timers},
+		{"0", "首页", dashboard}, {"c", "Chat", chatView}, {"h", "会话", sessionList}, {"1", "对话", chat}, {"2", "问题", questions}, {"3", "跟进", timers},
 		{"4", "文件", files}, {"5", "运行", runs}, {"6", "长程", work}, {"p", "项目", projects}, {"t", "线程", threads},
 	}
 	var items []string
@@ -211,10 +226,10 @@ func (m *model) nav(w int) string {
 			label += fmt.Sprintf(" %d", min(999, m.data.status.Waiting))
 		}
 		item := " " + tab.key + " " + label + " "
-		if w < 74 {
+		if w < 92 {
 			item = tab.key + label + " "
 		}
-		if w < 56 && tab.pg != m.loc.page {
+		if w < 66 && tab.pg != m.loc.page {
 			item = tab.key + " "
 		}
 		if tab.pg == m.loc.page {
@@ -252,6 +267,24 @@ func (m *model) hint() string {
 		return subtle.Render(m.api.base)
 	case len(m.data.projects) == 0:
 		return "n 新建项目"
+	case m.loc.page == dashboard:
+		if !m.data.chat {
+			return "1 对话   p 项目   n 新建项目"
+		}
+		for _, s := range m.data.sessions {
+			if s.ProjectID == m.loc.project {
+				return aqua.Render("Enter 继续最近会话") + "   " + subtle.Render("#"+one(s.Thread))
+			}
+		}
+		return aqua.Render("Enter 开始本项目的第一次对话")
+	case m.loc.page == sessionList:
+		if m.history.searching {
+			return m.history.filter.View()
+		}
+		if m.width < 54 {
+			return "Enter 继续  / 搜索  Esc 返回"
+		}
+		return aqua.Render("Enter 继续") + "  / 搜索  空格 详情  Tab 范围  c 新对话  Esc 返回"
 	case m.loc.page == chatView:
 		if !m.data.chat {
 			return gold.Render("› ") + "Agent Chat 未启用 · 后端 /health 需返回 chat: true"
@@ -267,7 +300,7 @@ func (m *model) hint() string {
 			prompt += "  g 选择"
 		}
 		if m.width >= 62 {
-			prompt += "   a 答复   Esc 返回"
+			prompt += "   h 会话   n 新建   a 答复   Esc 返回"
 		}
 		if m.width >= 82 {
 			if m.data.images {
@@ -332,6 +365,13 @@ func (m *model) View() tea.View {
 	}
 	brand := badge.Render(" Baton（接力） ")
 	title := strong.Render(one(m.data.status.Title))
+	if m.loc.page == dashboard {
+		title = strong.Render("工作台")
+	}
+	if m.loc.page == sessionList && !m.history.projectOnly {
+		title = strong.Render("会话浏览器")
+		modelName = ""
+	}
 	if m.loc.page == chatView {
 		modelName = "开发 · " + modelName
 	}
@@ -353,6 +393,13 @@ func (m *model) View() tea.View {
 		if w >= 80 {
 			foot += "   6 任务   4 文件"
 		}
+	}
+	if m.loc.page == dashboard {
+		foot = "2 待答   5 运行   6 长程   r 刷新"
+	}
+	if m.loc.page == sessionList {
+		foot = "↑↓ 选择   0 仪表盘"
+		help = "? 帮助   q 退出"
 	}
 	if m.composing {
 		foot = "Enter 发送   Esc 放弃"

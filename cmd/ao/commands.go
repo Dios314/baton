@@ -19,6 +19,9 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
 会话变量优先取 BATON_*，兼容 AO_*。context 和 question ask 默认使用当前项目、线程和运行。
 以下 PROJECT 是项目 ID。JSON 可写原文、-（标准输入）或 @文件。FILE 可用 -。
 
+  baton                                         进入项目仪表盘，c 新对话，h 历史会话
+  resume [PROJECT THREAD]                        在终端选择或直接恢复已有会话
+  sessions [PROJECT]                             列出会话及执行器（同 chat sessions）
   api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件
   health | agents                               查看健康状态或可用执行器
   context [PROJECT] [--thread NAME] [--run ID]   本轮输入或项目上下文
@@ -108,6 +111,12 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
       [--agent NAME] [--thread NAME] [--key KEY]
                                                 发送 Chat 消息（最多 4 张图，异步入队，默认 chat，key 自动生成）
   chat history [PROJECT] [--thread NAME]         查看 Chat 线程历史（默认 chat）
+  chat sessions [PROJECT]                        列出 Chat 会话（无参数优先当前项目，否则全局）
+  chat session [PROJECT] THREAD                  查看 Chat 会话摘要（core.ChatSession JSON）
+  chat resume [PROJECT] THREAD [--text TEXT | --file FILE | --image FILE | --image-id ID ...]
+      [--agent NAME] [--thread NAME] [--key KEY]
+                                                恢复会话，发送时沿用 chat_agent，以位置参数 THREAD 为准
+                                                无文本或图片时只查看该线程历史
   image upload PROJECT FILE                      上传 PNG/JPEG/GIF/WebP 图片（普通文件，最多 8 MiB）
   image list PROJECT                             列出项目图片
   image download PROJECT ID --out FILE           下载原图（独占创建，校验摘要，最多 8 MiB）
@@ -152,6 +161,9 @@ var routes = map[string]struct {
 }
 
 func (c *client) command(args []string) error {
+	if len(args) > 0 && args[0] == "sessions" {
+		args = append([]string{"chat"}, args...)
+	}
 	if len(args) >= 2 {
 		switch cmd := args[0] + " " + args[1]; cmd {
 		case "skill show":
@@ -165,6 +177,12 @@ func (c *client) command(args []string) error {
 			return c.chatSend(args[2:])
 		case "chat history":
 			return c.chatHistory(args[2:])
+		case "chat sessions":
+			return c.chatSessions(args[2:])
+		case "chat session":
+			return c.chatSession(args[2:])
+		case "chat resume":
+			return c.chatResume(args[2:])
 		case "image upload":
 			return c.imageUpload(args[2:])
 		case "image list":

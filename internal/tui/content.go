@@ -379,7 +379,7 @@ func chatUnsupported(w int) string {
 func chatEmpty(w int) string {
 	var lines = []string{
 		strong.Render("用 Chat 管理当前项目"), "",
-		"按 i 或 Enter 输入。可以先讨论需求，也可以直接派工。", "",
+		"输入需求开始对话。按 Esc 退出输入，按 h 查看会话。", "",
 		violet.Render("查进度"), "  现在有哪些任务在等我确认？", "",
 		violet.Render("派开发"), "  请派开发给库存模块补边界测试，交付 artifacts/stock_test.go。", "",
 		subtle.Render("用 g 选择对话 Agent。派出的任务仍按项目的开发配置执行。"),

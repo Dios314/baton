@@ -80,7 +80,9 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 
 ## Agent First Chat
 
-Baton 让 Agent 通过 HTTP API、CLI 和内置 Skill 管理开发。按 `c` 进入当前项目的 `#chat` 线程，按 `g` 为 Chat 选择 Agent，按 `i` 或 Enter 输入。普通讨论直接回复。明确要求执行时，管理 Agent 可以安排开发、调脚本或定时跟进。需要你决定时按 `a` 答复。
+运行 `baton` 打开仪表盘。按 `p` 选择项目，按 `c` 直接输入新消息，按 Enter 发送。首页按 Enter 继续当前项目最近的会话。按 `h` 浏览历史会话，`/` 搜索，Tab 切换全部项目或当前项目，空格查看底层执行信息。选中后按 Enter 恢复。命令行可用 `baton resume` 或 `baton resume PROJECT THREAD`。
+
+Baton 让 Agent 通过 HTTP API、CLI 和内置 Skill 管理开发。聊天时按 Esc 退出输入，按 `g` 为当前会话选择 Agent，按 `i` 或 Enter 再次输入。普通讨论直接回复。明确要求执行时，管理 Agent 可以安排开发、调脚本或定时跟进。需要你决定时按 `a` 答复。
 
 Chat 默认使用 [Glamour](https://github.com/charmbracelet/glamour) 排版 Markdown。标题、强调、列表、引用、表格和代码块都在终端内显示。将 Mermaid 放进标为 `mermaid` 的独立围栏代码块，[mermaid-ascii](https://github.com/AlexanderGrooff/mermaid-ascii) 会在本机绘制流程图、时序图和实体关系图。终端只支持这些图的部分语法。图太宽、太复杂或解析失败时显示源码。渲染不会改写消息，也不会执行代码或加载远程图片。任务和 Bash 回执保持原有格式。
 
@@ -98,14 +100,16 @@ baton work list report
 
 ## 终端操作
 
-构建后直接运行 `./bin/baton-tui`。可用 `-server http://主机地址:8787` 指向其他可信服务。终端只访问 HTTP API，按 `q` 退出不会中断服务。客户端每两秒刷新当前页面，断开后自动重连。后端单独管理项目数据，避免对同一个目录再次启动服务。
+构建后在交互终端直接运行 `./bin/baton`。可用 `baton --api http://主机地址:8787/cli/api` 指向可信后端，旧入口 `baton-tui -server http://主机地址:8787/cli` 仍可用。终端只访问 HTTP API，按 `q` 退出不会中断服务。客户端每两秒刷新当前页面，断开后自动重连。后端单独管理项目数据，避免对同一个目录再次启动服务。
 
 | 按键 | 操作 |
 |---|---|
 | `p`、`t` | 选择项目、线程。按 `n` 新建，按 Enter 进入。线程首次收到事件后持久化 |
 | `g` | 切换当前项目的 CLI。等待答复时也可切换，执行中禁止切换 |
 | `1`、`i` | 回到对话、输入消息，Enter 发送，Esc 取消 |
-| `c` | 进入项目内固定 `#chat` 线程的 Chat 视图。`g` 选择本 Chat Agent，`Enter`/`i` 输入，`Enter` 发送，`a` 答复，`Esc` 返回。旧“对话”和原有快捷键仍保留 |
+| `0` | 返回仪表盘，Enter 恢复本项目最近会话 |
+| `c` | 从仪表盘进入新 Chat。Chat 内按 `n` 新建，`g` 选择 Agent，`Enter`/`i` 输入，Enter 发送，`a` 答复，Esc 返回 |
+| `h` | 历史会话。输入时可用 `/resume` 或 `/new`。空输入框也可以按 Ctrl+R |
 | `Ctrl+O` / `Ctrl+V` | Chat 中选择本机图片 / 读取剪贴板 PNG，`Ctrl+X` 移除最后一张 |
 | `v` | 在 Chat 查看大图，`n` / `p` 翻页，Esc 或 `q` 返回 |
 | `m` | 在 Chat 中切换 Markdown 和 Mermaid 预览与原文。输入时照常键入字母 |

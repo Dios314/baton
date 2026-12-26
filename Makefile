@@ -31,7 +31,7 @@ cli-e2e: server client
 	python3 tests/chat_e2e.py
 	python3 tests/runtime_e2e.py
 
-tui-e2e: terminal
+tui-e2e: client terminal
 	ALWAYSON_TUI_TEST=1 go test -count=1 -run '^TestTerminal$$' -v ./internal/tui
 
 recovery-e2e: server

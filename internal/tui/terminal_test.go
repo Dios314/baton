@@ -36,8 +36,9 @@ func TestTerminal(t *testing.T) {
 		}
 		return string(out)
 	}
+	terminalBinary := "../../bin/baton-tui"
 	launch := func(api string, args ...string) {
-		cmd := []string{"new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "BATON_API=" + api, "../../bin/baton-tui"}
+		cmd := []string{"new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "BATON_API=" + api, terminalBinary}
 		run(append(cmd, args...)...)
 	}
 	launch(server.URL+"/wrong/api", "-server", server.URL)
@@ -155,6 +156,7 @@ func TestTerminal(t *testing.T) {
 	local := httptest.NewServer(http.StripPrefix("/cli", cli.Handler("")))
 	defer local.Close()
 	socket = t.TempDir() + "/tmux"
+	terminalBinary = "../../bin/baton"
 	launch(local.URL + "/cli/api/")
 	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
 	wait("从一个项目开始")
@@ -162,6 +164,9 @@ func TestTerminal(t *testing.T) {
 	wait("项目名称")
 	press("真实入口", "Enter")
 	press("测试项目", "Enter")
+	wait("项目已创建")
+	wait("仪表盘")
+	press("1")
 	wait("按 i")
 	// The fake returns a Claude result, so Codex must reject it. Switch
 	// provider before retrying the same event, without submitting a new one.
@@ -182,6 +187,32 @@ func TestTerminal(t *testing.T) {
 	wait("已请求重试")
 	press("1")
 	wait("native reply")
+	press("0")
+	wait("仪表盘")
+	press("c")
+	wait("用 Chat 管理当前项目")
+	press("session-proof", "Enter")
+	wait("native reply")
+	press("h")
+	wait("历史会话")
+	wait("session-proof")
+	wait("claude")
+	closeClient()
+	socket = t.TempDir() + "/tmux"
+	launch(local.URL+"/cli/api", "resume")
+	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
+	wait("session-proof")
+	press("Enter")
+	wait("native reply")
+	wait("session-proof")
+	press("n")
+	wait("用 Chat 管理当前项目")
+	if strings.Contains(run("capture-pane", "-p"), "session-proof") {
+		t.Fatal("new chat retained history")
+	}
+	press("/resume", "Enter")
+	wait("历史会话")
+	wait("session-proof")
 	closeClient()
 
 	// Use a recorded chat payload and the compiled TUI to exercise the
@@ -190,8 +221,11 @@ func TestTerminal(t *testing.T) {
 	chatServer := chatTestServer(t, &chatCapture{}, true, map[string]string{"main": "主线程", "chat": markdown}, nil, false)
 	defer chatServer.Close()
 	socket = t.TempDir() + "/tmux"
+	terminalBinary = "../../bin/baton-tui"
 	launch(chatServer.URL + "/api")
 	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
+	wait("仪表盘")
+	press("1")
 	wait("主线程")
 	press("c")
 	wait("►")

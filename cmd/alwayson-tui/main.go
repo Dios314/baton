@@ -39,7 +39,7 @@ func main() {
 		os.Exit(2)
 	}
 	tui.ConfigureImageProtocol()
- if _, err := tea.NewProgram(tui.New(server)).Run(); err != nil {
+	if _, err := tea.NewProgram(tui.NewDashboard(server)).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
