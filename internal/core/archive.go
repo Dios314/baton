@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -241,6 +242,11 @@ func Import(root string, b []byte) (*Store, error) {
 		for _, r := range snap.Records {
 			switch r.Kind {
 			case "event", "question", "timer", "meta", "message", "operation", "run", "work":
+			case "script", "script_version":
+				var d Script
+				if json.Unmarshal(r.Data, &d) != nil || !d.valid() || r.Kind == "script" && d.ID != r.ID || r.Kind == "script_version" && versionKey(d) != r.ID {
+					return invalid("script record")
+				}
 			case "version", "doc", "draft":
 				var d Document
 				if json.Unmarshal(r.Data, &d) != nil || !ValidPath(d.Path) || d.Revision > snap.Revision || d.Revision < 1 || r.Kind == "doc" && r.ID != d.Path {
@@ -273,6 +279,26 @@ func Import(root string, b []byte) (*Store, error) {
 		c, err := control(tx)
 		if err != nil {
 			return invalid("missing control record")
+		}
+		scripts, err := list[Script](tx, "script", "")
+		if err != nil {
+			return err
+		}
+		for _, d := range scripts {
+			v, err := get[Script](tx, "script_version", versionKey(d))
+			if errors.Is(err, ErrMissing) {
+				if err = put(tx, "script_version", versionKey(d), d); err != nil {
+					return err
+				}
+			} else if err != nil || v != d {
+				return invalid("script version mismatch")
+			}
+		}
+		var dangling bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records s WHERE s.kind='script_version'
+			AND s.data->>'sha256' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records v WHERE v.kind='version'
+			AND v.data->>'path'=s.data->>'path' AND v.data->>'sha256'=s.data->>'sha256'))`).Scan(&dangling); err != nil || dangling {
+			return invalid("missing script material")
 		}
 		var p Project
 		if json.Unmarshal(files["project.json"], &p) != nil || fingerprint(c.Project) != fingerprint(p) || c.Format != 1 || c.ID != snap.ID || c.Revision != snap.Revision || c.Owner != "" || c.Mode != "privileged" {

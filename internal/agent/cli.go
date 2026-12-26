@@ -23,9 +23,11 @@ var providers = []string{"codex", "claude", "qodercli", "codebuddy", "agy"}
 // Host is immutable after construction. Only trusted process configuration
 // determines which binaries to execute, never a project archive or HTTP input.
 type Host struct {
-	primary  string
-	timeout  time.Duration
-	programs map[string]program
+	bash        string
+	primary     string
+	timeout     time.Duration
+	programs    map[string]program
+	codexEffort string
 }
 type program struct{ path, model string }
 
@@ -34,6 +36,15 @@ func NewHost(primary string, timeout time.Duration) (*Host, error) {
 		return nil, errors.New("session timeout must be between 1s and 24h")
 	}
 	h := &Host{primary: primary, timeout: timeout, programs: map[string]program{}}
+	if bash, err := exec.LookPath("bash"); err == nil && filepath.IsAbs(bash) {
+		h.bash = bash
+	}
+	h.codexEffort = os.Getenv("ALWAYSON_CODEX_EFFORT")
+	switch h.codexEffort {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
+	default:
+		return nil, errors.New("invalid ALWAYSON_CODEX_EFFORT")
+	}
 	for _, name := range providers {
 		prefix := "ALWAYSON_" + strings.ToUpper(name)
 		path := os.Getenv(prefix + "_BIN")
@@ -58,7 +69,11 @@ func (h *Host) Agents() []core.AgentInfo {
 	var out []core.AgentInfo
 	for _, name := range providers {
 		p := h.programs[name]
-		out = append(out, core.AgentInfo{Name: name, Available: p.path != "", Model: p.model})
+		info := core.AgentInfo{Name: name, Available: p.path != "", Model: p.model}
+		if name == "codex" {
+			info.Effort = h.codexEffort
+		}
+		out = append(out, info)
 	}
 	return out
 }
@@ -125,6 +140,9 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Output, error) {
+	if in.Script != nil && in.Script.Phase == core.ExecuteScript {
+		return h.executeBash(ctx, in, t)
+	}
 	name := in.Agent
 	if name == "" {
 		name = h.primary
@@ -141,22 +159,21 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if err = prepare(dir, in, t); err != nil {
 		return core.Output{}, err
 	}
-	args, input := arguments(name, p.model, bootstrap, h.timeout)
+	prompt := bootstrap
+	if in.Script != nil {
+		prompt += scriptPrompt
+	}
+	args, input := arguments(name, p.model, prompt, h.timeout)
+	if name == "codex" && h.codexEffort != "" {
+		args = append(args[:len(args)-1], "--effort", h.codexEffort, "-")
+	}
 	cmd := exec.CommandContext(ctx, p.path, args...)
 	cmd.Dir = dir
 	cmd.Env = childEnv(dir)
 	cmd.Stdin = input
 	stdout, stderr := &boundedBuffer{max: 16 << 20}, &boundedBuffer{max: 64 << 10}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = 2 * time.Second
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	supervise(cmd)
 	if err = t.BeginExternal(); err != nil {
 		return core.Output{}, err
 	}
@@ -181,6 +198,12 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if err != nil {
 		return meta, fmt.Errorf("%s: %w", name, err)
 	}
+	if in.Script != nil && out.Outcome != "ask" {
+		if err = h.verifyCandidate(ctx, in.Script, t); err != nil {
+			return meta, fmt.Errorf("%w: %v", core.ErrInvalidResult, err)
+		}
+		out = core.Output{Outcome: "silent"}
+	}
 	out.Tokens, out.Session, out.Model, out.UsageReported = meta.Tokens, meta.Session, meta.Model, meta.UsageReported
 	return out, nil
 }
@@ -204,4 +227,16 @@ func diagnostic(s string) string {
 		}
 	}
 	return "CLI execution failed"
+}
+
+func supervise(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
 }

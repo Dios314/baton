@@ -3,6 +3,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -146,6 +147,14 @@ type reader interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
+// Preserve arbitrary JSON numbers (for example 64-bit IDs) through event
+// deduplication, cold reads and delivery to the script's standard input.
+func decodeRecord(data []byte, dst any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(dst)
+}
+
 func get[T any](q reader, kind, id string) (v T, err error) {
 	var raw []byte
 	err = q.QueryRow("SELECT data FROM records WHERE kind=? AND id=?", kind, id).Scan(&raw)
@@ -153,7 +162,7 @@ func get[T any](q reader, kind, id string) (v T, err error) {
 		err = ErrMissing
 	}
 	if err == nil {
-		err = json.Unmarshal(raw, &v)
+		err = decodeRecord(raw, &v)
 	}
 	return
 }
@@ -172,7 +181,7 @@ func list[T any](q reader, kind, tail string, args ...any) ([]T, error) {
 		if err = rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal(raw, &v); err != nil {
+		if err = decodeRecord(raw, &v); err != nil {
 			return nil, err
 		}
 		result = append(result, v)

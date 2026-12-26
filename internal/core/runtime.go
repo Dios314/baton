@@ -13,11 +13,17 @@ import (
 const Lease = 2 * time.Minute
 
 type Run struct {
+	ScriptID      string `json:"script_id,omitempty"`
+	ScriptVersion int64  `json:"script_version,omitempty"`
+	ScriptSHA     string `json:"script_sha256,omitempty"`
+	Phase         string `json:"phase,omitempty"`
+	ShellResult
 	ID            string     `json:"run_id"`
 	ProjectID     string     `json:"project_id"`
 	Thread        string     `json:"thread_id"`
 	EventID       string     `json:"event_id"`
 	Model         string     `json:"model"`
+	Effort        string     `json:"effort,omitempty"`
 	Agent         string     `json:"agent,omitempty"`
 	Session       string     `json:"session_id,omitempty"`
 	UsageReported bool       `json:"usage_reported,omitempty"`
@@ -43,6 +49,7 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	Script   *ScriptTurn       `json:"script,omitempty"`
 	Recovery *Recovery         `json:"recovery,omitempty"`
 	Agent    string            `json:"agent,omitempty"`
 	Work     *Work             `json:"work,omitempty"`
@@ -54,6 +61,7 @@ type Turn struct {
 	Context  map[string]string `json:"context"`
 }
 type Output struct {
+	ShellResult
 	Session       string
 	Model         string
 	UsageReported bool
@@ -69,6 +77,9 @@ type Agent interface {
 }
 
 func (r *Run) observe(out Output) {
+	if out.ExitCode != nil || out.Stdout != "" || out.Stderr != "" {
+		r.ShellResult = out.ShellResult
+	}
 	if out.Model != "" {
 		r.Model = out.Model
 	}
@@ -86,6 +97,7 @@ type AgentInfo struct {
 	Name      string `json:"name"`
 	Available bool   `json:"available"`
 	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
 }
 type AgentHost interface {
 	Agent
@@ -263,6 +275,9 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	e.Ready = 0
 	if run.External {
 		run.Error = "CLI interrupted; verify native side effects before retry"
+		if run.Phase == ExecuteScript {
+			run.Error = "Bash interrupted; verify side effects before retry"
+		}
 		err = quarantine(tx, e, run.Error)
 	} else {
 		err = put(tx, "event", e.ID, e)
@@ -369,7 +384,14 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 		if err = advanceClock(tx, c, now); err != nil {
 			return err
 		}
-		entries, err := list[Entry](tx, "event", "AND data->>'state'='pending' AND data->>'ready_ms'<=? AND (? OR data->>'work_id' IS NULL) ORDER BY (data->>'type'='work.continue'), seq LIMIT 64", now.UnixMilli(), s.workEnabled.Load())
+		// While development is waiting for a human, keep other invocations of
+		// that same script queued without spawning duplicate developer sessions.
+		entries, err := list[Entry](tx, "event", `AND data->>'state'='pending' AND data->>'ready_ms'<=?
+			AND (? OR data->>'work_id' IS NULL)
+			AND (data->>'script_id' IS NULL OR data->>'script_id' NOT IN (
+				SELECT data->>'script_id' FROM records WHERE kind='event'
+				AND data->>'state'='waiting_human' AND data->>'script_id' IS NOT NULL))
+			ORDER BY (data->>'type'='work.continue'), seq LIMIT 64`, now.UnixMilli(), s.workEnabled.Load())
 		if err != nil {
 			return err
 		}
@@ -409,24 +431,38 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 					continue
 				}
 			}
+			if c.Agent != "" {
+				provider = c.Agent
+			}
+			model, effort := provider, ""
+			for _, choice := range choices {
+				if choice.Name == provider {
+					effort = choice.Effort
+					if choice.Model != "" {
+						model = choice.Model
+					}
+					break
+				}
+			}
+			next := Run{ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: model, Effort: effort, Revision: c.Revision, At: now, State: "running"}
+			if e.ScriptID != "" {
+				if err = planScript(tx, e, &next); err != nil {
+					if err = quarantine(tx, e, err.Error()); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			c.Epoch++
 			c.Owner = ID("run")
 			c.Until = now.Add(lease).UnixMilli()
 			e.State = "claimed"
+			e.LastRun = c.Owner
 			e.Attempts++
 			p = c.Project
 			entry = e
-			if c.Agent != "" {
-				provider = c.Agent
-			}
-			model := provider
-			for _, choice := range choices {
-				if choice.Name == provider && choice.Model != "" {
-					model = choice.Model
-					break
-				}
-			}
-			run = Run{ID: c.Owner, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: model, Epoch: c.Epoch, Revision: c.Revision, At: now, State: "running"}
+			run = next
+			run.ID, run.Epoch = c.Owner, c.Epoch
 			if err = put(tx, "run", run.ID, run); err != nil {
 				return err
 			}
@@ -527,8 +563,16 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		e.State = "consumed"
 		e.Error = ""
 		e.DraftRun = ""
+		if e.ScriptID != "" {
+			if err = finishScript(tx, &run, t.docs, &e, question); err != nil {
+				return err
+			}
+		}
 		run.State = "completed"
 		run.Outcome = out.Outcome
+		if run.Phase == RepairScript && e.State == "failed" {
+			run.Outcome = "repaired_waiting_retry"
+		}
 		run.End = &now
 		c.Owner = ""
 		c.Until = 0
@@ -560,7 +604,7 @@ func (s *Store) fail(t *Tools, e Entry, cause error) error {
 			if err != nil || previous.State != "interrupted" || previous.Epoch != run.Epoch {
 				return err
 			}
-			previous.observe(Output{Model: run.Model, Session: run.Session, Tokens: run.Tokens, UsageReported: run.UsageReported})
+			previous.observe(Output{Model: run.Model, Session: run.Session, Tokens: run.Tokens, UsageReported: run.UsageReported, ShellResult: run.ShellResult})
 			return put(tx, "run", run.ID, previous)
 		}
 		now := s.clock()
@@ -572,14 +616,21 @@ func (s *Store) fail(t *Tools, e Entry, cause error) error {
 		e.Ready = now.Add(backoff(e.Attempts)).UnixMilli()
 		c.Owner = ""
 		c.Until = 0
-		if run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
+		repairing := false
+		if errors.Is(cause, ErrScriptExit) && c.Revision == run.Revision {
+			repairing, err = scheduleRepair(tx, e, run, now)
+			if err != nil {
+				return err
+			}
+		}
+		if !repairing && (run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) || e.ScriptID != "") {
 			if run.External && errors.Is(cause, ErrInvalidResult) && len(t.docs) > 0 {
 				if err := saveDrafts(tx, &run, &e, t.docs); err != nil {
 					return err
 				}
 			}
 			err = quarantine(tx, e, run.Error)
-		} else {
+		} else if !repairing {
 			err = put(tx, "event", e.ID, e)
 		}
 		if err != nil {
@@ -612,6 +663,16 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	turn.Agent = run.Agent
 	if !external && run.Agent != agent.Name() {
 		err = ErrUnavailable
+	}
+	if err == nil && e.ScriptID != "" {
+		if sh, ok := agent.(ScriptHost); !ok || !sh.BashAvailable() {
+			err = ErrUnavailable
+		} else {
+			turn.Script, err = s.scriptTurn(e, run)
+			if err == nil && run.Phase == ExecuteScript {
+				limit = min(limit, time.Duration(turn.Script.Timeout)*time.Second)
+			}
+		}
 	}
 	if err == nil && e.WorkID != "" {
 		var w Work

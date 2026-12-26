@@ -9,6 +9,7 @@ import (
 )
 
 type Schedule struct {
+	ScriptID    string    `json:"script_id,omitempty"`
 	Key         string    `json:"key"`
 	Due         time.Time `json:"due_at"`
 	Instruction string    `json:"instruction"`
@@ -31,6 +32,14 @@ type Trigger struct {
 }
 
 func setTimer(tx *sql.Tx, thread string, sch Schedule, now time.Time) (Timer, error) {
+	if sch.ScriptID != "" {
+		if _, err := activeScript(tx, sch.ScriptID); err != nil {
+			return Timer{}, err
+		}
+		if sch.Instruction == "" {
+			sch.Instruction = sch.ScriptID
+		}
+	}
 	if !identifier.MatchString(thread) || !identifier.MatchString(sch.Key) || strings.TrimSpace(sch.Instruction) == "" ||
 		sch.Every < 0 || sch.Every > 31536000 || (sch.Every > 0 && sch.Every < 60) {
 		return Timer{}, invalid("invalid timer, minimum interval is 60 seconds")
@@ -54,7 +63,7 @@ func setTimer(tx *sql.Tx, thread string, sch Schedule, now time.Time) (Timer, er
 		if t.Thread != thread {
 			return t, ErrConflict
 		}
-		if t.State == "armed" && t.Instruction == sch.Instruction && t.Every == sch.Every && t.Daily == sch.Daily && t.CancelOn == sch.CancelOn && t.Due.Equal(sch.Due) {
+		if t.State == "armed" && t.ScriptID == sch.ScriptID && t.Instruction == sch.Instruction && t.Every == sch.Every && t.Daily == sch.Daily && t.CancelOn == sch.CancelOn && t.Due.Equal(sch.Due) {
 			return t, nil
 		}
 		if sch.Version != t.Version {
@@ -142,7 +151,7 @@ func fire(tx *sql.Tx, c Control, now time.Time) error {
 	}
 	for _, t := range timers {
 		trig := Trigger{t.ID, t.Version, t.Instruction}
-		_, err = enqueue(tx, Event{Thread: t.Thread, ProjectID: c.ID, Type: "timer.due", Source: "scheduler", Key: timerKey(t.ID, t.Version, t.Due), Payload: payload(trig), At: t.Due}, now)
+		_, err = enqueue(tx, Event{ScriptID: t.ScriptID, Thread: t.Thread, ProjectID: c.ID, Type: "timer.due", Source: "scheduler", Key: timerKey(t.ID, t.Version, t.Due), Payload: payload(trig), At: t.Due}, now)
 		if err != nil {
 			return err
 		}

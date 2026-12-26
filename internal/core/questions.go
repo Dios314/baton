@@ -51,17 +51,19 @@ type Receipt struct {
 	ID string `json:"answer_id"`
 }
 type Question struct {
-	WorkID   string           `json:"work_id,omitempty"`
-	ID       string           `json:"question_id"`
-	Thread   string           `json:"thread_id"`
-	Rev      int              `json:"question_rev"`
-	Request  Ask              `json:"request"`
-	State    string           `json:"state"`
-	Asked    time.Time        `json:"asked_at"`
-	Refs     map[string]int64 `json:"refs"`
-	Reply    *Receipt         `json:"reply,omitempty"`
-	Reason   string           `json:"reason,omitempty"`
-	Reminded bool             `json:"reminded,omitempty"`
+	ScriptEvent   string           `json:"script_event_id,omitempty"`
+	ScriptVersion int64            `json:"script_version,omitempty"`
+	WorkID        string           `json:"work_id,omitempty"`
+	ID            string           `json:"question_id"`
+	Thread        string           `json:"thread_id"`
+	Rev           int              `json:"question_rev"`
+	Request       Ask              `json:"request"`
+	State         string           `json:"state"`
+	Asked         time.Time        `json:"asked_at"`
+	Refs          map[string]int64 `json:"refs"`
+	Reply         *Receipt         `json:"reply,omitempty"`
+	Reason        string           `json:"reason,omitempty"`
+	Reminded      bool             `json:"reminded,omitempty"`
 }
 
 func (a Ask) Validate() error {
@@ -285,6 +287,11 @@ func (s *Store) Answer(id string, a Answer) (reply Receipt, err error) {
 			return e
 		}
 		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
+		if e == nil && q.ScriptEvent != "" {
+			// saveQuestion already woke the script's original event.
+			entry.State = "consumed"
+			return put(tx, "event", entry.ID, entry)
+		}
 		if e == nil && q.WorkID != "" {
 			entry.WorkID = q.WorkID
 			return put(tx, "event", entry.ID, entry)

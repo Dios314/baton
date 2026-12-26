@@ -15,6 +15,10 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]{1,64}$"
     },
+    "script_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$"
+    },
     "source": {
       "type": "string",
       "minLength": 1
@@ -48,6 +52,10 @@
   ],
   "additionalProperties": false,
   "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "script.run" } } },
+      "then": { "required": ["script_id"] }
+    },
     {
       "if": {
         "properties": {
@@ -145,6 +153,9 @@
               "timer_id": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+              },
+              "instruction": {
+                "type": "string"
               },
               "version": {
                 "type": "integer",

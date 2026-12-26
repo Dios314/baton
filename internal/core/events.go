@@ -10,6 +10,7 @@ import (
 )
 
 type Event struct {
+	ScriptID  string         `json:"script_id,omitempty"`
 	ID        string         `json:"event_id"`
 	ProjectID string         `json:"project_id"`
 	Thread    string         `json:"thread_id"`
@@ -20,8 +21,12 @@ type Event struct {
 	Payload   map[string]any `json:"payload"`
 }
 type Entry struct {
-	WorkID   string `json:"work_id,omitempty"`
-	DraftRun string `json:"draft_run_id,omitempty"`
+	LastRun        string `json:"last_run_id,omitempty"`
+	RepairRun      string `json:"repair_run_id,omitempty"`
+	Repaired       bool   `json:"repaired,omitempty"`
+	ScriptQuestion string `json:"script_question_id,omitempty"`
+	WorkID         string `json:"work_id,omitempty"`
+	DraftRun       string `json:"draft_run_id,omitempty"`
 	Event
 	State    string `json:"state"`
 	Attempts int    `json:"attempts"`
@@ -39,10 +44,18 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	}
 	if len(prior) > 0 {
 		a := prior[0]
-		if a.Type != e.Type || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
+		if a.ScriptID != e.ScriptID || a.Type != e.Type || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
 			return Entry{}, ErrConflict
 		}
 		return a, nil
+	}
+	if e.Type == "script.run" && e.ScriptID == "" {
+		return Entry{}, invalid("missing script_id")
+	}
+	if e.ScriptID != "" && e.Type != "timer.due" {
+		if _, err := activeScript(tx, e.ScriptID); err != nil {
+			return Entry{}, err
+		}
 	}
 	if e.ID == "" {
 		e.ID = ID("ev")
@@ -138,6 +151,32 @@ func (s *Store) Retry(id string) error {
 				return ErrConflict
 			}
 		}
+		if e.ScriptID != "" {
+			d, err := activeScript(tx, e.ScriptID)
+			if err != nil {
+				return err
+			}
+			if e.LastRun != "" {
+				prior, err := get[Run](tx, "run", e.LastRun)
+				if err != nil {
+					return err
+				}
+				if d.Version != prior.ScriptVersion {
+					e.RepairRun = ""
+					e.DraftRun = ""
+					e.ScriptQuestion = ""
+				}
+			}
+			if e.ScriptQuestion != "" {
+				q, err := get[Question](tx, "question", e.ScriptQuestion)
+				if err != nil {
+					return err
+				}
+				if q.State != "answered" {
+					e.ScriptQuestion = ""
+				}
+			}
+		}
 		e.State = "pending"
 		e.Attempts = 0
 		e.Error = ""
@@ -195,6 +234,7 @@ func payload(v any) map[string]any {
 func (s *Store) Events() ([]Entry, error) {
 	return list[Entry](s.db, "event", "ORDER BY seq DESC LIMIT 100")
 }
+func (s *Store) Event(id string) (Entry, error) { return get[Entry](s.db, "event", id) }
 
 type Status struct {
 	Control

@@ -161,7 +161,14 @@ func (p proposal) output(in core.Turn) (core.Output, error) {
 				item.Type = "single"
 				item.Options = append(item.Options, core.Option{ID: fmt.Sprintf("choice-%d", i+1), Label: label})
 			}
-			req = &core.Ask{Key: in.Event.ID, Context: p.Question, Items: []core.Item{item}, Resume: core.Resume{Work: "work/ask-" + hash(in.Event.ID)[:24] + ".json", Step: "continue"}}
+			key := in.Event.ID
+			if in.Script != nil {
+				key += fmt.Sprintf("/%s/v%d", in.Script.Phase, in.Script.Version)
+				if in.Script.Answer != nil {
+					key += "/" + in.Script.Answer.ID
+				}
+			}
+			req = &core.Ask{Key: key, Context: p.Question, Items: []core.Item{item}, Resume: core.Resume{Work: "work/ask-" + hash(key)[:24] + ".json", Step: "continue"}}
 		}
 		if err := req.Validate(); err != nil {
 			return out, err
@@ -254,6 +261,10 @@ func collect(ctx context.Context, dir string, in core.Turn, t *core.Tools, text 
 			return out, fmt.Errorf("cannot delete materials or change protected file %q", name)
 		}
 	}
+	// A shell's stdout and control files are data. They are never actions.
+	if in.Script != nil && in.Script.Phase == core.ExecuteScript {
+		return core.Output{Outcome: "silent"}, nil
+	}
 	// Only a fully validated set of materials can become a draft. No
 	// proposal action is executed until the entire control input is valid.
 	p, err := readProposal(root, text)
@@ -262,6 +273,9 @@ func collect(ctx context.Context, dir string, in core.Turn, t *core.Tools, text 
 	}
 	if err != nil {
 		return core.Output{}, fmt.Errorf("%w: %v", core.ErrInvalidResult, err)
+	}
+	if in.Script != nil && (len(p.Operations)+len(p.Timers)+len(p.Cancel) > 0) {
+		return core.Output{}, fmt.Errorf("%w: script development cannot schedule tools", core.ErrInvalidResult)
 	}
 	for _, sch := range p.Timers {
 		if err = t.Follow(sch); err != nil {

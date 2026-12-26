@@ -32,7 +32,8 @@ func one(s string) string      { return strings.Join(strings.Fields(clean(s)), "
 func stamp(t time.Time) string { return t.Local().Format("01/02 15:04") }
 func state(s string) string {
 	names := map[string]string{
-		"active": "运行中", "paused": "已暂停", "frozen": "已冻结", "open": "待回答", "answered": "已回答", "dismissed": "已关闭",
+		"repaired_waiting_retry": "已修复，待重试",
+		"active":                 "运行中", "paused": "已暂停", "frozen": "已冻结", "open": "待回答", "answered": "已回答", "dismissed": "已关闭",
 		"expired": "已过期", "superseded": "已失效", "armed": "待触发", "fired": "已触发", "cancelled": "已取消",
 		"completed": "已完成", "failed": "失败", "interrupted": "已中断", "running": "执行中", "ask": "提问", "send": "回复", "silent": "静默",
 		"ready": "待执行", "waiting_human": "等你回答", "budget_exhausted": "达到上限", "stalled": "无进展", "blocked": "阻塞",

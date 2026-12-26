@@ -16,6 +16,9 @@
 | 常驻调度 | `TestServeIndependentSchedulingAndDelivery`、`TestOutboxRechecksExpirationAndRequiresReceipt` | 挂起推理时入队定时事件、提醒与过期。挂起投递时继续处理事件。投递前再查有效期，空回执进入未知状态 |
 | 外部写入恢复 | `TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry`、`TestUnconfirmedToolBlocksOnlyItsEvent` | 模拟回执落盘前中断。自动与手动重试均被拦截，核对后恢复原任务，其他线程照常处理 |
 | CLI 接入 | `TestFiveCLIs`、`TestCLIStopsOnBadResult` | 五种命令参数、输入材料、临时环境、输出解析、会话元数据、异常退出及非法文件拒绝 |
+| 命令行 | `go test ./cmd/ao`、`make cli-e2e` | 客户端各命令及 HTTP 直通，验证连接中断不重发、失败退出码、二进制管道。编译两端程序，使用真实 Bash 和模拟 Codex，检查首次开发、重复键、故障修复、版本查询、定时器和快照迁移 |
+| 脚本交接 | `TestScriptQuestionColdHandoffAndTimer`、`TestScriptWaitingAndDisable`、`TestScriptAnswerMustMatchCurrentInputs` | 人工提问、重启答复、拒绝用过期答复执行新版本、同脚本排队、独立脚本运行、停用、取消定时器、迁移后按原版本执行 |
+| 脚本失败 | `TestScriptRepairLimitAndManualReplay`、`TestBashValidationAndFencing`、`TestScriptPauseDoesNotReplay` | 已知非零退出、限次修复、自测不通过、人工核实重试、脚本变更、输出截断、隔离演示入口，验证超时和暂停不自动重放 |
 | CLI 恢复 | `TestInterruptedExternalRunRequiresExplicitRetry`、`TestMissingAndTimedOutCLI`、`TestPauseCancelsAndFencesCLI` | 崩溃重开、程序缺失、超时、暂停、执行中禁止切换、人工重试 |
 | 失败回执 | `TestFailedCLIReceipts`、`TestIncompleteOrFailedStreamCannotCommit` | 五种 CLI 的模拟错误、截断 JSONL 或数组、结构化错误、零用量与缺失用量、迟到的成功事件 |
 | 检查点 | `TestControlFileValidation`、`TestPlainCheckpointsRequireEvidence` | 非法字段、类型、尾部内容、多个控制文件，纯文本申请完成时交付不合格须继续 |

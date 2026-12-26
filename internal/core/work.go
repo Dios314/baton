@@ -86,6 +86,24 @@ func queueWork(tx *sql.Tx, project string, w Work, now time.Time) error {
 }
 
 func eligible(tx *sql.Tx, e Entry) (bool, error) {
+	// An answer can sit in the queue while a paused project is edited.
+	// Check its references again before resuming the original script event.
+	if e.ScriptQuestion != "" {
+		q, err := get[Question](tx, "question", e.ScriptQuestion)
+		if err != nil {
+			return false, err
+		}
+		d, err := get[Script](tx, "script", e.ScriptID)
+		if err != nil {
+			return false, err
+		}
+		if q.ScriptEvent != e.ID || q.State != "answered" || q.ScriptVersion != d.Version {
+			return false, nil
+		}
+		if ok, err := q.validRefs(tx); !ok || err != nil {
+			return false, err
+		}
+	}
 	if e.WorkID != "" {
 		w, err := get[Work](tx, "work", e.WorkID)
 		if err != nil {
@@ -155,6 +173,21 @@ func (s *Store) CancelWork(id string) error {
 	return err
 }
 func saveQuestion(tx *sql.Tx, q Question) error {
+	if q.ScriptEvent != "" && q.State != "open" {
+		e, err := get[Entry](tx, "event", q.ScriptEvent)
+		if err != nil {
+			return err
+		}
+		if e.State == "waiting_human" && e.ScriptQuestion == q.ID {
+			e.State, e.Error = "failed", "script question "+q.State
+			if q.State == "answered" {
+				e.State, e.Error, e.Ready = "pending", "", 0
+			}
+			if err = put(tx, "event", e.ID, e); err != nil {
+				return err
+			}
+		}
+	}
 	if q.WorkID != "" && q.State != "open" {
 		w, err := get[Work](tx, "work", q.WorkID)
 		if err != nil {

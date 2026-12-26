@@ -324,7 +324,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.loc.page == runs && len(m.keys) > 0 {
 			i := m.grid.Cursor()
 			run := m.data.runs[i]
-			if run.State != "failed" && run.State != "interrupted" {
+			if run.State != "failed" && run.State != "interrupted" && run.Outcome != "repaired_waiting_retry" {
 				return m, nil
 			}
 			for _, newer := range m.data.runs[:i] {
@@ -452,6 +452,24 @@ func (m *model) choose(key string) tea.Cmd {
 		}
 		if run.Session != "" {
 			details += "\n会话  " + run.Session
+		}
+		if run.Effort != "" {
+			details += "\n推理强度  " + run.Effort
+		}
+		if run.ScriptID != "" {
+			details += fmt.Sprintf("\n脚本  %s v%d  %s", run.ScriptID, run.ScriptVersion, run.Phase)
+			if run.ExitCode != nil {
+				details += fmt.Sprintf("\n退出码  %d", *run.ExitCode)
+			}
+			if run.Truncated {
+				details += "\n输出已截断"
+			}
+			if run.Stdout != "" {
+				details += "\n标准输出\n" + clean(run.Stdout)
+			}
+			if run.Stderr != "" {
+				details += "\n标准错误\n" + clean(run.Stderr)
+			}
 		}
 		if run.Tokens > 0 || run.UsageReported {
 			details += fmt.Sprintf("\nToken  %d", run.Tokens)

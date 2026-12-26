@@ -1,12 +1,35 @@
 # Always-on Agent
 
-独立的单机多项目运行时。Go 服务持续接收事件，每次有工作时启动一个本机 CLI 会话。Codex、Claude Code、Qoder CLI、CodeBuddy 和 agy 负责推理与工具调用。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执，允许下一轮换用另一家 CLI。
+独立的单机多项目运行时。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。命令行、TUI 和 Web 共用 HTTP API。
 
 **版本 0.1.0** · Linux / WSL2 · Go 1.25 + SQLite · Bubble Tea 终端客户端。独立运行，沿用各 CLI 自己的登录状态。
 
 ## 本地运行
 
-如果 8787 已启用本机 CLI 入口，直接运行 `make cli`。首次进入按 `n` 建项目，`g` 选 CLI，`i` 发消息，`a` 回答问题。按 `5` 看运行记录，`6` 建立和查看长程任务。
+如果 8787 已启用本机 CLI 入口，运行 `make client` 构建非交互命令行，`./bin/ao --help` 查看用法。`make cli ARGS="project list"` 也能直接执行。原来的终端界面改用 `make cli-tui`，首次进入按 `n` 建项目，`g` 选 CLI，`i` 发消息，`a` 回答问题，`5` 看运行记录，`6` 建立和查看长程任务。
+
+### 从命令行执行 Bash
+
+以下示例使用已有 Bash 脚本。执行过程无需模型。脚本在后端主机上运行，建议使用独立的示例项目。
+
+```sh
+make client
+./bin/ao health
+./bin/ao project create daily --title 日报 --goal 汇总输入 --agent codex
+printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/ao script put daily echo --file -
+./bin/ao script run daily echo --key once --data '{"count":3}' --stdout
+./bin/ao run list daily
+```
+
+也可让 Agent 首次开发和验证脚本，再由后端直接调用 Bash。以下示例会使用真实 Agent 额度，定时器按项目时区触发。
+
+```sh
+./bin/ao script put daily count --goal '按文件名汇总 inputs/ 目录中每个文本文件的行数，输出 JSON。只读，不联网。' --retry-safe
+./bin/ao script run daily count --key first --wait
+./bin/ao timer add daily morning --script count --daily 09:00
+```
+
+脚本可通过标准输入读取 JSON，标准输出写入运行记录及项目动态。只有能安全重复的操作才应开启 `--retry-safe`。详见[命令行手册](docs/CLI.md)与[脚本执行协议](docs/API.md#bash-执行器)。
 
 自行启动需要 Go 1.25、支持 CGO 的 C 编译器和 Make。先在服务运行用户下安装并登录所需 CLI。单独运行真实后端时使用两个终端。
 
@@ -24,10 +47,11 @@ make tui
 make server
 ./bin/alwayson -addr 0.0.0.0:8787 -data data/preview -local-agent-data data/cli -long-work
 # 在另一个终端使用本机真实 CLI，默认 Codex
-make cli
+make client
+./bin/ao agents
 ```
 
-双入口模式下，`make cli` 连接 `http://127.0.0.1:8787/cli`，只接受回环来源与本机 Host。`make tui` 连接根路径的离线演示，原有示例保留在 `data/preview`。Web 演示需要先运行 `make web`。允许访问该端口的设备都能读写演示数据，限可信网络使用，勿转发本机 CLI 入口。
+双入口模式下，`ao` 默认连接 `http://127.0.0.1:8787/cli/api`，`make cli-tui` 连接同一后端，只接受回环来源与本机 Host。单入口服务使用 `AO_API=http://127.0.0.1:8787/api`。`make tui` 连接根路径的离线演示，原有示例保留在 `data/preview`。Web 演示需要先运行 `make web`。允许访问该端口的设备都能读写演示数据，限可信网络使用，勿转发本机 CLI 入口。
 
 构建后直接运行 `./bin/alwayson-tui`。可用 `-server http://主机地址:8787` 指向其他可信服务。终端只访问 HTTP API，按 `q` 退出不会中断服务。客户端每两秒刷新当前页面，断开后自动重连。后端单独管理项目数据，避免对同一个目录再次启动服务。
 
@@ -47,7 +71,8 @@ make cli
 
 | 目标 | 命令 |
 |---|---|
-| 仅构建后端与终端 | `make server terminal` |
+| 构建后端、命令行和终端 | `make server client terminal` |
+| 命令行与脚本回归 | `make cli-e2e`，需要 Python 3 和 Bash，使用临时后端和模拟 Codex |
 | 终端交互回归 | `make tui-e2e`，需要 tmux，使用临时项目 |
 | 可选 Web 控制台 | `make run` 后打开 [本地控制台](http://127.0.0.1:8787)。构建 Web 需要 Node.js 24 与 npm |
 | 指定数据目录和端口 | `./bin/alwayson -data ./data -addr 127.0.0.1:8787` |
@@ -71,7 +96,7 @@ make cli
 
 | 执行器 | `-agent` 或项目 `agent` | 默认程序 | 可选宿主环境变量 |
 |---|---|---|---|
-| Codex | `codex` | `codex` | `ALWAYSON_CODEX_BIN`、`ALWAYSON_CODEX_MODEL` |
+| Codex | `codex` | `codex` | `ALWAYSON_CODEX_BIN`、`ALWAYSON_CODEX_MODEL`、`ALWAYSON_CODEX_EFFORT` |
 | Claude Code | `claude` | `claude` | `ALWAYSON_CLAUDE_BIN`、`ALWAYSON_CLAUDE_MODEL` |
 | Qoder CLI | `qodercli` | `qodercli` | `ALWAYSON_QODERCLI_BIN`、`ALWAYSON_QODERCLI_MODEL` |
 | CodeBuddy | `codebuddy` | `codebuddy` | `ALWAYSON_CODEBUDDY_BIN`、`ALWAYSON_CODEBUDDY_MODEL` |
@@ -91,6 +116,8 @@ make cli
 | 位置 | 职责 |
 |---|---|
 | `cmd/alwayson` | 参数、CLI 与连接器装配、监听与优雅停机 |
+| `cmd/ao` | 通过 HTTP 操作项目，支持脚本调用和管道 |
+| `internal/core/scripts.go`、`internal/agent/bash.go` | 脚本版本、Agent 开发和修复、Bash 执行与回执 |
 | `cmd/alwayson-tui`、`internal/tui` | Bubble Tea、Bubbles、Huh、Lip Gloss 终端工作台与 HTTP 客户端 |
 | `internal/core/store.go`、`files.go`、`archive.go` | 每项目状态库、不可变文件、逻辑快照与冻结导入 |
 | `internal/core/events.go`、`runtime.go`、`drafts.go` | 输入去重、执行租约、上下文、状态提交、草稿与恢复 |

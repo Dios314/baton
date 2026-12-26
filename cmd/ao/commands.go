@@ -1,0 +1,480 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const help = `用法  ao [--api URL] 命令
+地址依次取 --api、AO_API、http://127.0.0.1:8787/cli/api，均为完整 API 地址。
+以下 PROJECT 是项目 ID。JSON 可写原文、-（标准输入）或 @文件。FILE 可用 -。
+
+  api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件
+  health | agents                               查看健康状态或可用执行器
+  project list                                  列出项目
+  project create PROJECT --title TITLE --goal GOAL [--agent NAME] [--timezone ZONE]
+  project status|pause|resume PROJECT            状态、暂停、恢复
+  project agent PROJECT NAME                    切换执行器
+  project export PROJECT > snapshot.zip         导出已暂停项目
+  project import FILE                           导入 ZIP
+  project activate PROJECT --source-stopped      确认源实例已停用后接管
+
+  script list PROJECT                           列出脚本
+  script get PROJECT NAME                       查看脚本
+  script versions PROJECT NAME                  历史版本列表
+  script version PROJECT NAME N                 指定版本的配置和源码
+  script put PROJECT NAME [--file FILE] [--path PATH] [--goal TEXT]
+      [--version N] [--repair[=false]] [--retry-safe] [--timeout SECONDS]
+      有文件就发布，只有目标则首次触发时开发，否则从项目路径发布。有目标默认开启修复。
+  script disable PROJECT NAME --version N       停用脚本
+  script run PROJECT NAME [--key KEY] [--data JSON] [--thread NAME]
+      [--wait] [--stdout] [--timeout SECONDS]   触发一次，--stdout 等待并只写原始标准输出
+  event list PROJECT                            列出事件
+  event send PROJECT JSON                        提交事件
+  event get|retry PROJECT EVENT_ID               查看或手动重试
+  event wait PROJECT EVENT_ID [--stdout] [--timeout SECONDS]
+      默认等待 300 秒。等待人工、失败、抑制或超时均停止等待，不重发。
+  thread get PROJECT THREAD                      查看线程
+  question list PROJECT [--state open]           列出问题
+  question answer PROJECT QUESTION_ID JSON       提交含问题 ID、版本和答案的完整 JSON
+  question dismiss PROJECT QUESTION_ID [--reason TEXT]
+
+  file list PROJECT                              列出文件
+  file get PROJECT PATH                          读文件
+  file put PROJECT PATH --file FILE --revision N 按项目版本写文件
+  memory get PROJECT KEY                         读记忆
+  memory patch PROJECT KEY JSON                  更新记忆
+  memory delete PROJECT KEY --revision N         归档记忆
+  timer list PROJECT                             列出定时器
+  timer add PROJECT KEY [--script NAME] [--instruction TEXT] [--thread NAME]
+      (--daily HH:MM | --at RFC3339 [--every SECONDS])
+      默认以脚本名作指令，未指定脚本时须填写指令。周期至少 60 秒。
+  timer replace PROJECT KEY JSON                 提交完整安排和原版本
+  timer cancel PROJECT KEY --version N           取消定时器
+  run list PROJECT                               列出运行
+  run get PROJECT RUN_ID                         运行详情
+  run draft PROJECT RUN_ID PATH                  读取草稿
+  work list PROJECT                              查看长程工作
+  work create PROJECT JSON                       创建长程工作
+  work cancel PROJECT WORK_ID                    取消长程工作
+  outbox list PROJECT                            查看出站消息
+  operation list PROJECT                         核对外部操作
+  operation reconcile PROJECT OP_ID --receipt TEXT
+`
+
+var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`)
+
+// 参数仅含项目、可选的资源 ID 和完整 JSON 的接口。
+var routes = map[string]struct {
+	method, path string
+	body         bool
+}{
+	"project status":  {"GET", "/status", false},
+	"project pause":   {"POST", "/pause", false},
+	"project resume":  {"POST", "/resume", false},
+	"project export":  {"POST", "/export", false},
+	"script list":     {"GET", "/scripts", false},
+	"script get":      {"GET", "/scripts/{id}", false},
+	"script versions": {"GET", "/scripts/{id}/versions", false},
+	"event list":      {"GET", "/events", false},
+	"event get":       {"GET", "/events/{id}", false},
+	"event send":      {"POST", "/events", true},
+	"event retry":     {"POST", "/events/{id}/retry", false},
+	"thread get":      {"GET", "/threads/{id}", false},
+	"question answer": {"POST", "/questions/{id}/answer", true},
+	"file list":       {"GET", "/files", false},
+	"memory get":      {"GET", "/memories/{id}", false},
+	"memory patch":    {"PATCH", "/memories/{id}", true},
+	"timer list":      {"GET", "/timers", false},
+	"timer replace":   {"PATCH", "/timers/{id}", true},
+	"run list":        {"GET", "/runs", false},
+	"run get":         {"GET", "/runs/{id}", false},
+	"work list":       {"GET", "/work", false},
+	"work create":     {"POST", "/work", true},
+	"work cancel":     {"DELETE", "/work/{id}", false},
+	"outbox list":     {"GET", "/outbox", false},
+	"operation list":  {"GET", "/operations", false},
+}
+
+func (c *client) command(args []string) error {
+	switch args[0] {
+	case "api":
+		return c.api(args[1:])
+	case "health", "agents":
+		if len(args) != 1 {
+			return errUsage
+		}
+		return c.send("GET", "/"+args[0], nil)
+	}
+	if len(args) == 2 && args[0] == "project" && args[1] == "list" {
+		return c.send("GET", "/projects", nil)
+	}
+	if len(args) < 3 {
+		return errUsage
+	}
+	cmd, project, args := args[0]+" "+args[1], args[2], args[3:]
+	if cmd == "project import" && len(args) == 0 {
+		return c.importZIP("/imports", project)
+	}
+	if !idPattern.MatchString(project) {
+		return fmt.Errorf("无效项目 ID，%w", errUsage)
+	}
+	p := "/projects/" + project
+	if r, ok := routes[cmd]; ok {
+		if strings.Contains(r.path, "{id}") {
+			if len(args) == 0 || !idPattern.MatchString(args[0]) {
+				return errUsage
+			}
+			r.path = strings.Replace(r.path, "{id}", args[0], 1)
+			args = args[1:]
+		}
+		if !r.body && len(args) == 0 {
+			return c.send(r.method, p+r.path, nil)
+		}
+		if r.body && len(args) == 1 {
+			b, err := c.jsonArg(args[0])
+			if err != nil {
+				return err
+			}
+			return c.send(r.method, p+r.path, b)
+		}
+		return errUsage
+	}
+
+	f := flags()
+	switch cmd {
+	case "project create":
+		title := f.String("title", "", "")
+		goal := f.String("goal", "", "")
+		agent := f.String("agent", "", "")
+		zone := f.String("timezone", "", "")
+		if err := parse(f, args); err != nil {
+			return err
+		}
+		if *title == "" || *goal == "" {
+			return fmt.Errorf("创建项目需要 --title 和 --goal，%w", errUsage)
+		}
+		body := object{"project_id": project, "title": *title, "goal": *goal}
+		if *agent != "" {
+			body["agent"] = *agent
+		}
+		if *zone != "" {
+			body["timezone"] = *zone
+		}
+		return c.send("POST", "/projects", body)
+	case "project activate":
+		stopped := f.Bool("source-stopped", false, "")
+		if parse(f, args) != nil || !*stopped {
+			return fmt.Errorf("请在源实例停用后显式传入 --source-stopped，%w", errUsage)
+		}
+		return c.send("POST", p+"/activate", object{"source_stopped": true})
+	case "question list":
+		state := f.String("state", "", "")
+		if parse(f, args) != nil || (*state != "" && *state != "open") {
+			return errUsage
+		}
+		path := p + "/questions"
+		if *state == "open" {
+			path += "?state=open"
+		}
+		return c.send("GET", path, nil)
+	case "file get", "file put":
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return errUsage
+		}
+		path := p + "/file?path=" + url.QueryEscape(args[0])
+		if cmd == "file get" {
+			if len(args) != 1 {
+				return errUsage
+			}
+			return c.send("GET", path, nil)
+		}
+		name := f.String("file", "", "")
+		rev := f.Int64("revision", -1, "")
+		if parse(f, args[1:]) != nil || *name == "" || *rev < 0 {
+			return fmt.Errorf("写文件需要 --file 和非负 --revision，%w", errUsage)
+		}
+		b, err := c.readText(*name, fileLimit)
+		if err != nil {
+			return err
+		}
+		return c.send("PUT", path, object{"content": string(b), "expected_revision": *rev})
+	}
+
+	if len(args) == 0 || !idPattern.MatchString(args[0]) {
+		return errUsage
+	}
+	id, args := args[0], args[1:]
+	switch cmd {
+	case "project agent":
+		if len(args) == 0 {
+			return c.send("PUT", p+"/agent", object{"agent": id})
+		}
+	case "script put":
+		return c.putScript(p, id, args)
+	case "script version":
+		if len(args) != 1 {
+			return errUsage
+		}
+		v, err := strconv.ParseInt(args[0], 10, 64)
+		if err != nil || v <= 0 {
+			return errUsage
+		}
+		return c.send("GET", fmt.Sprintf("%s/scripts/%s/versions/%d", p, id, v), nil)
+	case "script run", "event wait":
+		return c.runOrWait(p, id, cmd == "script run", args)
+	case "question dismiss":
+		reason := f.String("reason", "", "")
+		if err := parse(f, args); err != nil {
+			return err
+		}
+		body := object{}
+		if *reason != "" {
+			body["reason"] = *reason
+		}
+		return c.send("POST", p+"/questions/"+id+"/dismiss", body)
+	case "operation reconcile":
+		receipt := f.String("receipt", "", "")
+		if parse(f, args) != nil || *receipt == "" {
+			return fmt.Errorf("需要非空 --receipt，%w", errUsage)
+		}
+		return c.send("POST", p+"/operations/"+id+"/reconcile", object{"receipt": *receipt})
+	case "timer add":
+		return c.addTimer(p, id, args)
+	case "script disable", "timer cancel", "memory delete":
+		resource, opt, query := "scripts", "version", "version"
+		if cmd == "timer cancel" {
+			resource = "timers"
+		} else if cmd == "memory delete" {
+			resource, opt, query = "memories", "revision", "expected_revision"
+		}
+		version := f.Int64(opt, -1, "")
+		if parse(f, args) != nil || *version < 0 {
+			return fmt.Errorf("需要非负 --%s，%w", opt, errUsage)
+		}
+		path := fmt.Sprintf("%s/%s/%s?%s=%d", p, resource, id, query, *version)
+		return c.send("DELETE", path, nil)
+	case "run draft":
+		if len(args) == 1 && strings.TrimSpace(args[0]) != "" {
+			return c.send("GET", p+"/runs/"+id+"/draft?path="+url.QueryEscape(args[0]), nil)
+		}
+	}
+	return errUsage
+}
+
+func (c *client) putScript(p, name string, args []string) error {
+	f := flags()
+	file := f.String("file", "", "")
+	path := f.String("path", "artifacts/"+name+".sh", "")
+	goal := f.String("goal", "", "")
+	version := f.Int64("version", 0, "")
+	repair := f.Bool("repair", false, "")
+	safe := f.Bool("retry-safe", false, "")
+	timeout := f.Int("timeout", 0, "")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if *version < 0 || (specified(f, "timeout") && *timeout <= 0) {
+		return fmt.Errorf("版本须非负，超时须为正秒数，%w", errUsage)
+	}
+	if !specified(f, "repair") {
+		*repair = *goal != ""
+	}
+	body := object{
+		"path": *path, "expected_version": *version, "auto_repair": *repair, "retry_safe": *safe,
+	}
+	if *goal != "" {
+		body["goal"] = *goal
+	}
+	if *timeout > 0 {
+		body["timeout_seconds"] = *timeout
+	}
+	if *file != "" {
+		b, err := c.readText(*file, fileLimit)
+		if err != nil {
+			return err
+		}
+		// 空文件仍有 content。省略该字段会改变服务端的发布方式。
+		body["content"] = string(b)
+	}
+	return c.send("PUT", p+"/scripts/"+name, body)
+}
+
+func (c *client) addTimer(p, key string, args []string) error {
+	f := flags()
+	script := f.String("script", "", "")
+	thread := f.String("thread", "main", "")
+	instruction := f.String("instruction", "", "")
+	daily := f.String("daily", "", "")
+	at := f.String("at", "", "")
+	every := f.Int64("every", 0, "")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if *instruction == "" {
+		*instruction = *script
+	}
+	if *instruction == "" || (*daily == "") == (*at == "") {
+		return fmt.Errorf("需要脚本或指令，并在 --daily 和 --at 中选择一项，%w", errUsage)
+	}
+	body := object{"key": key, "thread_id": *thread, "instruction": *instruction}
+	if *script != "" {
+		body["script_id"] = *script
+	}
+	if *daily != "" {
+		if _, err := time.Parse("15:04", *daily); err != nil || len(*daily) != 5 || specified(f, "every") {
+			return fmt.Errorf("--daily 使用 HH:MM，不能带 --every，%w", errUsage)
+		}
+		body["daily"] = *daily
+	} else {
+		if _, err := time.Parse(time.RFC3339, *at); err != nil {
+			return fmt.Errorf("--at 需要 RFC3339 时间，%w", errUsage)
+		}
+		body["due_at"] = *at
+		if specified(f, "every") {
+			if *every < 60 {
+				return fmt.Errorf("--every 至少 60 秒，%w", errUsage)
+			}
+			body["every_seconds"] = *every
+		}
+	}
+	return c.send("POST", p+"/timers", body)
+}
+
+func (c *client) runOrWait(p, id string, submit bool, args []string) error {
+	f := flags()
+	stdout := f.Bool("stdout", false, "")
+	timeout := f.Int64("timeout", 300, "")
+	var key, data, thread string
+	var wait bool
+	if submit {
+		f.StringVar(&key, "key", "", "")
+		f.StringVar(&data, "data", "{}", "")
+		f.StringVar(&thread, "thread", "main", "")
+		f.BoolVar(&wait, "wait", false, "")
+	}
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if *timeout <= 0 || *timeout > (1<<63-1)/int64(time.Second) {
+		return fmt.Errorf("--timeout 需要有效的正秒数，%w", errUsage)
+	}
+	if submit {
+		if !wait && !*stdout && specified(f, "timeout") {
+			return fmt.Errorf("等待超时需配合 --wait 或 --stdout，%w", errUsage)
+		}
+		payload, err := c.jsonArg(data)
+		if err != nil {
+			return err
+		}
+		if !bytes.HasPrefix(bytes.TrimSpace(payload), []byte("{")) {
+			return fmt.Errorf("--data 需要 JSON 对象，%w", errUsage)
+		}
+		if key == "" {
+			key = rand.Text()
+		}
+		body := object{
+			"script_id": id, "type": "script.run", "thread_id": thread,
+			"source": "ao", "source_event_id": key, "payload": payload,
+		}
+		if !wait && !*stdout {
+			return c.send("POST", p+"/events", body)
+		}
+		var receipt struct {
+			EventID string `json:"event_id"`
+		}
+		if _, err := c.readJSON(context.Background(), "POST", p+"/events", body, &receipt); err != nil {
+			return err
+		}
+		if !idPattern.MatchString(receipt.EventID) {
+			return errors.New("受理回执缺少有效 event_id，请核对事件列表，勿重复提交")
+		}
+		id = receipt.EventID
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*timeout)*time.Second)
+	defer cancel()
+	if err := c.wait(ctx, p, id, *stdout); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("等待事件 %s 超时，可用 ao event wait 继续查询", id)
+		}
+		return fmt.Errorf("事件 %s，%w", id, err)
+	}
+	return nil
+}
+
+// 投递完成后只做 GET，等待人工或失败时由调用方决定下一步。
+func (c *client) wait(ctx context.Context, p, id string, stdout bool) error {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var event struct {
+			State string `json:"state"`
+			RunID string `json:"last_run_id"`
+			Error string `json:"error"`
+		}
+		_, err := c.readJSON(ctx, "GET", p+"/events/"+id, nil, &event)
+		if err != nil {
+			return err
+		}
+		switch event.State {
+		case "pending", "claimed":
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-tick.C:
+			}
+		case "consumed":
+			if !idPattern.MatchString(event.RunID) {
+				return errors.New("事件已处理，但缺少有效 last_run_id")
+			}
+			return c.result(ctx, p, event.RunID, stdout)
+		case "failed", "suppressed", "waiting_human":
+			reason := map[string]string{"failed": "执行失败", "suppressed": "事件已被抑制", "waiting_human": "等待人工答复"}
+			run := ""
+			if idPattern.MatchString(event.RunID) {
+				run = "，运行 " + event.RunID
+			}
+			return fmt.Errorf("%s（%s）%s%s", reason[event.State], event.State, run, detail(event.Error))
+		default:
+			return errors.New("事件状态缺失或未知，已停止等待")
+		}
+	}
+}
+
+func (c *client) result(ctx context.Context, p, id string, stdout bool) error {
+	var run struct {
+		State     string `json:"state"`
+		Stdout    string `json:"stdout"`
+		Truncated bool   `json:"truncated"`
+		ExitCode  *int   `json:"exit_code"`
+		Error     string `json:"error"`
+	}
+	b, err := c.readJSON(ctx, "GET", p+"/runs/"+id, nil, &run)
+	if err != nil {
+		return fmt.Errorf("读取运行 %s 失败，%w", id, err)
+	}
+	if run.ExitCode != nil && *run.ExitCode != 0 {
+		return fmt.Errorf("运行 %s 失败，exit_code=%d%s", id, *run.ExitCode, detail(run.Error))
+	}
+	if run.State == "failed" || run.Error != "" {
+		return fmt.Errorf("运行 %s 失败%s", id, detail(run.Error))
+	}
+	if stdout {
+		if run.Truncated {
+			return fmt.Errorf("运行 %s 输出已截断，请读取运行详情", id)
+		}
+		_, err = io.WriteString(c.out, run.Stdout)
+	} else {
+		_, err = c.out.Write(b)
+	}
+	return err
+}

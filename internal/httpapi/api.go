@@ -16,6 +16,7 @@ type handler func(*http.Request, *core.Store) (any, error)
 func decode[T any](r *http.Request) (T, error) {
 	var v T
 	d := json.NewDecoder(r.Body)
+	d.UseNumber()
 	d.DisallowUnknownFields()
 	if err := d.Decode(&v); err != nil {
 		return v, fmt.Errorf("%w: %s", core.ErrInvalid, err)
@@ -50,8 +51,10 @@ func write(w http.ResponseWriter, v any, err error) {
 }
 func (s *Service) Handler(webDir string) http.Handler {
 	api := http.NewServeMux()
+	shell, capable := s.agent.(core.ScriptHost)
+	bash := capable && shell.BashAvailable()
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	api.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) { v, e := s.projects(); write(w, v, e) })
@@ -101,6 +104,36 @@ func (s *Service) Handler(webDir string) http.Handler {
 		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
+	if bash {
+		route("GET", "scripts/{name}/versions", func(r *http.Request, p *core.Store) (any, error) { return p.ScriptVersions(r.PathValue("name")) })
+		route("GET", "scripts/{name}/versions/{version}", func(r *http.Request, p *core.Store) (any, error) {
+			version, err := strconv.ParseInt(r.PathValue("version"), 10, 64)
+			if err != nil {
+				return nil, core.ErrInvalid
+			}
+			d, body, err := p.ScriptSource(r.PathValue("name"), version)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"script": d, "content": body}, nil
+		})
+		route("GET", "scripts", func(_ *http.Request, p *core.Store) (any, error) { return p.Scripts() })
+		route("GET", "scripts/{name}", func(r *http.Request, p *core.Store) (any, error) { return p.Script(r.PathValue("name")) })
+		route("PUT", "scripts/{name}", func(r *http.Request, p *core.Store) (any, error) {
+			in, err := decode[core.ScriptInput](r)
+			if err != nil {
+				return nil, err
+			}
+			return p.PutScript(r.Context(), shell, r.PathValue("name"), in)
+		})
+		route("DELETE", "scripts/{name}", func(r *http.Request, p *core.Store) (any, error) {
+			v, err := strconv.ParseInt(r.URL.Query().Get("version"), 10, 64)
+			if err != nil || v <= 0 {
+				return nil, core.ErrInvalid
+			}
+			return p.DisableScript(r.PathValue("name"), v)
+		})
+	}
 	route("PUT", "agent", func(r *http.Request, p *core.Store) (any, error) {
 		v, err := decode[struct {
 			Agent string `json:"agent"`
@@ -126,6 +159,7 @@ func (s *Service) Handler(webDir string) http.Handler {
 	})
 	route("DELETE", "work/{key}", func(r *http.Request, p *core.Store) (any, error) { return nil, p.CancelWork(r.PathValue("key")) })
 	route("GET", "events", func(_ *http.Request, p *core.Store) (any, error) { return p.Events() })
+	route("GET", "events/{event}", func(r *http.Request, p *core.Store) (any, error) { return p.Event(r.PathValue("event")) })
 	route("POST", "events", func(r *http.Request, p *core.Store) (any, error) {
 		ev, e := decode[core.Event](r)
 		if e != nil {
@@ -133,6 +167,9 @@ func (s *Service) Handler(webDir string) http.Handler {
 		}
 		if ev.Source == "" {
 			ev.Source = "local-ui"
+		}
+		if ev.ScriptID != "" && !bash {
+			return nil, core.ErrUnavailable
 		}
 		if ev.Key == "" {
 			ev.Key = r.Header.Get("Idempotency-Key")
@@ -164,7 +201,19 @@ func (s *Service) Handler(webDir string) http.Handler {
 		}
 		return nil, p.Reconcile(r.PathValue("op"), v.Receipt)
 	})
-	route("GET", "questions", func(_ *http.Request, p *core.Store) (any, error) { return p.Questions() })
+	route("GET", "questions", func(r *http.Request, p *core.Store) (any, error) {
+		qs, err := p.Questions()
+		if state := r.URL.Query().Get("state"); state != "" {
+			filtered := qs[:0]
+			for _, q := range qs {
+				if q.State == state {
+					filtered = append(filtered, q)
+				}
+			}
+			qs = filtered
+		}
+		return qs, err
+	})
 	route("POST", "questions/{qid}/answer", func(r *http.Request, p *core.Store) (any, error) {
 		v, e := decode[core.Answer](r)
 		if e != nil {
@@ -199,6 +248,9 @@ func (s *Service) Handler(webDir string) http.Handler {
 				return nil, core.ErrInvalid
 			}
 			v.Key = id
+		}
+		if v.ScriptID != "" && !bash {
+			return nil, core.ErrUnavailable
 		}
 		return p.SetTimer(v.Thread, v.Schedule)
 	}

@@ -60,6 +60,16 @@ func (t *Tools) Read(path string) (string, error) {
 	_, v, err := t.s.File(path)
 	return v, err
 }
+
+// Candidate returns only an explicitly staged script. A previous project file
+// cannot pass the build step just because the provider reported success.
+func (t *Tools) Candidate(path string) (string, error) {
+	d, ok := t.docs[path]
+	if !ok || d.Source != t.token.ID || len(t.docs) != 1 {
+		return "", invalid("expected only the requested script")
+	}
+	return t.s.read(d)
+}
 func (t *Tools) Write(path, content string) error {
 	if err := t.policy.Allow("write_file"); err != nil {
 		return err
