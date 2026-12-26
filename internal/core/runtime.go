@@ -1,0 +1,491 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+)
+
+const Lease = 2 * time.Minute
+
+type Run struct {
+	ID        string     `json:"run_id"`
+	ProjectID string     `json:"project_id"`
+	Thread    string     `json:"thread_id"`
+	EventID   string     `json:"event_id"`
+	Model     string     `json:"model"`
+	Epoch     int64      `json:"epoch"`
+	Revision  int64      `json:"revision"`
+	At        time.Time  `json:"started_at"`
+	End       *time.Time `json:"ended_at,omitempty"`
+	State     string     `json:"state"`
+	Outcome   string     `json:"outcome,omitempty"`
+	Tokens    int        `json:"tokens,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}
+type Thread struct {
+	ID         string      `json:"thread_id"`
+	State      string      `json:"state"`
+	Events     []Entry     `json:"events"`
+	Questions  []Question  `json:"questions"`
+	Timers     []Timer     `json:"timers"`
+	Messages   []Message   `json:"messages"`
+	Operations []Operation `json:"operations"`
+}
+type Turn struct {
+	Now     time.Time         `json:"now"`
+	Project Project           `json:"project"`
+	Event   Event             `json:"event"`
+	Thread  Thread            `json:"thread"`
+	Files   []Document        `json:"files"`
+	Context map[string]string `json:"context"`
+}
+type Output struct {
+	Outcome string
+	Message string
+	Request *Ask
+	Tokens  int
+}
+type Agent interface {
+	Name() string
+	Run(context.Context, Turn, *Tools) (Output, error)
+}
+
+func (s *Store) Thread(id string) (t Thread, err error) {
+	t.ID = id
+	t.State = "ready"
+	const filter = "AND data->>'thread_id'=? ORDER BY seq DESC"
+	t.Events, err = list[Entry](s.db, "event", filter+" LIMIT 30", id)
+	if err != nil {
+		return
+	}
+	t.Questions, err = list[Question](s.db, "question", filter, id)
+	if err != nil {
+		return
+	}
+	for _, q := range t.Questions {
+		if q.State == "open" {
+			t.State = "waiting_human"
+			break
+		}
+	}
+	t.Timers, err = list[Timer](s.db, "timer", filter, id)
+	if err != nil {
+		return
+	}
+	t.Operations, err = list[Operation](s.db, "operation", filter, id)
+	if err != nil {
+		return
+	}
+	t.Messages, err = list[Message](s.db, "message", filter+" LIMIT 30", id)
+	return
+}
+func (s *Store) Runs() ([]Run, error)       { return list[Run](s.db, "run", "ORDER BY seq DESC LIMIT 100") }
+func (s *Store) Run(id string) (Run, error) { return get[Run](s.db, "run", id) }
+func (s *Store) hydrate(p Project, e Event) (Turn, error) {
+	turn := Turn{Now: s.clock(), Project: p, Event: e, Context: map[string]string{}}
+	var err error
+	turn.Thread, err = s.Thread(e.Thread)
+	if err != nil {
+		return turn, err
+	}
+	// A later event can have arrived after claim. Do not treat pending input as
+	// part of this run, even if it belongs to the same thread.
+	history := []Entry{}
+	for _, entry := range turn.Thread.Events {
+		if entry.State == "consumed" {
+			history = append(history, entry)
+		}
+	}
+	turn.Thread.Events = history
+	turn.Files, err = s.Files()
+	if err != nil {
+		return turn, err
+	}
+	paths := append([]string{}, p.ReadOrder...)
+	if path, ok := e.Payload["source_ref"].(string); ok {
+		paths = append(paths, path)
+	}
+	for _, q := range turn.Thread.Questions {
+		if q.State == "open" || q.ID == e.Payload["question_id"] {
+			paths = append(paths, q.Request.Resume.Work)
+			paths = append(paths, q.Request.Attachments...)
+		}
+	}
+	for _, d := range turn.Files {
+		if strings.HasPrefix(d.Path, "memory/") || d.Path == "work/"+e.Thread+".json" {
+			paths = append(paths, d.Path)
+		}
+	}
+	remaining := 64000
+	for _, path := range paths {
+		if _, ok := turn.Context[path]; ok {
+			continue
+		}
+		d, err := get[Document](s.db, "doc", path)
+		if errors.Is(err, ErrMissing) || d.Deleted || d.Bytes > remaining {
+			continue
+		}
+		if err != nil {
+			return turn, err
+		}
+		v, err := s.read(d)
+		if err != nil {
+			return turn, err
+		}
+		turn.Context[path] = v
+		remaining -= len(v)
+	}
+	return turn, nil
+}
+
+// Open holds an exclusive OS lock. A claimed run found here belongs to a
+// stopped process, so recovery need not wait for its wall-clock deadline.
+func Open(dir string) (*Store, error) {
+	s, err := openStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	err = s.transaction(func(tx *sql.Tx) error {
+		c, e := control(tx)
+		if e != nil {
+			return e
+		}
+		if c.Format != 1 || !identifier.MatchString(c.ID) {
+			return invalid("project metadata")
+		}
+		if _, e = time.LoadLocation(c.Timezone); e != nil {
+			return e
+		}
+		if e = interrupt(tx, &c, s.clock()); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("UPDATE records SET data=json_set(data,'$.state','unknown') WHERE kind='operation' AND data->>'state'='started'"); e != nil {
+			return e
+		}
+		_, e = tx.Exec("UPDATE records SET data=json_set(data,'$.state','pending') WHERE kind='message' AND data->>'state'='sending'")
+		return e
+	})
+	if err == nil {
+		err = s.render()
+	}
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
+	if c.Owner == "" {
+		return nil
+	}
+	run, err := get[Run](tx, "run", c.Owner)
+	if err != nil {
+		return err
+	}
+	e, err := get[Entry](tx, "event", run.EventID)
+	if err != nil {
+		return err
+	}
+	run.State = "interrupted"
+	run.End = &now
+	e.State = "pending"
+	e.Ready = 0
+	if err = put(tx, "event", e.ID, e); err != nil {
+		return err
+	}
+	if err = put(tx, "run", run.ID, run); err != nil {
+		return err
+	}
+	c.Owner = ""
+	c.Until = 0
+	c.Epoch++
+	return save(tx, *c)
+}
+func (s *Store) Control(action string) error {
+	err := s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil {
+			return err
+		}
+		switch action {
+		case "activate":
+			if c.Status != "frozen" {
+				return ErrConflict
+			}
+			c.Status = "paused"
+		case "resume", "pause":
+			if c.Status == "frozen" {
+				return ErrPaused
+			}
+		default:
+			return invalid("control action")
+		}
+		if action == "pause" {
+			if err = interrupt(tx, &c, s.clock()); err != nil {
+				return err
+			}
+			c.Status = "paused"
+		} else {
+			c.Status = "active"
+		}
+		return save(tx, c)
+	})
+	if err == nil {
+		s.signal()
+	}
+	return err
+}
+func (s *Store) guard(tx *sql.Tx, run Run) (Control, error) {
+	c, err := control(tx)
+	if err != nil {
+		return c, err
+	}
+	if c.Status != "active" || c.Owner != run.ID || c.Epoch != run.Epoch || c.Until <= s.clock().UnixMilli() {
+		return c, ErrFenced
+	}
+	if c.Revision != run.Revision {
+		return c, ErrConflict
+	}
+	e, err := get[Entry](tx, "event", run.EventID)
+	if err != nil {
+		return c, err
+	}
+	ok, err := current(tx, e.Event)
+	if err != nil {
+		return c, err
+	}
+	if !ok {
+		return c, ErrConflict
+	}
+	return c, nil
+}
+
+func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error) {
+	err = s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil || c.Status != "active" {
+			return err
+		}
+		now := s.clock()
+		if c.Owner != "" {
+			if c.Until > now.UnixMilli() {
+				return nil
+			}
+			if err = interrupt(tx, &c, now); err != nil {
+				return err
+			}
+		}
+		if err = fire(tx, c, now); err != nil {
+			return err
+		}
+		if err = maintainQuestions(tx, now); err != nil {
+			return err
+		}
+		entries, err := list[Entry](tx, "event", "AND data->>'state'='pending' AND data->>'ready_ms'<=? ORDER BY seq LIMIT 64", now.UnixMilli())
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			ok, err := current(tx, e.Event)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				e.State = "suppressed"
+				if err = put(tx, "event", e.ID, e); err != nil {
+					return err
+				}
+				continue
+			}
+			c.Epoch++
+			c.Owner = ID("run")
+			c.Until = now.Add(Lease).UnixMilli()
+			e.State = "claimed"
+			e.Attempts++
+			p = c.Project
+			entry = e
+			run = Run{ID: c.Owner, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Model: model, Epoch: c.Epoch, Revision: c.Revision, At: now, State: "running"}
+			if err = put(tx, "run", run.ID, run); err != nil {
+				return err
+			}
+			if err = put(tx, "event", e.ID, e); err != nil {
+				return err
+			}
+			return save(tx, c)
+		}
+		return nil
+	})
+	return
+}
+
+func (s *Store) finish(t *Tools, e Entry, out Output) error {
+	run := t.token
+	switch out.Outcome {
+	case "silent":
+		if out.Message != "" || out.Request != nil {
+			return invalid("silent output")
+		}
+	case "send":
+		if strings.TrimSpace(out.Message) == "" || out.Request != nil {
+			return invalid("send output")
+		}
+	case "ask":
+		if out.Request == nil || out.Message != "" {
+			return invalid("ask output")
+		}
+		if err := t.checkpoint(*out.Request); err != nil {
+			return err
+		}
+	default:
+		return invalid("invalid outcome")
+	}
+	return s.transaction(func(tx *sql.Tx) error {
+		c, err := s.guard(tx, run)
+		if err != nil {
+			return err
+		}
+		now := s.clock()
+		c.Revision++
+		for _, doc := range t.docs {
+			if err = s.install(tx, doc, c.Revision); err != nil {
+				return err
+			}
+		}
+		if len(t.docs) > 0 {
+			if err = invalidateQuestions(tx); err != nil {
+				return err
+			}
+		}
+		for key, v := range t.cancels {
+			timer, err := get[Timer](tx, "timer", key)
+			if err != nil {
+				return err
+			}
+			if timer.Thread != e.Thread {
+				return ErrConflict
+			}
+			if err = cancelTimer(tx, key, v); err != nil {
+				return err
+			}
+		}
+		for _, sch := range t.schedules {
+			if _, err = setTimer(tx, e.Thread, sch, now); err != nil {
+				return err
+			}
+		}
+		switch out.Outcome {
+		case "ask":
+			if _, err = ask(tx, e.Thread, *out.Request, now); err != nil {
+				return err
+			}
+		case "send":
+			if err = queueMessage(tx, Message{ID: "msg-" + e.ID, EventID: e.ID, Thread: e.Thread, Text: out.Message, Kind: "message", At: now}); err != nil {
+				return err
+			}
+		}
+		e.State = "consumed"
+		e.Error = ""
+		run.State = "completed"
+		run.Outcome = out.Outcome
+		run.End = &now
+		run.Tokens = out.Tokens
+		c.Owner = ""
+		c.Until = 0
+		if err = put(tx, "event", e.ID, e); err != nil {
+			return err
+		}
+		if err = put(tx, "run", run.ID, run); err != nil {
+			return err
+		}
+		return save(tx, c)
+	})
+}
+func (s *Store) fail(run Run, e Entry, cause error) error {
+	return s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil {
+			return err
+		}
+		if c.Owner != run.ID || c.Epoch != run.Epoch {
+			return ErrFenced
+		}
+		now := s.clock()
+		run.State = "failed"
+		run.End = &now
+		run.Error = cause.Error()
+		e.State = "pending"
+		e.Error = run.Error
+		e.Ready = now.Add(backoff(e.Attempts)).UnixMilli()
+		if e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
+			e.State = "failed"
+		}
+		c.Owner = ""
+		c.Until = 0
+		if err = put(tx, "event", e.ID, e); err != nil {
+			return err
+		}
+		if err = put(tx, "run", run.ID, run); err != nil {
+			return err
+		}
+		return save(tx, c)
+	})
+}
+
+func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, error) {
+	p, e, run, err := s.claim(agent.Name())
+	if err != nil || run.ID == "" {
+		return false, err
+	}
+	turn, err := s.hydrate(p, e.Event)
+	var out Output
+	t := &Tools{s: s, token: run, connector: conn, docs: map[string]Document{}, cancels: map[string]int64{}}
+	if err == nil {
+		step, cancel := context.WithTimeout(ctx, Lease-5*time.Second)
+		defer cancel()
+		out, err = agent.Run(step, turn, t)
+		if err == nil {
+			err = step.Err()
+		}
+	}
+	if err == nil {
+		err = s.finish(t, e, out)
+	}
+	if err != nil {
+		return true, errors.Join(err, s.fail(run, e, err))
+	}
+	if len(t.docs) > 0 {
+		err = s.render()
+	}
+	return true, err
+}
+
+func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sink) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		worked, err := s.Step(ctx, agent, conn)
+		if err != nil {
+			slog.Error("worker", "error", err)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		sent, err := s.Deliver(ctx, sink)
+		if err != nil {
+			slog.Error("delivery", "error", err)
+		}
+		if err == nil && (sent || worked) {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.wake:
+		case <-ticker.C:
+		}
+	}
+}
