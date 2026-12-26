@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"alwayson/internal/core"
 	tea "charm.land/bubbletea/v2"
@@ -100,6 +101,119 @@ func TestTerminalSafetyAndResponsiveLayout(t *testing.T) {
 				t.Fatalf("overflow at %d: %q", w, line)
 			}
 		}
+	}
+}
+
+func TestRunDetailColumns(t *testing.T) {
+	exit := 2
+	at := time.Date(2026, 12, 26, 17, 42, 0, 0, time.Local)
+	run := core.Run{
+		ID: "run-1", EventID: "ev-1", Thread: "main", Agent: "codex", Model: "gpt", Session: "sess-1", Effort: "max",
+		Runtime: &core.RuntimeReceipt{
+			Profile: "dev",
+			Env:     []string{"A=1", "B=2"},
+			Skills:  map[string]core.SkillInfo{"baton": {}},
+			MCP:     map[string]string{"github": "stdio"},
+		},
+		ScriptID: "deploy", ScriptVersion: 2, Phase: "execute",
+		ShellResult: core.ShellResult{ExitCode: &exit, Truncated: true, Stdout: "out line", Stderr: "err line"},
+		Tokens:      7, UsageReported: true,
+		Drafts:       []string{"artifacts/a.go", "artifacts/b.go"},
+		RestoredFrom: "run-0",
+		At:           at, State: "completed", Outcome: "silent", Error: "last error",
+	}
+	want := []string{
+		at.Local().Format(time.DateTime) + "  已完成  静默",
+		"",
+		"执行器    codex",
+		"模型      gpt",
+		"会话      sess-1",
+		"推理强度  max",
+		"会话配置  dev",
+		"环境变量  A=1, B=2",
+		"Skill     baton",
+		"MCP       github",
+		"脚本      deploy v2  execute",
+		"退出码    2",
+		"输出已截断",
+		"标准输出",
+		"out line",
+		"标准错误",
+		"err line",
+		"Token     7",
+		"失败草稿  artifacts/a.go、artifacts/b.go",
+		"若此事件仍失败，核实外部操作后可从最新记录按 y 重试。",
+		"草稿来源  run-0",
+		"运行      run-1",
+		"事件      ev-1",
+		"",
+		"last error",
+	}
+	if got := runDetail(run); got != strings.Join(want, "\n") {
+		t.Fatalf("unexpected run detail:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+	for _, label := range []string{"执行器", "模型", "会话", "推理强度", "会话配置", "环境变量", "Skill", "MCP", "脚本", "退出码", "Token", "失败草稿", "草稿来源", "运行", "事件"} {
+		line := ""
+		for _, candidate := range want {
+			if strings.HasPrefix(candidate, label) && len(candidate) > len(label) && candidate[len(label)] == ' ' {
+				line = candidate
+				break
+			}
+		}
+		if line == "" {
+			t.Fatalf("missing field %q", label)
+		}
+		valueStart := strings.TrimPrefix(line, label)
+		if !strings.HasPrefix(valueStart, "  ") {
+			t.Fatalf("%q missing two-space gap: %q", label, line)
+		}
+		spaces := len(valueStart) - len(strings.TrimLeft(valueStart, " "))
+		if col := ansi.StringWidth(label) + spaces; col != 10 {
+			t.Fatalf("%q value starts at display column %d, want 11", label, col+1)
+		}
+	}
+}
+
+func TestRunDetailDefaults(t *testing.T) {
+	at := time.Date(2026, 12, 26, 17, 42, 0, 0, time.Local)
+	run := core.Run{
+		ID: "run-2", EventID: "ev-2", Model: "demo",
+		Runtime: &core.RuntimeReceipt{},
+		At:      at, State: "failed",
+	}
+	got := runDetail(run)
+	for _, hidden := range []string{"执行器", "会话", "推理强度", "会话配置", "环境变量", "Skill", "MCP", "脚本", "退出码", "输出已截断", "标准输出", "标准错误", "Token", "失败草稿", "草稿来源"} {
+		if strings.Contains(got, hidden) {
+			t.Fatalf("unexpected %q in default detail:\n%s", hidden, got)
+		}
+	}
+	want := strings.Join([]string{
+		at.Local().Format(time.DateTime) + "  失败  ",
+		"",
+		"模型      demo",
+		"运行      run-2",
+		"事件      ev-2",
+		"",
+		"",
+	}, "\n")
+	if got != want {
+		t.Fatalf("unexpected default detail:\n%q\nwant:\n%q", got, want)
+	}
+	if !strings.Contains(runDetail(core.Run{Model: "codex", Agent: "codex"}), "执行器    codex") ||
+		strings.Contains(runDetail(core.Run{Model: "codex", Agent: "codex"}), "模型") {
+		t.Fatal("same agent and model should render only 执行器")
+	}
+	external := core.Run{Model: "demo", External: true}
+	if !strings.Contains(runDetail(external), "Token     无记录") {
+		t.Fatal("missing external token placeholder")
+	}
+}
+
+func TestRunDetailKeepsLongValue(t *testing.T) {
+	long := strings.Repeat("中文value", 20)
+	got := runDetail(core.Run{Model: long})
+	if !strings.Contains(got, "模型      "+long) {
+		t.Fatalf("long value was truncated:\n%s", got)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type model struct {
@@ -449,65 +450,85 @@ func (m *model) choose(key string) tea.Cmd {
 		m.show("定时跟进 · #"+t.Thread, t.Instruction+"\n\n"+t.Due.Local().Format(time.DateTime)+"  "+state(t.State))
 	case runs:
 		run := m.data.runs[i]
-		details := "执行器  " + run.Agent
-		if run.Agent == "" {
-			details = "模型  " + run.Model
-		} else if run.Model != run.Agent {
-			details += "\n模型  " + run.Model
-		}
-		if run.Session != "" {
-			details += "\n会话  " + run.Session
-		}
-		if run.Effort != "" {
-			details += "\n推理强度  " + run.Effort
-		}
-		if rt := run.Runtime; rt != nil {
-			if rt.Profile != "" {
-				details += "\n会话配置  " + clean(rt.Profile)
-			}
-			if len(rt.Env) > 0 {
-				details += "\n环境变量  " + clean(strings.Join(rt.Env, ", "))
-			}
-			if len(rt.Skills) > 0 {
-				details += "\nSkill  " + clean(strings.Join(slices.Sorted(maps.Keys(rt.Skills)), ", "))
-			}
-			if len(rt.MCP) > 0 {
-				details += "\nMCP  " + clean(strings.Join(slices.Sorted(maps.Keys(rt.MCP)), ", "))
-			}
-		}
-		if run.ScriptID != "" {
-			details += fmt.Sprintf("\n脚本  %s v%d  %s", run.ScriptID, run.ScriptVersion, run.Phase)
-			if run.ExitCode != nil {
-				details += fmt.Sprintf("\n退出码  %d", *run.ExitCode)
-			}
-			if run.Truncated {
-				details += "\n输出已截断"
-			}
-			if run.Stdout != "" {
-				details += "\n标准输出\n" + clean(run.Stdout)
-			}
-			if run.Stderr != "" {
-				details += "\n标准错误\n" + clean(run.Stderr)
-			}
-		}
-		if run.Tokens > 0 || run.UsageReported {
-			details += fmt.Sprintf("\nToken  %d", run.Tokens)
-		} else if run.External {
-			details += "\nToken  无记录"
-		}
-		if len(run.Drafts) > 0 {
-			details += "\n失败草稿  " + strings.Join(run.Drafts, "、") + "\n若此事件仍失败，核实外部操作后可从最新记录按 y 重试。"
-		}
-		if run.RestoredFrom != "" {
-			details += "\n草稿来源  " + run.RestoredFrom
-		}
-		m.show("运行记录 · #"+run.Thread, fmt.Sprintf("%s  %s  %s\n\n%s\n运行  %s\n事件  %s\n\n%s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome), details, run.ID, run.EventID, run.Error))
+		m.show("运行记录 · #"+run.Thread, runDetail(run))
 	case work:
 		w := m.data.works[i]
 		m.show("长程任务 · #"+w.Thread, fmt.Sprintf("%s\n\n%s  %d / %d 步\n%s\n\n交付  %s\n验收条件  包含 %s\n摘要  %s\n%s", w.Goal, state(w.State), w.Version, w.MaxSteps, w.Progress, w.Output, w.Contains, w.Evidence, w.Error))
 	}
 	return nil
 }
+
+const runLabelWidth = 8
+
+func runField(label, value string) string {
+	gap := runLabelWidth - ansi.StringWidth(label) + 2
+	return label + strings.Repeat(" ", max(2, gap)) + value
+}
+
+func runDetail(run core.Run) string {
+	lines := []string{fmt.Sprintf("%s  %s  %s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome)), ""}
+	add := func(label, value string) {
+		lines = append(lines, runField(label, value))
+	}
+	if run.Agent == "" {
+		add("模型", run.Model)
+	} else {
+		add("执行器", run.Agent)
+		if run.Model != run.Agent {
+			add("模型", run.Model)
+		}
+	}
+	if run.Session != "" {
+		add("会话", run.Session)
+	}
+	if run.Effort != "" {
+		add("推理强度", run.Effort)
+	}
+	if rt := run.Runtime; rt != nil {
+		if rt.Profile != "" {
+			add("会话配置", clean(rt.Profile))
+		}
+		if len(rt.Env) > 0 {
+			add("环境变量", clean(strings.Join(rt.Env, ", ")))
+		}
+		if len(rt.Skills) > 0 {
+			add("Skill", clean(strings.Join(slices.Sorted(maps.Keys(rt.Skills)), ", ")))
+		}
+		if len(rt.MCP) > 0 {
+			add("MCP", clean(strings.Join(slices.Sorted(maps.Keys(rt.MCP)), ", ")))
+		}
+	}
+	if run.ScriptID != "" {
+		add("脚本", fmt.Sprintf("%s v%d  %s", run.ScriptID, run.ScriptVersion, run.Phase))
+		if run.ExitCode != nil {
+			add("退出码", fmt.Sprint(*run.ExitCode))
+		}
+		if run.Truncated {
+			lines = append(lines, "输出已截断")
+		}
+		if run.Stdout != "" {
+			lines = append(lines, "标准输出", clean(run.Stdout))
+		}
+		if run.Stderr != "" {
+			lines = append(lines, "标准错误", clean(run.Stderr))
+		}
+	}
+	if run.Tokens > 0 || run.UsageReported {
+		add("Token", fmt.Sprint(run.Tokens))
+	} else if run.External {
+		add("Token", "无记录")
+	}
+	if len(run.Drafts) > 0 {
+		add("失败草稿", strings.Join(run.Drafts, "、"))
+		lines = append(lines, "若此事件仍失败，核实外部操作后可从最新记录按 y 重试。")
+	}
+	if run.RestoredFrom != "" {
+		add("草稿来源", run.RestoredFrom)
+	}
+	lines = append(lines, runField("运行", run.ID), runField("事件", run.EventID), "", run.Error)
+	return strings.Join(lines, "\n")
+}
+
 func (m *model) cancel(title, path string) tea.Cmd {
 	return m.confirm(title, func() tea.Cmd {
 		return m.send(action{"DELETE", m.loc.path(path), nil, m.loc, "已取消"})
