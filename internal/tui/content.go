@@ -76,20 +76,20 @@ func replyText(q core.Question) string {
 	}
 	return strings.Join(parts, "\n")
 }
-func questionText(q core.Question) string {
+func questionText(q core.Question, width int) string {
 	var lines []string
 	for _, item := range q.Request.Items {
 		lines = append(lines, item.Title)
 	}
 	lines = append(lines, q.Request.Context)
 	if len(q.Request.Attachments) > 0 {
-		lines = append(lines, fieldRow("附件", strings.Join(q.Request.Attachments, "  ")))
+		lines = append(lines, fieldBlock("附件", strings.Join(q.Request.Attachments, "  "), width))
 	}
 	if q.Reply != nil {
-		lines = append(lines, fieldRow("答复", replyText(q)))
+		lines = append(lines, fieldBlock("答复", replyText(q), width))
 	}
 	if q.Reason != "" {
-		lines = append(lines, fieldRow("原因", q.Reason))
+		lines = append(lines, fieldBlock("原因", q.Reason, width))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -143,9 +143,9 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 		rows = append(rows, entry{e.At, who, text, style})
 	}
 	for _, q := range t.Questions {
-		body := questionText(q)
+		body := questionText(q, width-2)
 		if at, ok := replied[q.ID]; ok && q.Reply != nil {
-			body = strings.TrimSuffix(body, "\n"+fieldRow("答复", replyText(q)))
+			body = strings.TrimSuffix(body, "\n"+fieldBlock("答复", replyText(q), width-2))
 			rows = append(rows, entry{at, "你 · 已答复", replyText(q), aqua})
 		}
 		style := violet
@@ -158,13 +158,18 @@ func conversation(t core.Thread, width int, demo bool, works ...core.Work) strin
 	for _, m := range t.Messages {
 		if m.Kind != "question" && m.State == "delivered" {
 			actor := "Agent"
-			if m.Agent != "" {
-				actor += " · " + one(m.Agent)
-			}
+			body := m.Text
 			if strings.HasPrefix(m.ID, "work-") {
 				actor = "Baton · 任务回执"
+			} else if strings.EqualFold(one(m.Agent), "bash") {
+				actor = "Bash · 脚本回执"
+			} else {
+				if m.Agent != "" {
+					actor += " · " + one(m.Agent)
+				}
+				body = formatAgentReply(m.Text, width-2)
 			}
-			rows = append(rows, entry{m.At, actor, m.Text, violet})
+			rows = append(rows, entry{m.At, actor, body, violet})
 		}
 	}
 	if len(rows) == 0 {
@@ -214,9 +219,104 @@ func fileText(f document, width int) string {
 	return grid.String() + "\n\n" + subtle.Render("CSV 原文") + "\n" + ansi.Hardwrap(body, width, true)
 }
 
+// formatAgentReply presents short key-value bullet lists in Agent replies
+// with fieldBlock. User messages, script receipts, fenced code and ordinary
+// lists are left untouched; only runs of at least two consecutive items change.
+func formatAgentReply(text string, width int) string {
+	lines := strings.Split(clean(text), "\n")
+	out := make([]string, 0, len(lines))
+	fenced := false
+	for i := 0; i < len(lines); {
+		line := lines[i]
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			out = append(out, line)
+			i++
+			continue
+		}
+		if _, _, ok := keyValueLine(line); fenced || !ok {
+			out = append(out, line)
+			i++
+			continue
+		}
+		j := i
+		var labels, values []string
+		for j < len(lines) {
+			label, value, ok := keyValueLine(lines[j])
+			if !ok {
+				break
+			}
+			labels, values = append(labels, label), append(values, value)
+			j++
+		}
+		if len(labels) >= 2 {
+			for k := range labels {
+				out = append(out, fieldBlock(labels[k], values[k], width))
+			}
+		} else {
+			out = append(out, line)
+		}
+		i = j
+	}
+	return strings.Join(out, "\n")
+}
+
+func keyValueLine(line string) (string, string, bool) {
+	s := strings.TrimRight(line, " \t")
+	indent := len(s) - len(strings.TrimLeft(s, " "))
+	if indent > 3 {
+		return "", "", false
+	}
+	s = strings.TrimLeft(s, " ")
+	var rest string
+	switch {
+	case strings.HasPrefix(s, "- "), strings.HasPrefix(s, "* "):
+		rest = s[2:]
+	case strings.HasPrefix(s, "• "):
+		rest = strings.TrimPrefix(s, "• ")
+	default:
+		return "", "", false
+	}
+	rest = strings.TrimSpace(rest)
+	full, ascii := strings.Index(rest, "："), strings.Index(rest, ":")
+	cut, sep := -1, 0
+	switch {
+	case full >= 0 && (ascii < 0 || full < ascii):
+		cut, sep = full, len("：")
+	case ascii >= 0:
+		cut, sep = ascii, 1
+	}
+	if cut <= 0 {
+		return "", "", false
+	}
+	label := strings.TrimSpace(rest[:cut])
+	value := strings.TrimSpace(rest[cut+sep:])
+	if label == "" || value == "" || ansi.StringWidth(label) > labelWidth || sep == 1 && strings.HasPrefix(value, "//") {
+		return "", "", false
+	}
+	letter := false
+	for _, r := range label {
+		switch {
+		case unicode.IsLetter(r):
+			letter = true
+		case unicode.IsDigit(r), r == ' ', r == '-', r == '_', r == '/', r == '.', r == '(', r == ')', r == '（', r == '）', r == '·':
+		default:
+			return "", "", false
+		}
+	}
+	if !letter {
+		return "", "", false
+	}
+	return label, value, true
+}
+
 // fieldBlock aligns a label in the shared fixed-width column and wraps a long
 // value under it, keeping the value column intact.
 func fieldBlock(label, value string, width int) string {
+	if width <= 0 {
+		return fieldRow(label, value)
+	}
 	prefix := fieldRow(label, "")
 	value = strings.TrimSpace(clean(value))
 	if value == "" {

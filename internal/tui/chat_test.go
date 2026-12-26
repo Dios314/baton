@@ -423,16 +423,16 @@ func TestFieldAlignmentAcrossDetails(t *testing.T) {
 	check(t, summary, "时间", stamp(at))
 
 	w := core.Work{WorkSpec: core.WorkSpec{Goal: "目标", Output: "artifacts/report.md", Contains: "TOTAL", MaxSteps: 4}, Version: 2, State: "failed", Progress: "进行中", Evidence: "sha", Error: "boom"}
-	detail := ansi.Strip(workDetail(w))
+	detail := ansi.Strip(workDetail(w, 0))
 	for label, value := range map[string]string{"状态": "失败", "步骤": "2 / 4", "进度": "进行中", "交付": "artifacts/report.md", "验收条件": "包含 TOTAL", "证据": "sha", "错误": "boom"} {
 		check(t, detail, label, value)
 	}
-	done := ansi.Strip(workDetail(core.Work{WorkSpec: core.WorkSpec{Output: "artifacts/x.md"}, State: "completed"}))
+	done := ansi.Strip(workDetail(core.Work{WorkSpec: core.WorkSpec{Output: "artifacts/x.md"}, State: "completed"}, 0))
 	check(t, done, "回执", "工作已完成，交付文件通过验收")
 
 	timer := core.Timer{Schedule: core.Schedule{Instruction: "提醒", Due: at}, State: "armed"}
-	check(t, ansi.Strip(timerDetail(timer)), "状态", "待触发")
-	check(t, ansi.Strip(timerDetail(timer)), "时间", at.Local().Format(time.DateTime))
+	check(t, ansi.Strip(timerDetail(timer, 0)), "状态", "待触发")
+	check(t, ansi.Strip(timerDetail(timer, 0)), "时间", at.Local().Format(time.DateTime))
 
 	q := core.Question{
 		ID: "q1", Thread: "chat", State: "answered", Asked: at,
@@ -440,8 +440,40 @@ func TestFieldAlignmentAcrossDetails(t *testing.T) {
 		Reply:   &core.Receipt{Answer: core.Answer{Choices: []core.Choice{{ID: "item", Selected: []string{"a"}}}}},
 		Reason:  "按规则",
 	}
-	qtext := ansi.Strip(questionText(q))
+	qtext := ansi.Strip(questionText(q, 0))
 	check(t, qtext, "附件", "artifacts/a.md")
 	check(t, qtext, "答复", "全部")
 	check(t, qtext, "原因", "按规则")
+}
+
+func TestDetailReflowsOnResize(t *testing.T) {
+	m := New("http://localhost").(*model)
+	id := strings.Repeat("会话-abc", 7)
+	run := core.Run{Agent: "codex", Model: "codex", Session: id, ID: "run-1", EventID: "e-1"}
+	m.show("运行记录", func(w int) string { return runDetail(run, w) })
+	for _, width := range []int{112, 36, 52, 112} {
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 21})
+		content := ansi.Strip(m.scroll.View())
+		_, rest, ok := strings.Cut(content, fieldRow("会话", ""))
+		if !ok {
+			t.Fatal("session missing", content)
+		}
+		var got strings.Builder
+		for i, line := range strings.Split(rest, "\n") {
+			if strings.HasPrefix(line, "运行") {
+				break
+			}
+			if i > 0 {
+				var indented bool
+				line, indented = strings.CutPrefix(line, "          ")
+				if !indented {
+					t.Fatalf("lost indentation in %q", line)
+				}
+			}
+			got.WriteString(strings.TrimSpace(line))
+		}
+		if got.String() != id {
+			t.Fatalf("width %d: %q vs %q\n%s", width, got.String(), id, content)
+		}
+	}
 }

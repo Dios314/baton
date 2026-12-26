@@ -81,7 +81,7 @@ func (m *model) layout(reset bool) {
 	case m.file != nil:
 		m.scroll.SetContent(fileText(*m.file, w))
 	case m.title != "":
-		m.scroll.SetContent(ansi.Hardwrap(clean(m.detail), w, true))
+		m.scroll.SetContent(ansi.Hardwrap(clean(m.detail(w)), w, true))
 	case m.loc.page == chatView:
 		m.scroll.SetContent(m.chatContent(w))
 	default:
@@ -105,7 +105,7 @@ func (m *model) summary(h int) string {
 	if goal == "" {
 		goal = "尚未填写目标"
 	}
-	goal = ansi.Hardwrap(ansi.Truncate(goal, 104, "…"), 27, false)
+	goal = ansi.Wrap(ansi.Truncate(goal, 104, "…"), 27, "")
 	rows := []string{violet.Render("项目目标"), goal, "", line.Render(strings.Repeat("─", 27)),
 		strong.Render("运行状态"),
 		fieldRow("待处理", fmt.Sprint(p.Pending)),

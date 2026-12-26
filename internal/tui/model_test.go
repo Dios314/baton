@@ -149,7 +149,7 @@ func TestRunDetailColumns(t *testing.T) {
 		"",
 		"last error",
 	}
-	if got := runDetail(run); got != strings.Join(want, "\n") {
+	if got := runDetail(run, 0); got != strings.Join(want, "\n") {
 		t.Fatalf("unexpected run detail:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
 	}
 	for _, label := range []string{"执行器", "模型", "会话", "推理强度", "会话配置", "环境变量", "Skill", "MCP", "脚本", "退出码", "Token", "失败草稿", "草稿来源", "运行", "事件"} {
@@ -181,7 +181,7 @@ func TestRunDetailDefaults(t *testing.T) {
 		Runtime: &core.RuntimeReceipt{},
 		At:      at, State: "failed",
 	}
-	got := runDetail(run)
+	got := runDetail(run, 0)
 	for _, hidden := range []string{"执行器", "会话", "推理强度", "会话配置", "环境变量", "Skill", "MCP", "脚本", "退出码", "输出已截断", "标准输出", "标准错误", "Token", "失败草稿", "草稿来源"} {
 		if strings.Contains(got, hidden) {
 			t.Fatalf("unexpected %q in default detail:\n%s", hidden, got)
@@ -199,19 +199,19 @@ func TestRunDetailDefaults(t *testing.T) {
 	if got != want {
 		t.Fatalf("unexpected default detail:\n%q\nwant:\n%q", got, want)
 	}
-	if !strings.Contains(runDetail(core.Run{Model: "codex", Agent: "codex"}), "执行器    codex") ||
-		strings.Contains(runDetail(core.Run{Model: "codex", Agent: "codex"}), "模型") {
+	if !strings.Contains(runDetail(core.Run{Model: "codex", Agent: "codex"}, 0), "执行器    codex") ||
+		strings.Contains(runDetail(core.Run{Model: "codex", Agent: "codex"}, 0), "模型") {
 		t.Fatal("same agent and model should render only 执行器")
 	}
 	external := core.Run{Model: "demo", External: true}
-	if !strings.Contains(runDetail(external), "Token     无记录") {
+	if !strings.Contains(runDetail(external, 0), "Token     无记录") {
 		t.Fatal("missing external token placeholder")
 	}
 }
 
 func TestRunDetailKeepsLongValue(t *testing.T) {
 	long := strings.Repeat("中文value", 20)
-	got := runDetail(core.Run{Model: long})
+	got := runDetail(core.Run{Model: long}, 0)
 	if !strings.Contains(got, "模型      "+long) {
 		t.Fatalf("long value was truncated:\n%s", got)
 	}

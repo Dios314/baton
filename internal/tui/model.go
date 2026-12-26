@@ -34,7 +34,8 @@ type model struct {
 	scroll               viewport.Model
 	form                 *huh.Form
 	finish               func() tea.Cmd
-	detail, title        string
+	title                string
+	detail               func(int) string
 	file                 *document
 	retry                *action
 	chatAgents           map[string]string
@@ -95,7 +96,7 @@ func (m *model) refresh() tea.Cmd {
 func (m *model) navigate(where location) tea.Cmd {
 	m.ready = false
 	m.keys = nil
-	m.title, m.detail = "", ""
+	m.title, m.detail = "", nil
 	m.file = nil
 	m.loc = where
 	return m.refresh()
@@ -269,7 +270,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.refresh()
 		}
 		m.file = &v.doc
-		m.show(v.doc.File.Path, "")
+		m.show(v.doc.File.Path, nil)
 		return m, nil
 	}
 	key, pressed := msg.(tea.KeyPressMsg)
@@ -332,7 +333,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.title != "" {
 		if k == "esc" || k == "enter" || k == "?" {
-			m.title, m.detail, m.file = "", "", nil
+			m.title, m.detail, m.file = "", nil, nil
 			m.layout(true)
 			return m, m.refresh()
 		}
@@ -342,7 +343,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.notice = ""
 	switch k {
 	case "?":
-		m.show("键盘操作", helpText)
+		m.show("键盘操作", func(int) string { return helpText })
 		return m, nil
 	case "r":
 		return m, m.refresh()
@@ -492,7 +493,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *model) show(title, text string) {
+func (m *model) show(title string, text func(int) string) {
 	m.title, m.detail = title, text
 	m.layout(true)
 }
@@ -539,16 +540,16 @@ func (m *model) choose(key string) tea.Cmd {
 		if q.State == "open" {
 			return m.answer(q)
 		}
-		m.show("问题记录 · #"+q.Thread, questionText(q))
+		m.show("问题记录 · #"+q.Thread, func(width int) string { return questionText(q, width) })
 	case timers:
 		t := m.data.timers[i]
-		m.show("定时跟进 · #"+t.Thread, timerDetail(t))
+		m.show("定时跟进 · #"+t.Thread, func(width int) string { return timerDetail(t, width) })
 	case runs:
 		run := m.data.runs[i]
-		m.show("运行记录 · #"+run.Thread, runDetail(run))
+		m.show("运行记录 · #"+run.Thread, func(width int) string { return runDetail(run, width) })
 	case work:
 		w := m.data.works[i]
-		m.show("长程任务 · #"+w.Thread, workDetail(w))
+		m.show("长程任务 · #"+w.Thread, func(width int) string { return workDetail(w, width) })
 	}
 	return nil
 }
@@ -566,25 +567,25 @@ func fieldRow(label, value string) string {
 	return label + strings.Repeat(" ", max(labelGap, gap)) + value
 }
 
-func timerDetail(t core.Timer) string {
+func timerDetail(t core.Timer, width int) string {
 	return strings.Join([]string{
 		clean(t.Instruction),
 		"",
-		fieldRow("状态", state(t.State)),
-		fieldRow("时间", t.Due.Local().Format(time.DateTime)),
+		fieldBlock("状态", state(t.State), width),
+		fieldBlock("时间", t.Due.Local().Format(time.DateTime), width),
 	}, "\n")
 }
 
-func workDetail(w core.Work) string {
+func workDetail(w core.Work, width int) string {
 	lines := []string{
 		clean(w.Goal),
 		"",
-		fieldRow("状态", state(w.State)),
-		fieldRow("步骤", fmt.Sprintf("%d / %d", w.Version, w.MaxSteps)),
+		fieldBlock("状态", state(w.State), width),
+		fieldBlock("步骤", fmt.Sprintf("%d / %d", w.Version, w.MaxSteps), width),
 	}
 	add := func(label, value string) {
 		if clean(value) != "" {
-			lines = append(lines, fieldRow(label, clean(value)))
+			lines = append(lines, fieldBlock(label, clean(value), width))
 		}
 	}
 	add("进度", w.Progress)
@@ -598,10 +599,10 @@ func workDetail(w core.Work) string {
 	return strings.Join(lines, "\n")
 }
 
-func runDetail(run core.Run) string {
+func runDetail(run core.Run, width int) string {
 	lines := []string{fmt.Sprintf("%s  %s  %s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome)), ""}
 	add := func(label, value string) {
-		lines = append(lines, fieldRow(label, value))
+		lines = append(lines, fieldBlock(label, value, width))
 	}
 	if run.Agent == "" {
 		add("模型", run.Model)
@@ -658,7 +659,7 @@ func runDetail(run core.Run) string {
 	if run.RestoredFrom != "" {
 		add("草稿来源", run.RestoredFrom)
 	}
-	lines = append(lines, fieldRow("运行", run.ID), fieldRow("事件", run.EventID), "", run.Error)
+	lines = append(lines, fieldBlock("运行", run.ID, width), fieldBlock("事件", run.EventID, width), "", run.Error)
 	return strings.Join(lines, "\n")
 }
 
