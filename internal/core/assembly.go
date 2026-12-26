@@ -53,8 +53,15 @@ func serverIndex(servers map[string]MCPServer) map[string]string {
 	return index
 }
 
+func envNames(m map[string]string) []string {
+	if len(m) == 0 {
+		return []string{}
+	}
+	return slices.Sorted(maps.Keys(m))
+}
+
 func (p SessionPlan) receipt() *RuntimeReceipt {
-	return &RuntimeReceipt{Profile: p.Profile, Env: slices.Sorted(maps.Keys(p.Env)), Skills: skillIndex(p.Skills), MCP: serverIndex(p.MCP), Instructions: p.Instructions}
+	return &RuntimeReceipt{Profile: p.Profile, Env: envNames(p.Env), Skills: skillIndex(p.Skills), MCP: serverIndex(p.MCP), Instructions: p.Instructions}
 }
 
 func (c RuntimeConfig) plan(profile, fallback string, choices []AgentInfo) SessionPlan {
@@ -160,7 +167,7 @@ func (s *Store) RuntimeView(kind, profile, fallback string, choices []AgentInfo)
 		view.Revision, view.Active = ctrl.Revision, c.Active
 		switch kind {
 		case "env":
-			view.Items = slices.Sorted(maps.Keys(c.Env))
+			view.Items = envNames(c.Env)
 		case "skill":
 			view.Items = skillIndex(c.Skills)
 		case "mcp":

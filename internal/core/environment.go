@@ -77,6 +77,9 @@ func reservedEnv(k string) bool {
 }
 
 func validateVariables(m map[string]string, header bool) error {
+	if len(m) > 256 {
+		return invalid("too many variables or headers")
+	}
 	for k, v := range m {
 		if (!header && (!envKey.MatchString(k) || reservedEnv(k))) || (header && !headerKey.MatchString(k)) {
 			return invalid("invalid or reserved environment/header name")
@@ -84,7 +87,7 @@ func validateVariables(m map[string]string, header bool) error {
 		if len(v) > 16384 || strings.ContainsRune(v, 0) || header && strings.ContainsAny(v, "\r\n") || strings.Contains(secretRef.ReplaceAllString(v, ""), "${") {
 			return invalid("invalid value or reference for %s", k)
 		}
-		if confidential.MatchString(k) {
+		if confidential.MatchString(k) && !strings.EqualFold(k, "MAX_TOKENS") {
 			token := strings.TrimPrefix(v, "Bearer ")
 			if token == "" || secretRef.FindString(token) != token {
 				return invalid("%s requires a host reference", k)

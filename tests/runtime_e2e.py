@@ -105,6 +105,11 @@ def invoke(cli, agent, secret):
 def verify(root):
     with serve(root / "first", "fixture-pin-one") as cli:
         cli("project", "create", "p", "--title", "Runtime", "--goal", "Test")
+        assert cli("env", "list", "p")["items"] == []
+        assert cli("profile", "inspect", "p")["env_keys"] == []
+        cli("env", "set", "p", "MAX_TOKENS", "100")
+        assert cli("env", "list", "p")["items"] == ["MAX_TOKENS"]
+        cli("env", "unset", "p", "MAX_TOKENS")
         original = cli("file", "get", "p", "AGENTS.md")["content"]
         rev = cli("project", "status", "p")["revision"]
         cli("file", "put", "p", "inputs/rules.md", "--file", "-", "--revision", str(rev), data=b"release notes")
