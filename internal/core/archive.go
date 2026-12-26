@@ -1,0 +1,312 @@
+package core
+
+import (
+	"archive/zip"
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+const MaxArchive = 64 << 20
+
+type record struct {
+	Kind string          `json:"kind"`
+	ID   string          `json:"id"`
+	Data json.RawMessage `json:"data"`
+}
+type snapshot struct {
+	Format   int      `json:"format_version"`
+	ID       string   `json:"project_id"`
+	Revision int64    `json:"revision"`
+	Records  []record `json:"records"`
+}
+type manifestFile struct {
+	Path  string `json:"path"`
+	Bytes int    `json:"bytes"`
+	SHA   string `json:"sha256"`
+}
+type manifest struct {
+	Format   int            `json:"format_version"`
+	ID       string         `json:"project_id"`
+	Revision int64          `json:"revision"`
+	Files    []manifestFile `json:"files"`
+}
+
+// Export copies logical rows from a single consistent snapshot. Immutable
+// objects can subsequently be streamed without holding a database lock.
+func (s *Store) Export() ([]byte, error) {
+	var snap snapshot
+	var p Project
+	size := 0
+	err := s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil {
+			return err
+		}
+		if c.Owner != "" {
+			return fmt.Errorf("%w: wait for active run", ErrConflict)
+		}
+		p = c.Project
+		snap = snapshot{ID: p.ID, Revision: p.Revision, Format: 1}
+		rows, err := tx.Query("SELECT kind,id,data FROM records ORDER BY seq")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r record
+			var raw []byte
+			if err = rows.Scan(&r.Kind, &r.ID, &raw); err != nil {
+				return err
+			}
+			size += len(raw)
+			if size > MaxArchive {
+				return invalid("snapshot exceeds limit")
+			}
+			r.Data = raw
+			snap.Records = append(snap.Records, r)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	files := map[string][]byte{}
+	files["state/snapshot.json"], err = json.Marshal(snap)
+	if err != nil {
+		return nil, err
+	}
+	files["project.json"], err = json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	size = len(files["state/snapshot.json"]) + len(files["project.json"])
+	for _, r := range snap.Records {
+		switch r.Kind {
+		case "operation", "message":
+			var item struct {
+				State string `json:"state"`
+			}
+			if err = json.Unmarshal(r.Data, &item); err != nil {
+				return nil, err
+			}
+			if item.State == "started" || item.State == "sending" {
+				return nil, fmt.Errorf("%w: in-flight operation", ErrConflict)
+			}
+		case "version", "doc":
+			var d Document
+			if err = json.Unmarshal(r.Data, &d); err != nil {
+				return nil, err
+			}
+			if d.Deleted {
+				continue
+			}
+			path := "state/objects/" + d.SHA
+			if r.Kind == "doc" {
+				path = d.Path
+			}
+			if _, exists := files[path]; exists {
+				continue
+			}
+			content, err := s.read(d)
+			if err != nil {
+				return nil, err
+			}
+			size += len(content)
+			if size > MaxArchive {
+				return nil, invalid("archive exceeds limit")
+			}
+			files[path] = []byte(content)
+		}
+	}
+	m := manifest{Format: 1, ID: p.ID, Revision: p.Revision}
+	names := make([]string, 0, len(files))
+	for path := range files {
+		names = append(names, path)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		b := files[name]
+		m.Files = append(m.Files, manifestFile{name, len(b), digest(b)})
+	}
+	files["manifest.json"], err = json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	if size+len(files["manifest.json"]) > MaxArchive || len(names) > 9999 {
+		return nil, invalid("archive exceeds limit")
+	}
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	for _, name := range append(names, "manifest.json") {
+		f, err := z.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = f.Write(files[name]); err != nil {
+			return nil, err
+		}
+	}
+	if err = z.Close(); err != nil {
+		return nil, err
+	}
+	if buf.Len() > MaxArchive {
+		return nil, invalid("archive exceeds limit")
+	}
+	return buf.Bytes(), nil
+}
+
+func unpack(b []byte) (map[string][]byte, snapshot, error) {
+	var snap snapshot
+	bad := invalid("damaged or unsupported archive")
+	if len(b) > MaxArchive {
+		return nil, snap, bad
+	}
+	z, e := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if e != nil || len(z.File) > 10000 {
+		return nil, snap, bad
+	}
+	files := map[string][]byte{}
+	left := int64(MaxArchive)
+	for _, f := range z.File {
+		path := f.Name
+		if !fs.ValidPath(path) || strings.Contains(path, "\\") || !f.Mode().IsRegular() || f.UncompressedSize64 > uint64(left) {
+			return nil, snap, bad
+		}
+		if _, exists := files[path]; exists {
+			return nil, snap, bad
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, snap, bad
+		}
+		data, err := io.ReadAll(io.LimitReader(r, left+1))
+		r.Close()
+		left -= int64(len(data))
+		if err != nil || left < 0 {
+			return nil, snap, bad
+		}
+		files[path] = data
+	}
+	var m manifest
+	if json.Unmarshal(files["manifest.json"], &m) != nil || m.Format != 1 || !identifier.MatchString(m.ID) || len(m.Files) != len(files)-1 {
+		return nil, snap, bad
+	}
+	seen := map[string]bool{"manifest.json": true}
+	for _, f := range m.Files {
+		data, ok := files[f.Path]
+		if !ok || seen[f.Path] || len(data) != f.Bytes || digest(data) != f.SHA {
+			return nil, snap, bad
+		}
+		seen[f.Path] = true
+	}
+	if json.Unmarshal(files["state/snapshot.json"], &snap) != nil || snap.Format != 1 || snap.ID != m.ID || snap.Revision != m.Revision {
+		return nil, snap, bad
+	}
+	return files, snap, nil
+}
+
+// Import never opens a database supplied by a peer. Restore into a temporary
+// directory, validate references, and publish only a complete frozen project.
+func Import(root string, b []byte) (*Store, error) {
+	files, snap, err := unpack(b)
+	if err != nil {
+		return nil, err
+	}
+	dest := filepath.Join(root, snap.ID)
+	if _, err = os.Lstat(dest); err == nil {
+		return nil, ErrConflict
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(root, ".import-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	s, err := openStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	err = s.transaction(func(tx *sql.Tx) error {
+		for _, r := range snap.Records {
+			switch r.Kind {
+			case "event", "question", "timer", "meta", "message", "operation", "run":
+			case "version", "doc":
+				var d Document
+				if json.Unmarshal(r.Data, &d) != nil || !validPath(d.Path) || d.Revision > snap.Revision || d.Revision < 1 || r.Kind == "doc" && r.ID != d.Path {
+					return invalid("file record")
+				}
+				if !d.Deleted {
+					data, ok := files["state/objects/"+d.SHA]
+					if !ok || len(data) > MaxFile || digest(data) != d.SHA || len(data) != d.Bytes {
+						return invalid("object mismatch")
+					}
+					if r.Kind == "doc" {
+						if view, ok := files[d.Path]; !ok || !bytes.Equal(data, view) {
+							return invalid("view mismatch")
+						}
+					}
+					if err := atomicFile(s.object(d.SHA), data); err != nil {
+						return err
+					}
+				}
+			default:
+				return invalid("unknown record kind")
+			}
+			if _, e := tx.Exec("INSERT INTO records(kind,id,data) VALUES(?,?,?)", r.Kind, r.ID, string(r.Data)); e != nil {
+				return invalid("duplicate or invalid record")
+			}
+		}
+		c, err := control(tx)
+		if err != nil {
+			return invalid("missing control record")
+		}
+		var p Project
+		if json.Unmarshal(files["project.json"], &p) != nil || fingerprint(c.Project) != fingerprint(p) || c.Format != 1 || c.ID != snap.ID || c.Revision != snap.Revision || c.Owner != "" || c.Mode != "privileged" {
+			return invalid("project mismatch")
+		}
+		if _, err = time.LoadLocation(c.Timezone); err != nil {
+			return invalid("timezone")
+		}
+		for _, name := range c.ReadOrder {
+			d, e := get[Document](tx, "doc", name)
+			if e != nil || d.Deleted {
+				return invalid("missing required file")
+			}
+		}
+		qs, err := list[Question](tx, "question", "AND data->>'state'='open'")
+		if err != nil {
+			return invalid("question")
+		}
+		for _, q := range qs {
+			ok, e := q.validRefs(tx)
+			if e != nil || !ok || q.Request.Validate() != nil {
+				return invalid("question references")
+			}
+		}
+		c.Status = "frozen"
+		c.Epoch++
+		c.Until = 0
+		return save(tx, c)
+	})
+	closeErr := s.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if err = os.Rename(dir, dest); err != nil {
+		return nil, err
+	}
+	return Open(dest)
+}
