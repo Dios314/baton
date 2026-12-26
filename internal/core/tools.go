@@ -119,6 +119,9 @@ func (t *Tools) Execute(ctx context.Context, key string, args map[string]any) (s
 	}
 	// Persist the receipt even if the lease was lost during the external call.
 	result, err := t.connector(ctx, op)
+	if err == nil && strings.TrimSpace(result) == "" {
+		err = errors.New("missing tool receipt")
+	}
 	if err != nil {
 		op.State = "unknown"
 	} else {

@@ -13,6 +13,9 @@
 | A13 | `TestA13DeliveryIndependent` | 模拟出站失败、重试成功，未重新执行模型 |
 | A14 | `TestA14FrozenTransfer`、`TestQuoteHTTPTransfer` | 损坏归档拒绝，第二个数据根默认冻结，确认后按原问题恢复 |
 | A15 | `TestA15WorkOptionalPriorityRecoveryAndAcceptance`、`TestWorkStops`、`TestLongWorkHTTP` | 默认关闭长程扩展运行核心测试。开启后检查优先级、交付物、停止条件、人机交接和重启 |
+| 常驻调度 | `TestServeIndependentSchedulingAndDelivery`、`TestOutboxRechecksExpirationAndRequiresReceipt` | 挂起推理时入队定时事件、提醒与过期。挂起投递时继续处理事件。投递前再查有效期，空回执进入未知状态 |
+| 外部写入恢复 | `TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry`、`TestUnconfirmedToolBlocksOnlyItsEvent` | 模拟回执落盘前中断。自动与手动重试均被拦截，核对后恢复原任务，其他线程照常处理 |
+| 跨会话交付 | `TestCheckpointQuestionAndModelHandoff` | 模拟模型 HTTP 端点，真实适配器和存储。拒绝未达标的草稿，提问后关闭服务，换模型名重开同一目录，核对重复答复、最终 CSV 与文件摘要 |
 | 控制台 | `TestBrowser` | 1280 与 390 像素，建项目、提问、空答校验、刷新恢复、选择货款、暂停恢复、关闭问题、查看记录、切换线程收发消息、核对 CSV 预览和同名更新后的下载内容 |
 
 ## 范围说明

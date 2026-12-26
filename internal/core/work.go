@@ -27,6 +27,8 @@ type Work struct {
 	Question        string `json:"question_id,omitempty"`
 	InitialRevision int64  `json:"initial_revision"`
 	Repeated        int    `json:"unchanged_steps"`
+	FailedEvent     string `json:"failed_event_id,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 type Checkpoint struct {
 	Summary string `json:"summary"`

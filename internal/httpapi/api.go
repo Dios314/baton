@@ -49,7 +49,7 @@ func write(w http.ResponseWriter, v any, err error) {
 func (s *Service) Handler(webDir string) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "mode": "privileged"}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "mode": "privileged", "long_work": s.longWork}, nil)
 	})
 	api.HandleFunc("GET /projects", func(w http.ResponseWriter, r *http.Request) { v, e := s.projects(); write(w, v, e) })
 	api.HandleFunc("POST /projects", func(w http.ResponseWriter, r *http.Request) {

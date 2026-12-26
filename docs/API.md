@@ -35,7 +35,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 
 ## 路由索引
 
-下表路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects` 和 `GET /api/health`。
+下表路径相对 `/api/projects/{project_id}`。宿主另外提供 `GET /api/projects`、`POST /api/projects` 和 `GET /api/health`。健康检查返回 `ok`、`model`、`mode` 和 `long_work`，最后一项表示当前宿主是否启用了分段任务。
 
 | 方法和路径 | 说明 |
 |---|---|
@@ -52,6 +52,10 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 | `POST /pause`、`POST /resume` | 暂停执行和投递，或恢复调度 |
 | `POST /export`、`POST /activate` | 下载归档或接管冻结副本 |
 | `GET /work`、`POST /work`、`DELETE /work/{work_id}` | 可选分段工作，查看、创建与取消 |
+
+模型执行、定时扫描、出站投递可以独立推进。同一项目仍然串行执行模型。推理期间到期的定时器会先入队，待取得执行权后再调用模型。已过期的问题不再投递。出站渠道必须返回非空回执，否则记录为 `unknown`。
+
+如果崩溃前发出的外部操作还在进行或结果未知，事件会在重新执行前被隔离。`POST /events/{id}/retry` 此时返回 409。通过 `GET /operations` 查找操作，用 `run_id` 与执行记录对应。在外部系统核实成功后，调用 `POST /operations/{op}/reconcile` 提交实际回执，再重试原事件。分段任务因事件隔离或耗尽重试次数而失败时，`GET /work` 会返回 `state=failed`、`failed_event_id` 和 `error`。成功重新入队后沿用原检查点和运行预算。
 
 文件写入格式为 `{"expected_revision":1,"content":"正文"}`。版本来自项目 `/status`，单文件限制 2 MiB UTF-8。支持 `AGENTS.md`、`goal.md` 及 `inputs/`、`work/`、`memory/`、`artifacts/` 下的一级文件。标识和文件名使用 1–64 个英文字母、数字、下划线、短横线或点，首位不能是点。普通 JSON 请求最大 4 MiB。
 

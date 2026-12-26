@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -35,10 +36,10 @@ func queueMessage(tx *sql.Tx, m Message) error {
 func (s *Store) Messages() ([]Message, error) {
 	return list[Message](s.db, "message", "ORDER BY seq DESC LIMIT 100")
 }
-func validMessage(tx *sql.Tx, m Message) (bool, error) {
+func validMessage(tx *sql.Tx, m Message, now time.Time) (bool, error) {
 	if m.QuestionID != "" {
 		q, e := get[Question](tx, "question", m.QuestionID)
-		return q.State == "open", e
+		return q.State == "open" && (q.Request.Expires == nil || now.Before(*q.Request.Expires)), e
 	}
 	if m.EventID != "" {
 		e, err := get[Entry](tx, "event", m.EventID)
@@ -67,7 +68,7 @@ func (s *Store) Deliver(ctx context.Context, sink Sink) (bool, error) {
 			return err
 		}
 		m = items[0]
-		ok, err := validMessage(tx, m)
+		ok, err := validMessage(tx, m, s.clock())
 		if err != nil {
 			return err
 		}
@@ -88,6 +89,10 @@ func (s *Store) Deliver(ctx context.Context, sink Sink) (bool, error) {
 		return m.ID != "", err
 	}
 	receipt, sendErr := sink(ctx, m)
+	if sendErr == nil && strings.TrimSpace(receipt) == "" {
+		// A successful transport without an acknowledgement is ambiguous.
+		sendErr = ErrUnknown
+	}
 	m.State = "delivered"
 	m.Receipt = receipt
 	m.Error = ""

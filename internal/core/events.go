@@ -118,6 +118,25 @@ func (s *Store) Retry(id string) error {
 		if e.State != "failed" {
 			return ErrConflict
 		}
+		if err = checkOperations(tx, e.ID); err != nil {
+			return err
+		}
+		if e.WorkID != "" {
+			w, err := get[Work](tx, "work", e.WorkID)
+			if err != nil {
+				return err
+			}
+			// Older project snapshots may have a failed event with a
+			// still-ready job. Never resurrect a cancelled or completed job.
+			if w.State == "failed" && w.FailedEvent == e.ID {
+				w.State, w.FailedEvent, w.Error = "ready", "", ""
+				if err = put(tx, "work", w.ID, w); err != nil {
+					return err
+				}
+			} else if w.State != "ready" {
+				return ErrConflict
+			}
+		}
 		e.State = "pending"
 		e.Attempts = 0
 		e.Error = ""
@@ -128,6 +147,41 @@ func (s *Store) Retry(id string) error {
 		s.signal()
 	}
 	return err
+}
+
+// An interrupted session can choose a different semantic key on replay.
+// Guard the event itself before letting a replacement session plan tools.
+func checkOperations(tx *sql.Tx, eventID string) error {
+	var unresolved bool
+	err := tx.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM records op JOIN records r
+		ON r.kind='run' AND r.id=op.data->>'run_id'
+		WHERE op.kind='operation' AND op.data->>'state' IN ('started','unknown')
+		AND r.data->>'event_id'=? )`, eventID).Scan(&unresolved)
+	if err != nil {
+		return err
+	}
+	if unresolved {
+		return fmt.Errorf("%w: reconcile external operation before retry", ErrConflict)
+	}
+	return nil
+}
+
+func quarantine(tx *sql.Tx, e Entry, reason string) error {
+	e.State, e.Error = "failed", reason
+	if e.WorkID != "" {
+		w, err := get[Work](tx, "work", e.WorkID)
+		if err != nil {
+			return err
+		}
+		if w.State == "ready" {
+			w.State, w.FailedEvent, w.Error = "failed", e.ID, reason
+			if err = put(tx, "work", w.ID, w); err != nil {
+				return err
+			}
+		}
+	}
+	return put(tx, "event", e.ID, e)
 }
 
 func payload(v any) map[string]any {

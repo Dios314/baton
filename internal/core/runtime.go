@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -266,6 +267,14 @@ func (s *Store) guard(tx *sql.Tx, run Run) (Control, error) {
 	return c, nil
 }
 
+// Advance both schedules in one transaction. This never acquires a model lease.
+func advanceClock(tx *sql.Tx, c Control, now time.Time) error {
+	if err := fire(tx, c, now); err != nil {
+		return err
+	}
+	return maintainQuestions(tx, now)
+}
+
 func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error) {
 	err = s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
@@ -281,10 +290,7 @@ func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error)
 				return err
 			}
 		}
-		if err = fire(tx, c, now); err != nil {
-			return err
-		}
-		if err = maintainQuestions(tx, now); err != nil {
+		if err = advanceClock(tx, c, now); err != nil {
 			return err
 		}
 		entries, err := list[Entry](tx, "event", "AND data->>'state'='pending' AND data->>'ready_ms'<=? AND (? OR data->>'work_id' IS NULL) ORDER BY (data->>'type'='work.continue'), seq LIMIT 64", now.UnixMilli(), s.workEnabled.Load())
@@ -315,6 +321,17 @@ func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error)
 					return err
 				}
 				continue
+			}
+			if e.Attempts > 0 {
+				if err = checkOperations(tx, e.ID); err != nil {
+					if !errors.Is(err, ErrConflict) {
+						return err
+					}
+					if err = quarantine(tx, e, err.Error()); err != nil {
+						return err
+					}
+					continue
+				}
 			}
 			c.Epoch++
 			c.Owner = ID("run")
@@ -454,12 +471,14 @@ func (s *Store) fail(run Run, e Entry, cause error) error {
 		e.State = "pending"
 		e.Error = run.Error
 		e.Ready = now.Add(backoff(e.Attempts)).UnixMilli()
-		if e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
-			e.State = "failed"
-		}
 		c.Owner = ""
 		c.Until = 0
-		if err = put(tx, "event", e.ID, e); err != nil {
+		if e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
+			err = quarantine(tx, e, run.Error)
+		} else {
+			err = put(tx, "event", e.ID, e)
+		}
+		if err != nil {
 			return err
 		}
 		if err = put(tx, "run", run.ID, run); err != nil {
@@ -506,29 +525,76 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	return true, err
 }
 
-func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sink) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		worked, err := s.Step(ctx, agent, conn)
-		if err != nil {
-			slog.Error("worker", "error", err)
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		sent, err := s.Deliver(ctx, sink)
-		if err != nil {
-			slog.Error("delivery", "error", err)
-		}
-		if err == nil && (sent || worked) {
-			continue
-		}
+// Drain one durable queue on each wake. A wake is only a hint: the periodic
+// scan also covers a lost signal, a past-due backoff and a process restart.
+func drain(ctx context.Context, name string, wake <-chan struct{}, next func() (bool, error)) {
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.wake:
+		case <-wake:
+		}
+		for ctx.Err() == nil {
+			worked, err := next()
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Error(name, "error", err)
+				}
+				break
+			}
+			if !worked {
+				break
+			}
+		}
+	}
+}
+
+func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sink) {
+	delivery := make(chan struct{}, 1)
+	notify := func() {
+		select {
+		case delivery <- struct{}{}:
+		default:
+		}
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		drain(ctx, "delivery", delivery, func() (bool, error) {
+			return s.Deliver(ctx, sink)
+		})
+	})
+	wg.Go(func() {
+		drain(ctx, "worker", s.wake, func() (bool, error) {
+			worked, err := s.Step(ctx, agent, conn)
+			// Deliver committed changes without waiting on the next model call.
+			notify()
+			return worked, err
+		})
+	})
+	defer wg.Wait()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	s.signal()
+	notify()
+	for {
+		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
+			// claim advances the clock on idle scans. While a run owns the
+			// lease, the clock must still progress independently of inference.
+			err := s.transaction(func(tx *sql.Tx) error {
+				c, err := control(tx)
+				if err != nil || c.Status != "active" || c.Owner == "" {
+					return err
+				}
+				return advanceClock(tx, c, s.clock())
+			})
+			if err != nil {
+				slog.Error("scheduler", "error", err)
+			}
+			s.signal()
+			notify()
 		}
 	}
 }
