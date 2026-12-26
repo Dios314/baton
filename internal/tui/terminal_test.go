@@ -1,0 +1,121 @@
+package tui
+
+import (
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"alwayson/internal/agent"
+	"alwayson/internal/httpapi"
+)
+
+// TestTerminal exercises a real PTY and the compiled executable against a
+// temporary HTTP service. The user's running service is never contacted.
+func TestTerminal(t *testing.T) {
+	if os.Getenv("ALWAYSON_TUI_TEST") != "1" {
+		t.Skip("run make tui-e2e with tmux installed")
+	}
+	service, err := httpapi.New(t.TempDir(), agent.Demo{}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	server := httptest.NewServer(service.Handler(""))
+	defer server.Close()
+	socket := t.TempDir() + "/tmux"
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "tmux", append([]string{"-S", socket, "-f", "/dev/null"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %v: %s %v", args, out, err)
+		}
+		return string(out)
+	}
+	run("new-session", "-d", "-x", "90", "-y", "26", "-s", "test", "env", "-u", "NO_COLOR", "TERM=xterm-256color", "../../bin/alwayson-tui", "-server", server.URL)
+	defer exec.Command("tmux", "-S", socket, "kill-session", "-t", "test").Run()
+	wait := func(needle string) {
+		t.Helper()
+		for deadline := time.Now().Add(6 * time.Second); ; time.Sleep(60 * time.Millisecond) {
+			got := run("capture-pane", "-p")
+			if strings.Contains(got, needle) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("missing %q in terminal\n%s", needle, got)
+			}
+		}
+	}
+	press := func(keys ...string) {
+		run(append([]string{"send-keys"}, keys...)...)
+		time.Sleep(120 * time.Millisecond)
+	}
+	wait("从一个项目开始")
+	press("n")
+	wait("项目名称")
+	press("采购", "Enter")
+	press("核对运费", "Enter")
+	wait("按 d")
+	press("d")
+	wait("按 a 回答")
+	press("a")
+	wait("只计货款 8800 元")
+	press("Enter")
+	wait("请先选择一项")
+	press("Down", "Down", "Enter")
+	wait("已按「只计货款」写入 8800 元")
+	press("4")
+	wait("artifacts/comparison.csv")
+	press("Enter")
+	wait("T42,只计货款,8800,8800,350")
+	run("resize-window", "-x", "46", "-y", "17")
+	wait("CSV 原文")
+	press("Escape")
+	wait("预览文件")
+	press("t")
+	wait("对话线程")
+	press("n")
+	wait("线程名")
+	press("second", "Enter")
+	wait("# second")
+	press("i")
+	press("独立线程", "Enter")
+	wait("离线演示已收到")
+	if strings.Contains(run("capture-pane", "-p"), "只计货款") {
+		t.Error("cross-thread message leak")
+	}
+	run("resize-window", "-x", "98", "-y", "28")
+	press("3")
+	wait("还没有跟进")
+	press("n")
+	wait("多久后提醒")
+	press("Enter")
+	press("明天核对", "Enter")
+	wait("明天核对")
+	press("x")
+	wait("取消跟进")
+	press("y")
+	wait("已取消")
+	press("6")
+	wait("暂无长程任务")
+	press("n")
+	wait("任务目标")
+	press("整理报告", "Enter")
+	press("Enter")
+	press("Enter")
+	press("Enter")
+	wait("已完成")
+	press("Enter")
+	wait("DEMO_COMPLETE")
+	press("Escape")
+	wait("新建长程任务")
+	press("q")
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if exec.Command("tmux", "-S", socket, "has-session", "-t", "test").Run() != nil {
+			return
+		}
+	}
+	t.Fatal("terminal did not exit")
+}

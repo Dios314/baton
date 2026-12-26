@@ -1,9 +1,21 @@
-.PHONY: all server web test e2e run
+.PHONY: all server terminal tui serve web test e2e tui-e2e run
 
-all: server web
+all: server terminal web
 
 server:
 	go build -trimpath -o bin/alwayson ./cmd/alwayson
+
+terminal:
+	go build -trimpath -o bin/alwayson-tui ./cmd/alwayson-tui
+
+serve: server
+	./bin/alwayson -web="" $(ARGS)
+
+tui: terminal
+	./bin/alwayson-tui $(ARGS)
+
+tui-e2e: terminal
+	ALWAYSON_TUI_TEST=1 go test -count=1 -run '^TestTerminal$$' -v ./internal/tui
 
 web/node_modules/.installed: web/package.json web/package-lock.json
 	npm --prefix web ci --no-audit --no-fund

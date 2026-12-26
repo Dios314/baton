@@ -1,0 +1,204 @@
+// Package tui provides a terminal client. The server remains the only owner of
+// the project directory, event processing and idempotency ledger.
+package tui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"alwayson/internal/core"
+)
+
+type client struct {
+	base string
+	http *http.Client
+}
+
+func (c client) do(ctx context.Context, method, path string, body, target any) error {
+	var data []byte
+	var err error
+	if body != nil {
+		data, err = json.Marshal(body)
+		if err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+"/api"+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	dec := json.NewDecoder(io.LimitReader(res.Body, 16<<20))
+	if res.StatusCode != http.StatusOK {
+		var e struct{ Error string }
+		if dec.Decode(&e) != nil || e.Error == "" {
+			e.Error = res.Status
+		}
+		return fmt.Errorf("%s", e.Error)
+	}
+	if target == nil {
+		_, err = io.Copy(io.Discard, res.Body)
+		return err
+	}
+	return dec.Decode(target)
+}
+
+type page int
+
+const (
+	chat page = iota
+	questions
+	timers
+	files
+	runs
+	work
+	projects
+	threads
+)
+
+type location struct {
+	project, thread string
+	page            page
+}
+
+func (l location) path(tail string) string {
+	return "/projects/" + url.PathEscape(l.project) + "/" + tail
+}
+
+type document struct {
+	File    core.Document
+	Content string
+}
+type snapshot struct {
+	status    core.Status
+	projects  []core.Status
+	model     string
+	longWork  bool
+	goal      string
+	thread    core.Thread
+	names     []string
+	questions []core.Question
+	timers    []core.Timer
+	docs      []core.Document
+	runs      []core.Run
+	works     []core.Work
+}
+
+// Fetch only the active screen. A failed read never replaces a good screen
+// with half of a snapshot. An explicitly selected project must not silently
+// fall back to a different one after a server restart.
+func (c client) read(loc location) (snapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var s snapshot
+	var health struct {
+		Model    string
+		LongWork *bool `json:"long_work"`
+	}
+	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
+		return s, err
+	}
+	s.model = health.Model
+	// Older servers expose the capability only by accepting or rejecting POST /work.
+	s.longWork = health.LongWork == nil || *health.LongWork
+	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
+		return s, err
+	}
+	for _, p := range s.projects {
+		if loc.project == "" || loc.project == p.ID {
+			s.status = p
+			break
+		}
+	}
+	if loc.page == projects || len(s.projects) == 0 {
+		return s, nil
+	}
+	if s.status.ID == "" {
+		return s, fmt.Errorf("所选项目不存在，请按 p 重新选择")
+	}
+	loc.project = s.status.ID
+	get := func(path string, v any) error { return c.do(ctx, "GET", loc.path(path), nil, v) }
+	var err error
+	switch loc.page {
+	case chat:
+		if err = get("threads/"+url.PathEscape(loc.thread), &s.thread); err != nil {
+			return s, err
+		}
+		var goal document
+		if err = get("file?path=goal.md", &goal); err != nil {
+			return s, err
+		}
+		s.goal = goal.Content
+		err = get("files", &s.docs)
+	case threads:
+		var entries []core.Entry
+		if err = get("events", &entries); err != nil {
+			return s, err
+		}
+		if err = get("questions", &s.questions); err != nil {
+			return s, err
+		}
+		if err = get("timers", &s.timers); err != nil {
+			return s, err
+		}
+		seen := map[string]bool{}
+		add := func(t string) {
+			if !seen[t] {
+				s.names = append(s.names, t)
+				seen[t] = true
+			}
+		}
+		add("main")
+		add(loc.thread)
+		for _, q := range s.questions {
+			add(q.Thread)
+		}
+		for _, e := range entries {
+			add(e.Thread)
+		}
+		for _, t := range s.timers {
+			add(t.Thread)
+		}
+	case questions:
+		err = get("questions", &s.questions)
+		sort.SliceStable(s.questions, func(i, j int) bool { return s.questions[i].State == "open" && s.questions[j].State != "open" })
+	case timers:
+		err = get("timers", &s.timers)
+		sort.SliceStable(s.timers, func(i, j int) bool {
+			a, b := s.timers[i], s.timers[j]
+			if (a.State == "armed") != (b.State == "armed") {
+				return a.State == "armed"
+			}
+			return a.Due.Before(b.Due)
+		})
+	case files:
+		err = get("files", &s.docs)
+	case runs:
+		err = get("runs", &s.runs)
+	case work:
+		err = get("work", &s.works)
+	}
+	sort.SliceStable(s.docs, func(i, j int) bool {
+		a, b := s.docs[i], s.docs[j]
+		if strings.HasPrefix(a.Path, "artifacts/") != strings.HasPrefix(b.Path, "artifacts/") {
+			return strings.HasPrefix(a.Path, "artifacts/")
+		}
+		return a.Revision > b.Revision
+	})
+	return s, err
+}
