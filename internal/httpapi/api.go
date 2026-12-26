@@ -146,6 +146,13 @@ func (s *Service) Handler(webDir string) http.Handler {
 	route("GET", "threads/{thread}", func(r *http.Request, p *core.Store) (any, error) { return p.Thread(r.PathValue("thread")) })
 	route("GET", "runs", func(_ *http.Request, p *core.Store) (any, error) { return p.Runs() })
 	route("GET", "runs/{run}", func(r *http.Request, p *core.Store) (any, error) { return p.Run(r.PathValue("run")) })
+	route("GET", "runs/{run}/draft", func(r *http.Request, p *core.Store) (any, error) {
+		d, text, err := p.Draft(r.PathValue("run"), r.URL.Query().Get("path"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"file": d, "content": text}, nil
+	})
 	route("GET", "outbox", func(_ *http.Request, p *core.Store) (any, error) { return p.Messages() })
 	route("GET", "operations", func(_ *http.Request, p *core.Store) (any, error) { return p.Operations() })
 	route("POST", "operations/{op}/reconcile", func(r *http.Request, p *core.Store) (any, error) {

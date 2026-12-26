@@ -4,26 +4,45 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
 type response struct {
-	text, session string
-	tokens        int
+	text, session, model string
+	tokens               int
+	reported             bool
 }
 type usage struct {
-	Input  int `json:"input_tokens"`
-	Output int `json:"output_tokens"`
-	Total  int `json:"total_tokens"`
+	Input  *int `json:"input_tokens"`
+	Output *int `json:"output_tokens"`
+	Total  *int `json:"total_tokens"`
 }
 
-func (u usage) tokens() int {
-	if u.Total > 0 {
-		return u.Total
+func (r *response) observe(u usage, session, model string) {
+	if session != "" {
+		r.session = session
 	}
-	return u.Input + u.Output
+	if model != "" {
+		r.model = model
+	}
+	if u.Total != nil && *u.Total > 0 {
+		r.tokens, r.reported = *u.Total, true
+		return
+	}
+	n := 0
+	for _, count := range []*int{u.Input, u.Output} {
+		if count != nil {
+			if *count < 0 || *count > math.MaxInt-n {
+				return
+			}
+			n += *count
+		}
+	}
+	if u.Input != nil || u.Output != nil || u.Total != nil && *u.Total == 0 {
+		r.tokens, r.reported = n, true
+	}
 }
 
 // Some providers return JSONL, others one JSON object, and CodeBuddy may
@@ -42,6 +61,7 @@ func parseResponse(name string, data []byte) (response, error) {
 		case "codex":
 			var e struct {
 				Thread string `json:"thread_id"`
+				Model  string
 				Item   struct{ Type, Text, Phase string }
 				Usage  usage
 			}
@@ -50,85 +70,116 @@ func parseResponse(name string, data []byte) (response, error) {
 			}
 			switch head.Type {
 			case "thread.started":
-				out.session = e.Thread
+				out.observe(e.Usage, e.Thread, e.Model)
 			case "item.completed":
 				if e.Item.Type == "agent_message" && e.Item.Phase != "commentary" {
 					out.text = e.Item.Text
 				}
 			case "turn.failed", "error":
+				out.observe(e.Usage, e.Thread, e.Model)
 				return errors.New(diagnostic(string(raw)))
 			case "turn.completed":
 				complete = true
-				out.tokens = e.Usage.tokens()
+				out.observe(e.Usage, e.Thread, e.Model)
 			}
 		case "agy":
 			var r struct {
-				Conversation     string `json:"conversation_id"`
-				Status, Response string
-				Usage            usage
+				Conversation  string `json:"conversation_id"`
+				Status, Model string
+				Response      json.RawMessage
+				Usage         usage
 			}
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return errors.New("invalid agy result")
 			}
+			out.observe(r.Usage, r.Conversation, r.Model)
 			switch strings.ToUpper(r.Status) {
 			case "SUCCESS", "COMPLETED":
 			default:
 				return errors.New(diagnostic(string(raw)))
 			}
-			complete = true
-			out = response{r.Response, r.Conversation, r.Usage.tokens()}
-		default:
-			if head.Type == "error" {
-				return errors.New(diagnostic(string(raw)))
+			if err := out.readText(r.Response); err != nil {
+				return err
 			}
-			if head.Type != "result" {
+			complete = true
+		default:
+			if head.Type != "result" && head.Type != "error" && head.Type != "system" {
 				return nil
 			}
 			var r struct {
-				Session         string `json:"session_id"`
-				Failed          bool   `json:"is_error"`
-				Stop            string `json:"stop_reason"`
-				Subtype, Result string
-				Usage           usage
+				Session        string `json:"session_id"`
+				Failed         bool   `json:"is_error"`
+				Stop           string `json:"stop_reason"`
+				Subtype, Model string
+				Result         json.RawMessage
+				Usage          usage
 			}
 			if err := json.Unmarshal(raw, &r); err != nil {
 				return errors.New("invalid CLI result")
 			}
-			if r.Failed || r.Subtype != "success" || r.Stop == "max_tokens" || r.Stop == "refusal" {
+			if head.Type == "system" {
+				if r.Subtype == "init" {
+					out.observe(usage{}, r.Session, r.Model)
+				}
+				return nil
+			}
+			out.observe(r.Usage, r.Session, r.Model)
+			if head.Type == "error" || r.Failed || r.Subtype != "success" || r.Stop == "max_tokens" || r.Stop == "refusal" {
 				return errors.New(diagnostic(string(raw)))
 			}
-			out = response{r.Result, r.Session, r.Usage.tokens()}
+			if err := out.readText(r.Result); err != nil {
+				return err
+			}
 			complete = true
 		}
 		return nil
 	}
+	// Decode arrays one event at a time so a truncated final item cannot
+	// discard a complete init/usage event. Later receipts cannot turn an
+	// earlier provider failure into a successful run.
+	data = bytes.TrimSpace(data)
 	dec := json.NewDecoder(bytes.NewReader(data))
-	for {
+	array := len(data) > 0 && data[0] == '['
+	if array {
+		if _, err := dec.Token(); err != nil {
+			return out, errors.New("malformed CLI output")
+		}
+	}
+	var failure error
+	for !array || dec.More() {
 		var raw json.RawMessage
 		err := dec.Decode(&raw)
-		if err == io.EOF {
+		if !array && err == io.EOF {
 			break
 		}
 		if err != nil {
 			return out, errors.New("malformed CLI output")
 		}
-		if raw[0] == '[' {
-			var list []json.RawMessage
-			if err = json.Unmarshal(raw, &list); err != nil {
-				return out, err
-			}
-			for _, item := range list {
-				if err = parse(item); err != nil {
-					return out, err
-				}
-			}
-		} else if err = parse(raw); err != nil {
-			return out, err
+		if err = parse(raw); err != nil && failure == nil {
+			failure = err
 		}
 	}
+	if array {
+		if end, err := dec.Token(); err != nil || end != json.Delim(']') || dec.Decode(new(json.RawMessage)) != io.EOF {
+			return out, errors.New("malformed CLI output")
+		}
+	}
+	if failure != nil {
+		return out, failure
+	}
 	if !complete {
-		return out, fmt.Errorf("missing final success event")
+		return out, errors.New("missing final success event")
 	}
 	out.text = strings.TrimSpace(out.text)
 	return out, nil
+}
+
+// Errors may contain an object instead of a string. Parse the payload only
+// after collecting the receipt and checking the provider's terminal status.
+func (r *response) readText(data json.RawMessage) error {
+	r.text = ""
+	if len(data) > 0 && json.Unmarshal(data, &r.text) != nil {
+		return errors.New("invalid CLI result text")
+	}
+	return nil
 }

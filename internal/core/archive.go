@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const MaxArchive = 64 << 20
@@ -101,7 +102,7 @@ func (s *Store) Export() ([]byte, error) {
 			if item.State == "started" || item.State == "sending" {
 				return nil, fmt.Errorf("%w: in-flight operation", ErrConflict)
 			}
-		case "version", "doc":
+		case "version", "doc", "draft":
 			var d Document
 			if err = json.Unmarshal(r.Data, &d); err != nil {
 				return nil, err
@@ -240,14 +241,17 @@ func Import(root string, b []byte) (*Store, error) {
 		for _, r := range snap.Records {
 			switch r.Kind {
 			case "event", "question", "timer", "meta", "message", "operation", "run", "work":
-			case "version", "doc":
+			case "version", "doc", "draft":
 				var d Document
 				if json.Unmarshal(r.Data, &d) != nil || !ValidPath(d.Path) || d.Revision > snap.Revision || d.Revision < 1 || r.Kind == "doc" && r.ID != d.Path {
 					return invalid("file record")
 				}
+				if r.Kind == "draft" && (!draftPath(d.Path) || d.Deleted || !identifier.MatchString(d.Source) || r.ID != d.Source+"/"+d.Path) {
+					return invalid("draft record")
+				}
 				if !d.Deleted {
 					data, ok := files["state/objects/"+d.SHA]
-					if !ok || len(data) > MaxFile || digest(data) != d.SHA || len(data) != d.Bytes {
+					if !ok || !utf8.Valid(data) || len(data) > MaxFile || digest(data) != d.SHA || len(data) != d.Bytes {
 						return invalid("object mismatch")
 					}
 					if r.Kind == "doc" {

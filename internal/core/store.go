@@ -24,13 +24,14 @@ import (
 )
 
 var (
-	ErrMissing     = errors.New("not found")
-	ErrConflict    = errors.New("version or idempotency conflict")
-	ErrInvalid     = errors.New("invalid input")
-	ErrFenced      = errors.New("run no longer owns the project")
-	ErrUnavailable = errors.New("agent unavailable")
-	ErrPaused      = errors.New("project inactive")
-	identifier     = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,63}$`)
+	ErrMissing       = errors.New("not found")
+	ErrConflict      = errors.New("version or idempotency conflict")
+	ErrInvalid       = errors.New("invalid input")
+	ErrFenced        = errors.New("run no longer owns the project")
+	ErrUnavailable   = errors.New("agent unavailable")
+	ErrInvalidResult = errors.New("invalid session result")
+	ErrPaused        = errors.New("project inactive")
+	identifier       = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,63}$`)
 )
 
 func invalid(format string, args ...any) error {

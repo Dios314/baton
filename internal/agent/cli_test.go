@@ -136,7 +136,12 @@ echo '{"type":"result","subtype":"success","result":"saved"}'`)
 }
 
 func TestPauseCancelsAndFencesCLI(t *testing.T) {
-	h, s := fixture(t, "claude", "echo staged >artifacts/rejected.txt; sleep 30")
+	ready := filepath.Join(t.TempDir(), "ready")
+	t.Setenv("FIXTURE_READY", ready)
+	h, s := fixture(t, "claude", `echo staged >artifacts/rejected.txt
+echo '{"type":"result","subtype":"success","result":"late","session_id":"pause-id","usage":{"total_tokens":11}}'
+touch "$FIXTURE_READY"
+sleep 30`)
 	done := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -146,7 +151,7 @@ func TestPauseCancelsAndFencesCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(runs) > 0 && runs[0].External {
+		if _, err := os.Stat(ready); err == nil && len(runs) > 0 && runs[0].External {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -167,6 +172,11 @@ func TestPauseCancelsAndFencesCLI(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("pause did not stop CLI")
 	}
+	runs, err := s.Runs()
+	if err != nil || len(runs) != 1 || runs[0].State != "interrupted" || runs[0].Session != "pause-id" ||
+		runs[0].Model != "fixture-model" || !runs[0].UsageReported || runs[0].Tokens != 11 || len(runs[0].Drafts) != 0 {
+		t.Fatal(runs, err)
+	}
 	if err := s.Control("resume"); err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +193,10 @@ func TestMissingAndTimedOutCLI(t *testing.T) {
 	h.timeout = time.Second
 	if _, err := s.Step(t.Context(), h, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
+	}
+	runs, err := s.Runs()
+	if err != nil || len(runs) != 1 || runs[0].Model != "fixture-model" || runs[0].Session != "" || runs[0].UsageReported {
+		t.Fatal(runs, err)
 	}
 	evs, _ := s.Events()
 	if err := s.Retry(evs[0].ID); err != nil {

@@ -64,7 +64,7 @@ func (t *Tools) Write(path, content string) error {
 	if err := t.policy.Allow("write_file"); err != nil {
 		return err
 	}
-	if len(t.docs) >= 32 {
+	if _, replacing := t.docs[path]; !replacing && len(t.docs) >= maxChanges {
 		return invalid("staging limit")
 	}
 	d, err := t.s.stage(path, content, t.token.ID)

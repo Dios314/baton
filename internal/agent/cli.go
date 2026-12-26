@@ -160,24 +160,28 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if err = t.BeginExternal(); err != nil {
 		return core.Output{}, err
 	}
-	if err = cmd.Run(); err != nil {
+	execErr := cmd.Run()
+	res, parseErr := parseResponse(name, stdout.buf.Bytes())
+	// Keep the CLI's receipt even if the command failed, the result was
+	// malformed, or a later transaction rejects the proposed changes.
+	meta := core.Output{Tokens: res.tokens, UsageReported: res.reported, Session: res.session, Model: res.model}
+	if execErr != nil {
 		if ctx.Err() != nil {
-			return core.Output{}, fmt.Errorf("%s: %w", name, ctx.Err())
+			return meta, fmt.Errorf("%s: %w", name, ctx.Err())
 		}
-		return core.Output{}, fmt.Errorf("%s: %s (%v)", name, diagnostic(stderr.buf.String()+"\n"+stdout.buf.String()), err)
+		return meta, fmt.Errorf("%s: %s (%v)", name, diagnostic(stderr.buf.String()+"\n"+stdout.buf.String()), execErr)
 	}
 	if stdout.truncated {
-		return core.Output{}, fmt.Errorf("%s: CLI output exceeds 16 MiB", name)
+		return meta, fmt.Errorf("%s: CLI output exceeds 16 MiB", name)
 	}
-	res, err := parseResponse(name, stdout.buf.Bytes())
-	if err != nil {
-		return core.Output{}, fmt.Errorf("%s: %w", name, err)
+	if parseErr != nil {
+		return meta, fmt.Errorf("%s: %w", name, parseErr)
 	}
 	out, err := collect(ctx, dir, in, t, res.text)
 	if err != nil {
-		return core.Output{}, fmt.Errorf("%s: %w", name, err)
+		return meta, fmt.Errorf("%s: %w", name, err)
 	}
-	out.Tokens, out.Session, out.Model = res.tokens, res.session, p.model
+	out.Tokens, out.Session, out.Model, out.UsageReported = meta.Tokens, meta.Session, meta.Model, meta.UsageReported
 	return out, nil
 }
 

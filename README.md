@@ -54,6 +54,7 @@ make cli
 | 开启可选长程执行 | `./bin/alwayson -long-work` |
 | 开发前端 | 启动后端后执行 `npm --prefix web ci` 和 `npm --prefix web run dev` |
 | 静态分析与竞态检查 | `make test` |
+| 长程恢复回归 | `make recovery-e2e`，Python 3 标准库和模拟 CLI，使用临时端口与数据目录 |
 | 浏览器回归 | `CHROMIUM_PATH=/path/to/chromium make e2e`，临时服务会自行关闭 |
 
 省略 `-agent` 时根路径使用离线演示器，可回显消息、处理示例报价、触发提醒和演示分段执行。离线长程示例会写入 `DEMO_COMPLETE`。
@@ -80,7 +81,9 @@ make cli
 - 每轮单独启动 `codex exec --json` 或其他 CLI 的 `-p --output-format json`。会话 ID 仅用于追踪。程序不会请求恢复厂商聊天历史。普通回复进入 Outbox，提问、定时器和检查点使用[会话结果协议](docs/API.md#会话结果协议)。
 - CLI 的临时工作目录包含受管项目材料和 `.alwayson/turn.json`。每轮最多提交 32 份改动，限 `memory/`、`work/`、`inputs/`、`artifacts/` 下的一级 UTF-8 文件，每份至多 2 MiB。禁止删除材料，修改 `AGENTS.md` 和 `goal.md` 请用 API。临时目录不会同步其他文件或整个 Git 仓库。
 - **特权模式**下 CLI 以服务用户身份运行，可直接使用原生文件、Shell 和网络工具。临时目录只用于交接材料，不提供权限隔离。项目内容可能发送给当前 CLI 的服务商。仅处理可信项目，勿在材料里保存密钥。
-- `-session-timeout` 默认 15 分钟，可设为 1 秒到 24 小时。原生工具对外操作可能已生效。启动后遇到超时、进程异常、暂停或结果无效，后端隔离事件，丢弃未提交的项目改动。先核实外部结果，再手动重试。缺少指定程序时不会自动改用其他 CLI。
+- `-session-timeout` 默认 15 分钟，可设为 1 秒到 24 小时。启动后遇到超时、进程异常、暂停或结果无效，后端隔离事件。原生工具对外操作可能已生效，先核实外部结果，再手动重试。缺少指定程序时不会自动改用其他 CLI。
+- 若 CLI 成功退出、材料校验通过，但检查点格式有误，后端单独保存失败草稿。按 `5` 查看运行详情，核实后在最新失败记录上按 `y` 重试。新会话会恢复这个事件的草稿，跳过之后被编辑或删除的文件。可先按 `g` 切换 CLI。中断、超时和不合规材料不会生成新草稿。
+- 分段任务可在 `.alwayson/progress.txt` 或 `.alwayson/done.txt` 写纯文本检查点，也可继续用 `.alwayson/result.json`，每轮只能写一种。声明完成时，后端仍会检查交付文件和必需文本。
 - 可选宿主 HTTP 连接器仅在独立后端通过 `ALWAYSON_TOOL_URL` 和 `ALWAYSON_TOOL_KEY` 配置。服务按 `operations` 提交请求，使用稳定的 `Idempotency-Key`，要求对端去重并返回非空回执。未知结果需先核实并调用 `/operations/{op}/reconcile`。这套回执只覆盖连接器操作。
 
 ## 如何组织代码
@@ -90,7 +93,7 @@ make cli
 | `cmd/alwayson` | 参数、CLI 与连接器装配、监听与优雅停机 |
 | `cmd/alwayson-tui`、`internal/tui` | Bubble Tea、Bubbles、Huh、Lip Gloss 终端工作台与 HTTP 客户端 |
 | `internal/core/store.go`、`files.go`、`archive.go` | 每项目状态库、不可变文件、逻辑快照与冻结导入 |
-| `internal/core/events.go`、`runtime.go` | 输入去重、执行租约、上下文、状态提交、恢复 |
+| `internal/core/events.go`、`runtime.go`、`drafts.go` | 输入去重、执行租约、上下文、状态提交、草稿与恢复 |
 | `internal/core/timers.go`、`questions.go`、`outbox.go`、`tools.go` | 定时器、异步提问、投递、特权工具与回执 |
 | `internal/core/work.go` | 默认关闭的长程工作扩展 |
 | `internal/agent` | 本机 CLI 适配、项目材料交接、结果解析、可选 HTTP 连接器与离线演示 |

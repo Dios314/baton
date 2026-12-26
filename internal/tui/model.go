@@ -453,8 +453,16 @@ func (m *model) choose(key string) tea.Cmd {
 		if run.Session != "" {
 			details += "\n会话  " + run.Session
 		}
-		if run.Tokens > 0 {
+		if run.Tokens > 0 || run.UsageReported {
 			details += fmt.Sprintf("\nToken  %d", run.Tokens)
+		} else if run.External {
+			details += "\nToken  无记录"
+		}
+		if len(run.Drafts) > 0 {
+			details += "\n失败草稿  " + strings.Join(run.Drafts, "、") + "\n若此事件仍失败，核实外部操作后可从最新记录按 y 重试。"
+		}
+		if run.RestoredFrom != "" {
+			details += "\n草稿来源  " + run.RestoredFrom
 		}
 		m.show("运行记录 · #"+run.Thread, fmt.Sprintf("%s  %s  %s\n\n%s\n运行  %s\n事件  %s\n\n%s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome), details, run.ID, run.EventID, run.Error))
 	case work:

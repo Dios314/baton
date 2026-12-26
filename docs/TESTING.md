@@ -17,6 +17,12 @@
 | 外部写入恢复 | `TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry`、`TestUnconfirmedToolBlocksOnlyItsEvent` | 模拟回执落盘前中断。自动与手动重试均被拦截，核对后恢复原任务，其他线程照常处理 |
 | CLI 接入 | `TestFiveCLIs`、`TestCLIStopsOnBadResult` | 五种命令参数、输入材料、临时环境、输出解析、会话元数据、异常退出及非法文件拒绝 |
 | CLI 恢复 | `TestInterruptedExternalRunRequiresExplicitRetry`、`TestMissingAndTimedOutCLI`、`TestPauseCancelsAndFencesCLI` | 崩溃重开、程序缺失、超时、暂停、执行中禁止切换、人工重试 |
+| 失败回执 | `TestFailedCLIReceipts`、`TestIncompleteOrFailedStreamCannotCommit` | 五种 CLI 的模拟错误、截断 JSONL 或数组、结构化错误、零用量与缺失用量、迟到的成功事件 |
+| 检查点 | `TestControlFileValidation`、`TestPlainCheckpointsRequireEvidence` | 非法字段、类型、尾部内容、多个控制文件，纯文本申请完成时交付不合格须继续 |
+| 材料校验 | `TestUnsafeWorkspaceIsNotRecovered` | 软硬链接、超限、非法编码、保护文件被改、删除输入及嵌套目录均不能生成草稿 |
+| 失败后交接 | `TestRejectedAnswerDraftHandoff` | 答复后检查点失败，重开服务，隔离其他线程，保护人工编辑与删除，换 CLI 验收，拒绝重复重试 |
+| 连续故障 | `TestDraftSurvivesMigrationAndRetryFailure` | 两次损坏控制文件，中途迁移存储，再模拟进程异常退出。最后一次重试采用最新合规草稿，只发布一次 |
+| 40 步长程恢复 | `make recovery-e2e` | 真实后端进程与模拟 CLI。第 7、33 步损坏检查点，迁移项目，在第 16 步等待答复时重启。两次各并发重试 20 次，再核对 20 份重复答复。验收 43 次会话、41 个已消费事件、40 条有序记录和两条通知 |
 | 双入口 | `TestListenNetwork`、`TestDistinctProjectRoots`、`TestLocalAgentsAreSeparate` | 真实 CLI 只接受本机访问，检查来源与 Host，拒绝重叠目录与符号链接别名 |
 | 跨会话交付 | `TestCheckpointQuestionAndModelHandoff` | 使用临时 CLI 脚本，跑完整 HTTP、进程和存储链路。拒绝未达标的草稿，提问后切换 CLI，重开同一目录，核对重复答复、最终 CSV 与文件摘要 |
 | 终端 | `make tui-e2e`、`TestReconnectAndIgnoreOldRead`、`TestAmbiguousRetryRetainsInputKey` | tmux 真实终端运行客户端，创建项目、问答、切换线程、缩至 46 列阅读 CSV、安排和取消提醒、完成两步交付。另测切换 CLI 后手动重试失败事件、重连、过时响应丢弃、原键重试和终端控制字符过滤 |
@@ -24,16 +30,20 @@
 
 ## 可选真实 CLI 验证
 
-在运行后端的同一系统用户下先安装并登录各 CLI。请勿将以下变量长期导出。两项测试都会新建临时项目，只使用合成任务。
+在运行后端的同一系统用户下先安装并登录各 CLI。请勿将以下变量长期导出。三项测试都会新建临时项目，只使用合成任务。
 
 ```sh
 ALWAYSON_LIVE_AGENTS=codex,claude,qodercli,codebuddy,agy \
   go test -count=1 -timeout=150s -v -run '^TestLiveCLI$' ./internal/agent
 ALWAYSON_LIVE_HANDOFF=1 \
   go test -count=1 -timeout=270s -v -run '^TestLiveHandoff$' ./internal/agent
+ALWAYSON_LIVE_RECOVERY=1 \
+  go test -count=1 -timeout=550s -v -run '^TestLiveCodeBuddyRecovery$' ./internal/agent
 ```
 
 第一项逐家校验读取随机标记、写入交付文件、Outbox 投递及运行元数据。第二项让 Codex 产出草稿并提问，关闭并重开项目存储，把执行器切换到 Claude Code，重复提交同一个答复，再检查最终文件、检查点和运行次数。
+
+第三项调用两次 CodeBuddy 的 `deepseek-v4.1-flash`。第一轮生成 Go 源码后，测试脚本故意截断检查点。断言草稿可读、正式文件不可见、失败回执完整。随后关闭源存储，将快照导入新目录，以独立会话复核。断言源码字节完全一致且只提交一次。可用 `ALWAYSON_LIVE_EXPORT` 指定尚不存在的 ZIP 文件保存最终项目，其中含有运行与会话记录。此项验证恢复链路，生成代码的功能须另行测试。
 
 ## 范围说明
 

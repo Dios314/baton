@@ -19,7 +19,8 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 
 - `GET /agents` 返回程序名、`available` 和可选的模型配置。可用表示服务启动时找到了程序。登录、配额和联网情况由实际调用确认。
 - 支持 `codex`、`claude`、`qodercli`、`codebuddy`、`agy`。创建时省略 `agent` 会沿用宿主默认值。显式选择会持久化到项目，执行中切换返回 409，不支持的名称返回 400，程序缺失返回 503。
-- `GET /runs` 记录执行器 `agent`、`model`（未覆盖模型时回退为执行器名）、是否进入外部执行阶段 `external`。成功时记录 CLI 实际返回的 `session_id` 和 `tokens`，缺失或零值会省略。不得将这些用量直接作为账单。
+- `GET /runs` 记录执行器 `agent`、是否进入外部执行阶段 `external`。启动时先记宿主配置的 `model`，未指定时用执行器名。CLI 返回实际模型时优先采用返回值。成功、失败和暂停中断都会尽量保留已解析的 `session_id` 与用量。
+- `usage_reported=true` 表示收到用量，此时省略 `tokens` 代表明确的零。两者都缺失表示未知。旧记录中的正数仍有效，过去缺失的回执无法补填。CLI 数据仅用于追踪，不作账单。
 - 已进入外部执行阶段的事件在异常退出、暂停、超时或崩溃后不会自动重放。核实 CLI 原生工具已产生的外部效果后，再用 `POST /events/{id}/retry` 手动重试。只有通过宿主连接器的写入有可核对的操作回执。
 
 ## 会话结果协议
@@ -35,6 +36,15 @@ CLI 启动时从临时目录读取 `.alwayson/turn.json` 中的当前事件、�
 | 可选宿主连接器 | `{"alwayson":"silent","operations":[{"key":"report-v1","args":{"dry":true}}]}` |
 
 简单提问省略 `options` 即为自由文本。完整多题用 `request`，结构见工作目录的 `.alwayson/ask.schema.json`。提问会结束会话，答复生成 `question.answered` 事件并交给届时选中的 CLI。分段任务只接受 `checkpoint` 和 `ask_user`。每次会话都在新的临时目录运行，材料提交须通过项目版本、执行权、文件及动作检查。
+
+分段任务还可把非空检查点摘要写入 `.alwayson/progress.txt`（继续）或 `.alwayson/done.txt`（申请完成）。两者与 `.alwayson/result.json` 互斥。控制文件冲突、空摘要或 JSON 不合法会拒绝本次提交，禁止回退到普通回复。申请完成仍须通过 `output` 和 `must_contain` 验收。
+
+## 检查点失败后恢复
+
+1. CLI 返回成功，受管材料完整通过校验，但控制文件或最终动作解析被拒时，失败运行的 `drafts` 列出改动路径，事件的 `draft_run_id` 指向草稿来源。草稿不会进入正式文件列表、其他线程或交付验收，工作版本与步数不变。出错的控制指令不会被带到下次会话。
+2. 在 `GET /runs/{run}/draft?path=artifacts/cover.go` 查看单份草稿的 `file` 与 `content`。导出快照包含历史草稿和对应的不可变对象，迁移后仍可读取。请使用支持草稿的版本导入。
+3. 核实外部操作后，手动重试原事件。新会话的 `.alwayson/turn.json` 含 `recovery.run_id`，以及非空时的 `restored` 和 `skipped` 路径列表。新运行用 `restored_from` 标出来源。后端跳过草稿基础版本之后又被编辑或删除的路径，剩余文件直接出现在新工作目录中。会话成功提交后才更新正式文件。
+4. 进程中断、CLI 异常退出、缺少成功回执或材料校验失败时不会生成新的草稿。重试过程中再次出现这类故障，仍保留上次验证过的草稿。原生 CLI 的外部动作可能已经执行，后端不会自动重放。
 
 ## 离线示例项目与投递
 
@@ -78,6 +88,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 | `GET /events`、`GET /runs`、`GET /outbox` | 各自最近 100 条，时间倒序 |
 | `POST /events`、`POST /events/{id}/retry` | 接收事件或重试已隔离事件 |
 | `GET /threads/{thread}`、`GET /runs/{id}` | 线程材料与指定运行，线程返回近期输入和输出 |
+| `GET /runs/{run}/draft?path=artifacts/cover.go` | 只读查看指定运行的失败草稿，文件不存在时返回 404 |
 | `GET /questions`、`POST /questions/{id}/answer`、`POST /questions/{id}/dismiss` | 列出、回答、关闭 |
 | `GET /timers`、`POST /timers` | 按项目登记安排，计时器键在项目内唯一 |
 | `PATCH /timers/{key}`、`DELETE /timers/{key}?version=1` | 替换传完整安排和原版本，取消提高版本并阻止旧实例投递 |

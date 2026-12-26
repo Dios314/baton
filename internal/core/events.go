@@ -20,7 +20,8 @@ type Event struct {
 	Payload   map[string]any `json:"payload"`
 }
 type Entry struct {
-	WorkID string `json:"work_id,omitempty"`
+	WorkID   string `json:"work_id,omitempty"`
+	DraftRun string `json:"draft_run_id,omitempty"`
 	Event
 	State    string `json:"state"`
 	Attempts int    `json:"attempts"`

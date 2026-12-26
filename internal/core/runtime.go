@@ -13,22 +13,25 @@ import (
 const Lease = 2 * time.Minute
 
 type Run struct {
-	ID        string     `json:"run_id"`
-	ProjectID string     `json:"project_id"`
-	Thread    string     `json:"thread_id"`
-	EventID   string     `json:"event_id"`
-	Model     string     `json:"model"`
-	Agent     string     `json:"agent,omitempty"`
-	Session   string     `json:"session_id,omitempty"`
-	External  bool       `json:"external,omitempty"`
-	Epoch     int64      `json:"epoch"`
-	Revision  int64      `json:"revision"`
-	At        time.Time  `json:"started_at"`
-	End       *time.Time `json:"ended_at,omitempty"`
-	State     string     `json:"state"`
-	Outcome   string     `json:"outcome,omitempty"`
-	Tokens    int        `json:"tokens,omitempty"`
-	Error     string     `json:"error,omitempty"`
+	ID            string     `json:"run_id"`
+	ProjectID     string     `json:"project_id"`
+	Thread        string     `json:"thread_id"`
+	EventID       string     `json:"event_id"`
+	Model         string     `json:"model"`
+	Agent         string     `json:"agent,omitempty"`
+	Session       string     `json:"session_id,omitempty"`
+	UsageReported bool       `json:"usage_reported,omitempty"`
+	Drafts        []string   `json:"drafts,omitempty"`
+	RestoredFrom  string     `json:"restored_from,omitempty"`
+	External      bool       `json:"external,omitempty"`
+	Epoch         int64      `json:"epoch"`
+	Revision      int64      `json:"revision"`
+	At            time.Time  `json:"started_at"`
+	End           *time.Time `json:"ended_at,omitempty"`
+	State         string     `json:"state"`
+	Outcome       string     `json:"outcome,omitempty"`
+	Tokens        int        `json:"tokens,omitempty"`
+	Error         string     `json:"error,omitempty"`
 }
 type Thread struct {
 	ID         string      `json:"thread_id"`
@@ -40,27 +43,41 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
-	Agent   string            `json:"agent,omitempty"`
-	Work    *Work             `json:"work,omitempty"`
-	Now     time.Time         `json:"now"`
-	Project Project           `json:"project"`
-	Event   Event             `json:"event"`
-	Thread  Thread            `json:"thread"`
-	Files   []Document        `json:"files"`
-	Context map[string]string `json:"context"`
+	Recovery *Recovery         `json:"recovery,omitempty"`
+	Agent    string            `json:"agent,omitempty"`
+	Work     *Work             `json:"work,omitempty"`
+	Now      time.Time         `json:"now"`
+	Project  Project           `json:"project"`
+	Event    Event             `json:"event"`
+	Thread   Thread            `json:"thread"`
+	Files    []Document        `json:"files"`
+	Context  map[string]string `json:"context"`
 }
 type Output struct {
-	Session string
-	Model   string
-	Point   *Checkpoint
-	Outcome string
-	Message string
-	Request *Ask
-	Tokens  int
+	Session       string
+	Model         string
+	UsageReported bool
+	Point         *Checkpoint
+	Outcome       string
+	Message       string
+	Request       *Ask
+	Tokens        int
 }
 type Agent interface {
 	Name() string
 	Run(context.Context, Turn, *Tools) (Output, error)
+}
+
+func (r *Run) observe(out Output) {
+	if out.Model != "" {
+		r.Model = out.Model
+	}
+	if out.Session != "" {
+		r.Session = out.Session
+	}
+	if out.UsageReported || out.Tokens > 0 {
+		r.Tokens, r.UsageReported = out.Tokens, true
+	}
 }
 
 // A host may offer several external runtimes. Only the host supplies
@@ -332,9 +349,9 @@ func advanceClock(tx *sql.Tx, c Control, now time.Time) error {
 }
 
 func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error) {
-	return s.claimFor(model, Lease)
+	return s.claimFor(model, Lease, nil)
 }
-func (s *Store) claimFor(model string, lease time.Duration) (p Project, entry Entry, run Run, err error) {
+func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentInfo) (p Project, entry Entry, run Run, err error) {
 	err = s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
 		if err != nil || c.Status != "active" {
@@ -400,9 +417,16 @@ func (s *Store) claimFor(model string, lease time.Duration) (p Project, entry En
 			p = c.Project
 			entry = e
 			if c.Agent != "" {
-				model = c.Agent
+				provider = c.Agent
 			}
-			run = Run{ID: c.Owner, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: model, Model: model, Epoch: c.Epoch, Revision: c.Revision, At: now, State: "running"}
+			model := provider
+			for _, choice := range choices {
+				if choice.Name == provider && choice.Model != "" {
+					model = choice.Model
+					break
+				}
+			}
+			run = Run{ID: c.Owner, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: model, Epoch: c.Epoch, Revision: c.Revision, At: now, State: "running"}
 			if err = put(tx, "run", run.ID, run); err != nil {
 				return err
 			}
@@ -502,14 +526,10 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		}
 		e.State = "consumed"
 		e.Error = ""
+		e.DraftRun = ""
 		run.State = "completed"
 		run.Outcome = out.Outcome
 		run.End = &now
-		run.Tokens = out.Tokens
-		run.Session = out.Session
-		if out.Model != "" {
-			run.Model = out.Model
-		}
 		c.Owner = ""
 		c.Until = 0
 		if err = put(tx, "event", e.ID, e); err != nil {
@@ -521,14 +541,27 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		return save(tx, c)
 	})
 }
-func (s *Store) fail(run Run, e Entry, cause error) error {
-	return s.transaction(func(tx *sql.Tx) error {
+func (s *Store) fail(t *Tools, e Entry, cause error) error {
+	run := t.token
+	fenced := false
+	err := s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
 		if err != nil {
 			return err
 		}
 		if c.Owner != run.ID || c.Epoch != run.Epoch {
-			return ErrFenced
+			// Pause may have fenced this run just before the CLI pipes
+			// drained. Limit the late receipt to that interrupted run.
+			fenced = true
+			if !run.External || (run.Session == "" && !run.UsageReported) {
+				return nil
+			}
+			previous, err := get[Run](tx, "run", run.ID)
+			if err != nil || previous.State != "interrupted" || previous.Epoch != run.Epoch {
+				return err
+			}
+			previous.observe(Output{Model: run.Model, Session: run.Session, Tokens: run.Tokens, UsageReported: run.UsageReported})
+			return put(tx, "run", run.ID, previous)
 		}
 		now := s.clock()
 		run.State = "failed"
@@ -540,6 +573,11 @@ func (s *Store) fail(run Run, e Entry, cause error) error {
 		c.Owner = ""
 		c.Until = 0
 		if run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) {
+			if run.External && errors.Is(cause, ErrInvalidResult) && len(t.docs) > 0 {
+				if err := saveDrafts(tx, &run, &e, t.docs); err != nil {
+					return err
+				}
+			}
 			err = quarantine(tx, e, run.Error)
 		} else {
 			err = put(tx, "event", e.ID, e)
@@ -552,15 +590,21 @@ func (s *Store) fail(run Run, e Entry, cause error) error {
 		}
 		return save(tx, c)
 	})
+	if fenced {
+		return errors.Join(ErrFenced, err)
+	}
+	return err
 }
 
 func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, error) {
 	limit := Lease - 5*time.Second
 	host, external := agent.(AgentHost)
+	var choices []AgentInfo
 	if external {
 		limit = host.Timeout()
+		choices = host.Agents()
 	}
-	p, e, run, err := s.claimFor(agent.Name(), limit+5*time.Second)
+	p, e, run, err := s.claimFor(agent.Name(), limit+5*time.Second, choices)
 	if err != nil || run.ID == "" {
 		return false, err
 	}
@@ -576,6 +620,13 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	}
 	var out Output
 	t := &Tools{s: s, token: run, connector: conn, docs: map[string]Document{}, cancels: map[string]int64{}}
+	if err == nil && e.DraftRun != "" {
+		if !external {
+			err = ErrUnavailable
+		} else {
+			err = t.restoreDrafts(&turn, e.DraftRun)
+		}
+	}
 	if err == nil {
 		step, cancel := context.WithTimeout(ctx, limit)
 		s.activeMu.Lock()
@@ -590,6 +641,8 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 			s.activeMu.Unlock()
 		}()
 		out, err = agent.Run(step, turn, t)
+		// A rejected proposal can still have consumed tokens.
+		t.token.observe(out)
 		if err == nil {
 			err = step.Err()
 		}
@@ -598,7 +651,7 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		err = s.finish(t, e, out)
 	}
 	if err != nil {
-		return true, errors.Join(err, s.fail(t.token, e, err))
+		return true, errors.Join(err, s.fail(t, e, err))
 	}
 	if len(t.docs) > 0 {
 		err = s.render()

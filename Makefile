@@ -1,4 +1,4 @@
-.PHONY: all server terminal tui cli serve web test e2e tui-e2e run
+.PHONY: all server terminal tui cli serve web test e2e tui-e2e recovery-e2e run
 
 all: server terminal web
 
@@ -19,6 +19,9 @@ cli: terminal
 
 tui-e2e: terminal
 	ALWAYSON_TUI_TEST=1 go test -count=1 -run '^TestTerminal$$' -v ./internal/tui
+
+recovery-e2e: server
+	python3 tests/recovery_e2e.py ./bin/alwayson
 
 web/node_modules/.installed: web/package.json web/package-lock.json
 	npm --prefix web ci --no-audit --no-fund
