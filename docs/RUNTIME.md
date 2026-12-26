@@ -6,6 +6,8 @@
 
 使用已接入原生 CLI 的本机 API。下面的命令只修改示例项目，不触发模型调用。可用 `baton agents` 查看已安装的执行器。
 
+按需发现由宿主在单独的临时目录内完成，无用户提示词。Codex 读取 app-server 的 `model/list` 和 `account/rateLimits/read`，模型查询可回退到 `debug models`。Claude Code 使用 `list_models` 控制请求。CodeBuddy 和 Qoder CLI 读取 ACP 会话返回的模型及选项，必要时使用 CLI 的帮助或模型输出。agy 读取 `models`、`--help` 与 `usage --json`。底座的帮助只说明命令行可接受的通用层级。探测不运行项目任务，不会在项目中持久化额度或原始账号回复。底座 CLI 本身可能访问网络、写入自己的缓存。
+
 ```sh
 p=sample
 baton project create "$p" --title 示例 --goal '按项目约定发布版本' --agent codebuddy

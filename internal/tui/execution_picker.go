@@ -32,15 +32,17 @@ type executionPickerState struct {
 }
 
 type executionPickerBase struct {
-	agent  core.AgentInfo
-	model  string
-	effort string
+	agent    core.AgentInfo
+	catalog  core.Capability
+	retained string
+	model    string
+	effort   string
 }
 
 // executionGroups builds the reusable base/model/effort picker for scope.
 // x carries prefilled overrides and receives the final selection. Empty values
 // follow the project; unmatched or unavailable bases are never offered.
-func executionGroups(scope string, x *core.Execution, agents []core.AgentInfo, profiles map[string]core.Profile, current core.AgentInfo, size ...int) []*huh.Group {
+func executionGroups(scope string, x *core.Execution, agents []core.AgentInfo, profiles map[string]core.Profile, current core.AgentInfo, size ...int) (*executionPickerState, []*huh.Group) {
 	width := 68
 	if len(size) > 0 {
 		width = max(22, size[0]-10)
@@ -115,7 +117,8 @@ func executionGroups(scope string, x *core.Execution, agents []core.AgentInfo, p
 			b.model = strings.TrimSpace(x.Model)
 			b.effort = strings.TrimSpace(x.Effort)
 		}
-		if b.effort != "" && !slices.Contains(core.EffortLevels(a.Name), b.effort) {
+		b.retained = b.effort
+		if !b.permits(b.effort) {
 			b.effort = ""
 		}
 		p.bases = append(p.bases, b)
@@ -191,7 +194,7 @@ func executionGroups(scope string, x *core.Execution, agents []core.AgentInfo, p
 
 	groups := []*huh.Group{modeGroup}
 	if len(p.bases) == 0 {
-		return groups
+		return p, groups
 	}
 
 	providerOptions := make([]huh.Option[string], 0, len(p.bases))
@@ -218,57 +221,13 @@ func executionGroups(scope string, x *core.Execution, agents []core.AgentInfo, p
 			return nil
 		})
 	groups = append(groups, huh.NewGroup(providerSelect).
-		Title("自定义底座  ·  1 / 2").
+		Title("自定义底座").
 		Description(pickerHints(width,
 			[2]string{"范围", p.scope},
 		)).
 		WithHideFunc(func() bool { return p.mode != executionCustom }))
 
-	for i := range p.bases {
-		b := &p.bases[i]
-
-		modelInput := huh.NewInput().
-			Title("模型 ID").
-			Placeholder("留空使用默认模型").
-			Value(&b.model).
-			Validate(func(value string) error {
-				model := strings.TrimSpace(value)
-				if err := pickerModelError(model); err != nil {
-					return err
-				}
-				b.model = model
-				p.commit(p.mode)
-				return nil
-			})
-
-		effortOptions := []huh.Option[string]{huh.NewOption("继承默认强度", "")}
-		for _, level := range core.EffortLevels(b.agent.Name) {
-			effortOptions = append(effortOptions, huh.NewOption(level, level))
-		}
-		effortSelect := huh.NewSelect[string]().
-			Title("推理强度").
-			Options(effortOptions...).
-			Value(&b.effort).
-			Validate(func(value string) error {
-				if value != "" && !slices.Contains(core.EffortLevels(b.agent.Name), value) {
-					return errors.New("该底座不支持此推理强度")
-				}
-				b.effort = value
-				p.commit(p.mode)
-				return nil
-			})
-
-		groups = append(groups, huh.NewGroup(modelInput, effortSelect).
-			Title("自定义配置  ·  2 / 2").
-			Description(pickerHints(width,
-				[2]string{"底座", one(b.agent.Name)},
-				[2]string{"范围", p.scope},
-			)).
-			WithHideFunc(func() bool {
-				return p.mode != executionCustom || p.provider != b.agent.Name
-			}))
-	}
-	return groups
+	return p, groups
 }
 
 func (p *executionPickerState) commit(mode string) {
@@ -300,7 +259,7 @@ func (p *executionPickerState) commit(mode string) {
 			model = ""
 		}
 		effort := strings.TrimSpace(b.effort)
-		if effort != "" && !slices.Contains(core.EffortLevels(b.agent.Name), effort) {
+		if !b.permits(effort) {
 			effort = ""
 		}
 		*p.x = core.Execution{Provider: b.agent.Name, Model: model, Effort: effort}

@@ -120,15 +120,15 @@ func (m *model) newWork() tea.Cmd {
 			return nil
 		})).Title("新建长程任务 · #" + m.loc.thread).Description("需要后端启用 -long-work")
 	var x core.Execution
-	groups := []*huh.Group{g}
-	if m.data.tunable {
-		groups = append(groups, m.executionGroups("新任务", &x)...)
-	}
-	return m.dialog(groups, func() tea.Cmd {
+	done := func() tea.Cmd {
 		n, _ := strconv.Atoi(steps)
 		body := core.WorkSpec{ID: core.ID("w"), Thread: m.loc.thread, Goal: goal, Output: "artifacts/" + output, Contains: contains, MaxSteps: n, Execution: x}
 		return m.post("work", body, m.loc, "长程任务已提交")
-	})
+	}
+	if m.data.tunable {
+		return m.executionDialog([]*huh.Group{g}, "新任务", &x, done)
+	}
+	return m.dialog([]*huh.Group{g}, done)
 }
 
 type answerValue struct {

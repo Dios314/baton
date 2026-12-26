@@ -103,10 +103,12 @@ func (r *Run) observe(out Output) {
 // A host may offer several external runtimes. Only the host supplies
 // executable paths. Project profiles select a provider, model and effort.
 type AgentInfo struct {
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
-	Model     string `json:"model,omitempty"`
-	Effort    string `json:"effort,omitempty"`
+	// Native hosts validate level semantics in their CLI, outside the store transaction.
+	DynamicEffort bool   `json:"-"`
+	Name          string `json:"name"`
+	Available     bool   `json:"available"`
+	Model         string `json:"model,omitempty"`
+	Effort        string `json:"effort,omitempty"`
 }
 type AgentHost interface {
 	Agent

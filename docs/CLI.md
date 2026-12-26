@@ -17,6 +17,10 @@ baton --help
 ```sh
 baton health
 baton agents
+baton models
+baton models codebuddy
+baton quota
+baton quota codex
 baton --api http://127.0.0.1:8787/api project list
 export BATON_API=http://127.0.0.1:8787/cli/api
 baton api GET /projects
@@ -34,6 +38,14 @@ baton api GET '/projects/report/questions?state=open'
 用 `make terminal` 构建 Bubble Tea 客户端。运行 `./bin/baton-tui` 默认连接 `http://127.0.0.1:8787/cli`。优先级依次为显式 `-server`、`BATON_API`、`AO_API`、默认地址。环境变量使用完整 API 地址，TUI 去掉末尾的 `/api`。连接失败时只重试该入口。单入口示例为 `./bin/baton-tui -server http://127.0.0.1:8787`。
 
 按 `2` 查看问题，选中后按 `a` 或 Enter 回答。对话中按 `a` 可直接回答本线程问题，按 `?` 查看帮助。
+
+## 实时选择执行器
+
+`baton agents` 每次查找宿主的可执行文件。`baton models [底座]` 读取实际模型和强度，`baton quota [底座]` 读取额度。命令使用宿主进程的 PATH、已设置的可执行文件位置和该用户的原生 CLI 登录状态。项目中的环境覆盖不参与探测。现有 PATH 目录中新安装和移除的 CLI 会被直接发现。服务环境变量本身发生变化后需要重新启动服务。
+
+在仪表盘、Chat 或任务页按 `g`，编辑消息时按 `Ctrl+G`。选“自定义”并选定底座后读取模型，可按 `/` 搜索。选定模型再选推理强度，列表标明模型专属或底座通用。按 `Ctrl+R` 重读当前底座，`Shift+Tab` 返回上一步。手工填写的模型由原生 CLI 识别。切换模型时，上一模型的强度会清除。选择已有 Profile 不触发模型查询。
+
+按 `u` 查看两类额度的剩余百分比和本地重置时间，按 `r` 重读，`Esc` 取消或退出。Codex 使用 app-server 的账户限额，按窗口时长识别主池。agy 使用 `usage --json` 返回的模型组。未上报的窗口、未上报的重置时间、读取失败和 0% 分别显示。
 
 ## 图片操作
 

@@ -49,6 +49,8 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 
 ## 尊重人工调整
 
+选择执行器之前，用 `"$BATON_CLI_PATH" agents` 检查安装情况，用 `"$BATON_CLI_PATH" models codebuddy` 查询目标底座，将 codebuddy 换成实际名称。按模型 ID 读取 `efforts`，仅在其为 null 时使用底座的通用层级。未取得数据时保留人的设置，不能臆造支持列表。用 `"$BATON_CLI_PATH" quota` 按需查询 Codex 和 agy 的 `5h`、`weekly` 各组剩余额度。缺失窗口表示未上报，不能当成 0 或按 token 推算。不要在轮询中重复查询模型或额度。
+
 用 `profile inspect` 查看项目配置，用 `work list` 核对任务的 `execution` 和 `config_version`。默认沿用人的选择。明确指定时才给 `work dispatch` 添加 `--profile`、`--agent`、`--model`、`--effort`。要调整已有任务，使用 `work tune PROJECT WORK_ID --config-version N` 加完整配置或 `--inherit`。版本冲突后先重读，保留人工修改。这些修改从下一轮开始，不需要取消、重建或重复派工。项目默认值由空闲时的 `profile tune PROJECT NAME --revision N --agent NAME` 调整。Chat 的选择只影响自己的会话。
 
 ## 查看和接续会话

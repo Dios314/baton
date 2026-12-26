@@ -24,6 +24,8 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   sessions [PROJECT]                             列出会话及执行器（同 chat sessions）
   api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件
   health | agents                               查看健康状态或可用执行器
+  models [PROVIDER]                             实时读取可用模型和推理强度
+  quota [PROVIDER]                              读取 Codex、agy 的 5 小时及周额度
   context [PROJECT] [--thread NAME] [--run ID]   本轮输入或项目上下文
   skill show                                    查看宿主分发给会话的 Skill
   env list PROJECT                              列出项目环境变量名
@@ -207,6 +209,14 @@ func (c *client) command(args []string) error {
 		return c.showContext(args[1:])
 	case "api":
 		return c.api(args[1:])
+	case "models", "quota":
+		path := "/agents/" + args[0]
+		if len(args) == 2 && args[1] != "" && !strings.HasPrefix(args[1], "-") {
+			path += "?provider=" + url.QueryEscape(args[1])
+		} else if len(args) != 1 {
+			return errUsage
+		}
+		return c.send("GET", path, nil)
 	case "health", "agents":
 		if len(args) != 1 {
 			return errUsage

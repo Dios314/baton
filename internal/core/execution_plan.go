@@ -49,9 +49,9 @@ func (cfg RuntimeConfig) executionPlan(fallback string, choices []AgentInfo, x E
 	}
 
 	if x.Model != "" {
-		if plan.Agent.Name == "codebuddy" && plan.Agent.Model != x.Model {
+		if (plan.Agent.DynamicEffort || plan.Agent.Name == "codebuddy") && plan.Agent.Model != x.Model {
 			plan.Agent.Effort = ""
-			if x.Model == "deepseek-v4.1-flash" {
+			if plan.Agent.Name == "codebuddy" && x.Model == "deepseek-v4.1-flash" {
 				plan.Agent.Effort = "max"
 			}
 		}
@@ -64,7 +64,7 @@ func (cfg RuntimeConfig) executionPlan(fallback string, choices []AgentInfo, x E
 	if !ValidModelID(plan.Agent.Model) {
 		return SessionPlan{}, invalid("invalid model name")
 	}
-	if !ValidEffort(plan.Agent.Name, plan.Agent.Effort) {
+	if !EffortToken(plan.Agent.Effort) || (!plan.Agent.DynamicEffort && !ValidEffort(plan.Agent.Name, plan.Agent.Effort)) {
 		return SessionPlan{}, invalid("invalid effort %q for provider %q", plan.Agent.Effort, plan.Agent.Name)
 	}
 	return cloneExecutionPlan(plan), nil

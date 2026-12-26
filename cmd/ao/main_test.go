@@ -92,6 +92,10 @@ func TestRoutes(t *testing.T) {
 	for _, tc := range []struct{ args, method, path, body string }{
 		{"health", "GET", "/health", ""},
 		{"agents", "GET", "/agents", ""},
+		{"models", "GET", "/agents/models", ""},
+		{"models codebuddy", "GET", "/agents/models?provider=codebuddy", ""},
+		{"quota", "GET", "/agents/quota", ""},
+		{"quota codex", "GET", "/agents/quota?provider=codex", ""},
 		{"skill show", "GET", "/skill", ""},
 		{"api GET /projects", "GET", "/projects", ""},
 		{"project list", "GET", "/projects", ""},

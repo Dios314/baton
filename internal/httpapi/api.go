@@ -60,10 +60,14 @@ func (s *Service) Handler(_ string) http.Handler {
 	shell, capable := s.agent.(core.ScriptHost)
 	bash := capable && shell.BashAvailable()
 	host, agentHost := s.agent.(core.AgentHost)
+	discover, canDiscover := s.agent.(discoveryHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "discovery": canDiscover, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
+	if canDiscover {
+		discoveryRoutes(api, discover)
+	}
 	api.HandleFunc("GET /skill", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

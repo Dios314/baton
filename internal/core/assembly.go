@@ -78,9 +78,9 @@ func (c RuntimeConfig) plan(profile, fallback string, choices []AgentInfo) Sessi
 		}
 	}
 	if v.Model != "" {
-		if selected.Name == "codebuddy" && selected.Model != v.Model {
+		if (selected.DynamicEffort || selected.Name == "codebuddy") && selected.Model != v.Model {
 			selected.Effort = ""
-			if v.Model == "deepseek-v4.1-flash" {
+			if selected.Name == "codebuddy" && v.Model == "deepseek-v4.1-flash" {
 				selected.Effort = "max"
 			}
 		}

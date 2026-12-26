@@ -60,8 +60,47 @@ func (m *model) scopeLabel(x core.Execution) string {
 	return requestedExecution(x)
 }
 
-func (m *model) executionGroups(scope string, x *core.Execution) []*huh.Group {
-	return executionGroups(scope, x, m.data.agents, m.data.settings.Profiles, m.data.settings.Agent, m.width)
+// Fetch only the selected CLI. Neither listing profiles nor changing a
+// named profile should start five processes or wait for a remote provider.
+func (m *model) executionDialog(before []*huh.Group, scope string, x *core.Execution, done func() tea.Cmd) tea.Cmd {
+	p, groups := executionGroups(scope, x, m.data.agents, m.data.settings.Profiles, m.data.settings.Agent, m.width)
+	pages := append(before, groups...)
+	var finish func() tea.Cmd
+	finish = func() tea.Cmd {
+		if p.mode != executionCustom {
+			return done()
+		}
+		b := p.baseFor(p.provider)
+		if b == nil {
+			return nil
+		}
+		show := func(data []core.Capability) tea.Cmd {
+			if m.data.discovery {
+				if len(data) != 1 || data[0].Name != b.agent.Name || !data[0].Available {
+					m.show("底座不可用", func(int) string { return "底座已发生变化，请返回后重新选择。" })
+					return nil
+				}
+				b.catalog = data[0]
+			}
+			m.live.noModels = len(b.catalog.Models) == 0
+			m.live.back = func() tea.Cmd {
+				cmd := m.dialog(pages, finish)
+				for i := 1; i < len(pages); i++ {
+					cmd = m.form.NextGroup()
+				}
+				return cmd
+			}
+			if m.data.discovery {
+				m.live.reload = finish
+			}
+			return m.dialog(p.modelGroups(b, max(22, m.width-10)), done)
+		}
+		if !m.data.discovery {
+			return show(nil)
+		}
+		return m.discover("models", p.provider, show)
+	}
+	return m.dialog(pages, finish)
 }
 
 func (m *model) adjustChat() tea.Cmd {
@@ -70,7 +109,7 @@ func (m *model) adjustChat() tea.Cmd {
 	}
 	k := m.agentKey()
 	x := m.selections[k]
-	return m.dialog(m.executionGroups("当前会话", &x), func() tea.Cmd {
+	return m.executionDialog(nil, "当前会话", &x, func() tea.Cmd {
 		m.selections[k] = x
 		m.notice = "下次发送生效"
 		m.layout(false)
@@ -95,7 +134,7 @@ func (m *model) adjustWork() tea.Cmd {
 		return nil
 	}
 	x := w.Execution
-	return m.dialog(m.executionGroups("当前任务 · "+one(w.ID), &x), func() tea.Cmd {
+	return m.executionDialog(nil, "当前任务 · "+one(w.ID), &x, func() tea.Cmd {
 		if x == w.Execution {
 			m.notice = "任务配置未变"
 			m.layout(false)
@@ -117,8 +156,7 @@ func (m *model) adjustProject() tea.Cmd {
 		return nil
 	}
 	x := core.Execution{Profile: s.Active}
-	groups := m.executionGroups("项目默认", &x)
-	return m.dialog(groups, func() tea.Cmd {
+	return m.executionDialog(nil, "项目默认", &x, func() tea.Cmd {
 		body := map[string]any{"revision": s.Revision}
 		var summary string
 		switch {

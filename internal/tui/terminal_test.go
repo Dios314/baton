@@ -138,7 +138,34 @@ func TestTerminal(t *testing.T) {
 	closeClient()
 	// The terminal offers the installed provider names, never an arbitrary command.
 	binary := filepath.Join(t.TempDir(), "fake")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"native reply\"}'\n"), 0700); err != nil {
+	catalog := filepath.Join(t.TempDir(), "models")
+	t.Setenv("TEST_CATALOG_PATH", catalog)
+	t.Setenv("ALWAYSON_CODEX_MODEL", "")
+	updateCatalog := func(s string) {
+		if err := os.WriteFile(catalog, []byte(s+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	updateCatalog("first-discovery")
+	if err := os.WriteFile(binary, []byte(`#!/bin/sh
+case "$1" in
+ app-server)
+  while IFS= read -r msg; do
+   case "$msg" in
+    *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
+    *'"method":"initialized"'*) : ;;
+    *'"method":"model/list"'*)
+      read -r id < "$TEST_CATALOG_PATH"
+      printf '{"id":2,"result":{"data":[{"id":"%s","supportedReasoningEfforts":[{"reasoningEffort":"future"}]}]}}\n' "$id" ;;
+    *'"method":"account/rateLimits/read"'*)
+     echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":300},"secondary":{"usedPercent":69,"windowDurationMins":10080}}}}' ;;
+    *) exit 1;;
+   esac
+  done ;;
+ usage) echo '{"status":"SUCCESS","command":{"data":{"groups":[{"description":"Models within this group: Fixture","buckets":[{"window":"weekly","remaining_fraction":0.34}]}]}}}' ;;
+ *) echo '{"type":"result","subtype":"success","result":"native reply"}' ;;
+esac
+`), 0700); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"CODEX", "CLAUDE", "QODERCLI", "CODEBUDDY", "AGY"} {
@@ -166,6 +193,28 @@ func TestTerminal(t *testing.T) {
 	press("测试项目", "Enter")
 	wait("项目已创建")
 	wait("仪表盘")
+	press("u")
+	wait("75.0%")
+	wait("31.0%")
+	wait("Fixture")
+	press("Escape")
+	press("g")
+	wait("选择配置方式")
+	press("Down", "Enter")
+	wait("自定义底座")
+	press("Enter")
+	wait("first-discovery")
+	updateCatalog("second-discovery")
+	press("C-r")
+	wait("second-discovery")
+	press("Down", "Enter")
+	wait("模型支持")
+	wait("future")
+	press("BTab")
+	wait("/ 搜索")
+	press("BTab")
+	wait("自定义底座")
+	press("Escape")
 	press("1")
 	wait("按 i")
 	// The fake returns a Claude result, so Codex must reject it. Switch

@@ -20,6 +20,7 @@ import (
 )
 
 type model struct {
+	live                 discoveryView
 	history              historyView
 	currentChat          map[string]string
 	projectHome          bool
@@ -264,6 +265,8 @@ func (m *model) openFile(doc core.Document) tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
+	case discoveryResult:
+		return m, m.discovered(v)
 	case stagedImages:
 		m.images.finish(v)
 		return m, nil
@@ -294,12 +297,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout(false)
 		return m, m.previewImages()
 	case poll:
-		if m.busy || m.loading || m.form != nil || m.title != "" {
+		if m.live.cancel != nil || m.busy || m.loading || m.form != nil || m.title != "" {
 			return m, tick()
 		}
 		return m, tea.Batch(m.refresh(), tick())
 	case settled:
-		if v.loc == m.loc && !m.busy && m.form == nil && m.title == "" {
+		if m.live.cancel == nil && v.loc == m.loc && !m.busy && m.form == nil && m.title == "" {
 			return m, m.refresh()
 		}
 		return m, nil
@@ -365,13 +368,43 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	key, pressed := msg.(tea.KeyPressMsg)
 	if pressed && key.String() == "ctrl+c" {
+		m.stopDiscovery()
 		return m, tea.Quit
+	}
+	if m.live.cancel != nil {
+		if pressed && (key.String() == "esc" || key.String() == "q") {
+			m.stopDiscovery()
+			if m.title == quotaTitle {
+				m.title, m.detail = "", nil
+			}
+			m.layout(false)
+			if m.composing {
+				return m, m.input.Focus()
+			}
+		}
+		return m, nil
 	}
 	if m.busy {
 		return m, nil
 	}
 	if m.form != nil {
+		if pressed && m.live.back != nil {
+			field := m.form.GetFocusedField().GetKey()
+			if key.String() == "ctrl+r" && m.live.reload != nil {
+				reload := m.live.reload
+				m.live.back, m.live.reload = nil, nil
+				m.form, m.finish = nil, nil
+				m.layout(false)
+				return m, reload()
+			}
+			if key.String() == "shift+tab" && (field == "model-list" || field == "model-input" && m.live.noModels) {
+				back := m.live.back
+				m.live.back, m.live.reload = nil, nil
+				return m, back()
+			}
+		}
 		if pressed && key.String() == "esc" {
+			m.live.back, m.live.reload = nil, nil
 			m.form, m.finish = nil, nil
 			m.layout(false)
 			return m, nil
@@ -379,6 +412,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		_, cmd := m.form.Update(msg)
 		if m.form.State == huh.StateCompleted {
 			done := m.finish
+			m.live.back, m.live.reload = nil, nil
 			m.form, m.finish = nil, nil
 			return m, done()
 		}
@@ -388,7 +422,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.searchInput(msg)
 	}
 	if m.composing && m.loc.page == chatView && pressed && key.String() == "ctrl+g" && m.images.picker == nil && !m.images.reading && m.data.tunable {
-		return m, m.adjustChat()
+		return m, m.withAgents(m.adjustChat)
 	}
 	if m.composing && m.loc.page == chatView && pressed && key.String() == "ctrl+r" && m.input.Value() == "" && len(m.images.files) == 0 && !m.images.reading && m.images.picker == nil {
 		m.composing = false
@@ -437,6 +471,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.title != "" {
+		if m.title == quotaTitle && k == "r" {
+			return m, m.discover("quota", "", nil)
+		}
 		if k == "esc" || k == "enter" || k == "?" {
 			m.title, m.detail, m.file = "", nil, nil
 			m.layout(true)
@@ -447,6 +484,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	m.notice = ""
 	switch k {
+	case "u":
+		if m.ready && m.data.discovery {
+			return m, m.discover("quota", "", nil)
+		}
+		m.notice = "当前后端未开启实时发现"
+		return m, nil
 	case "?":
 		m.show("键盘操作", func(int) string { return helpText })
 		return m, nil
@@ -532,14 +575,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.data.tunable {
 			switch m.loc.page {
 			case chatView:
-				return m, m.adjustChat()
+				return m, m.withAgents(m.adjustChat)
 			case work:
-				return m, m.adjustWork()
+				return m, m.withAgents(m.adjustWork)
 			case projects:
 				m.notice = "先按 Enter 打开项目，再按 g 调整配置"
 				return m, nil
 			default:
-				return m, m.adjustProject()
+				return m, m.withAgents(m.adjustProject)
 			}
 		}
 		if m.loc.page == chatView {
@@ -614,7 +657,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.notice = "后端未启用长程任务，启动服务时加 -long-work"
 				return m, nil
 			}
-			return m, m.newWork()
+			return m, m.withAgents(m.newWork)
 		}
 	}
 	if m.loc.page == chat || m.loc.page == chatView {

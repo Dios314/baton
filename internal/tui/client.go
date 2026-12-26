@@ -91,6 +91,7 @@ type document struct {
 	Content string
 }
 type snapshot struct {
+	discovery   bool
 	tunable     bool
 	settings    executionSettings
 	sessions    []core.ChatSession
@@ -120,6 +121,7 @@ func (c client) read(loc location) (snapshot, error) {
 	defer cancel()
 	var s snapshot
 	var health struct {
+		Discovery         bool
 		ExecutionSettings bool `json:"execution_settings"`
 		ChatSessions      bool `json:"chat_sessions"`
 		Model             string
@@ -131,6 +133,7 @@ func (c client) read(loc location) (snapshot, error) {
 	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
 		return s, err
 	}
+	s.discovery = health.Discovery
 	s.model = health.Model
 	s.agents = health.Agents
 	s.chat = health.Chat

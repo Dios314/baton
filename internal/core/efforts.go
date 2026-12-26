@@ -1,8 +1,18 @@
 package core
 
-import "slices"
+import (
+	"regexp"
+	"slices"
+)
 
-// EffortLevels returns a fresh list for a provider. Empty effort inherits the configured default.
+var effortFlag = regexp.MustCompile("^[a-z][a-z0-9_-]{0,39}$")
+
+// EffortToken validates storage and argv syntax independently of any CLI
+// version. New levels advertised by a native host must survive a restart.
+func EffortToken(v string) bool { return v == "" || effortFlag.MatchString(v) }
+
+// EffortLevels is the legacy validation policy for fixed hosts and bootstrap
+// defaults only. Never use it to populate the runtime catalog or a picker.
 func EffortLevels(name string) []string {
 	switch name {
 	case "codebuddy":

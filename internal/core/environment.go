@@ -190,7 +190,7 @@ func (c RuntimeConfig) validate() error {
 		if len(p.Skills) > 64 || len(p.MCP) > 64 || len(p.Instructions) > 32 {
 			return invalid("too many profile bindings")
 		}
-		if !identifier.MatchString(k) || !slices.Contains([]string{"", "claude", "codebuddy", "codex", "agy", "qodercli"}, p.Provider) || len(p.Model) > 200 || strings.ContainsAny(p.Model, "\x00\r\n") || strings.HasPrefix(p.Model, "-") || !ValidEffort(p.Provider, p.Effort) {
+		if !identifier.MatchString(k) || !slices.Contains([]string{"", "claude", "codebuddy", "codex", "agy", "qodercli"}, p.Provider) || len(p.Model) > 200 || strings.ContainsAny(p.Model, "\x00\r\n") || strings.HasPrefix(p.Model, "-") || !EffortToken(p.Effort) || p.Provider == "" && p.Effort != "" {
 			return invalid("invalid profile provider, model or effort")
 		}
 		if err := validateVariables(p.Env, false); err != nil {

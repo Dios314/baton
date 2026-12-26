@@ -1,6 +1,8 @@
 # Baton 仓库协作
 
-本仓库的修改通过 Baton（接力）平台派发给 CodeBuddy，默认使用 `deepseek-v4.1-flash` 和 `max` 推理强度。把候选源码与验证记录交付到项目受管文件，用平台 Bash 按 [自举流程](docs/SELFHOST.md) 验收。Codex（如 `gpt-6.3-astra` 和 `max`）仍受支持，可由项目或宿主显式选择。
+本仓库的自举开发由 Baton（接力）平台派发给 Codex（`codex`），默认使用 `gpt-6.3-astra`，推理强度为 `max`。将候选源码和验证记录交付到项目受管文件，由平台 Bash 按[自举流程](docs/SELFHOST.md)独立验收。此约定仅适用于自举项目，普通项目沿用原配置。
+
+派发前用 `baton agents` 和 `baton models codex` 核对执行器、模型和强度。创建自举项目时指定 `--agent codex`。项目空闲时用 `baton profile tune` 启用配置，通过 `--revision` 传入当前项目版本，再用 `baton profile inspect` 预检。
 
 会话临时目录随本轮结束而清理，只有提交的受管材料会传给下一轮。宿主仓库和 Git 历史需另行授权导入。不要读取或泄露凭据，也不要把密钥写入快照、日志或回复。
 

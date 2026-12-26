@@ -28,7 +28,7 @@ func TestLiveCodeBuddyRecovery(t *testing.T) {
 	t.Setenv("ALWAYSON_CODEBUDDY_MODEL", model)
 	h, err := NewHost("codebuddy", 4*time.Minute)
 	check(err)
-	real := h.programs["codebuddy"]
+	real, _ := h.resolve("codebuddy")
 	if real.path == "" {
 		t.Fatal("CodeBuddy is not installed")
 	}

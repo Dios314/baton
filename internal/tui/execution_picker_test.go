@@ -70,7 +70,16 @@ func runPickerCmd(cmd tea.Cmd) tea.Msg {
 
 func openExecutionPicker(t *testing.T, width int, scope string, x *core.Execution, agents []core.AgentInfo, profiles map[string]core.Profile, current core.AgentInfo) *huh.Form {
 	t.Helper()
-	groups := executionGroups(scope, x, agents, profiles, current, width)
+	catalogs := map[string]core.Capability{
+		"codex":  {Efforts: []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}},
+		"claude": {Efforts: []string{"low", "medium", "high", "max"}},
+	}
+	p, groups := executionGroups(scope, x, agents, profiles, current, width)
+	for i := range p.bases {
+		b := &p.bases[i]
+		b.catalog = catalogs[b.agent.Name]
+		groups = append(groups, p.modelGroups(b, max(22, width-10))...)
+	}
 	if len(groups) == 0 {
 		t.Fatal("executionGroups returned no groups")
 	}

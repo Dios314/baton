@@ -19,7 +19,10 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
   -d '{"source":"client","source_event_id":"report-1","thread_id":"main","type":"user.message","payload":{"text":"请先问我按周还是按月汇总，在收到答复前不要代选。"}}'
 ```
 
-- `GET /agents` 返回程序名、`available` 和可选的模型配置。可用表示服务启动时找到了程序。登录、配额和联网情况由实际调用确认。Codex 可在宿主设置 `ALWAYSON_CODEX_MODEL`、`ALWAYSON_CODEX_EFFORT=max`，实际调用带 `--model`、`--effort`，运行记录保留配置。
+- `GET /agents` 返回程序名、`available` 和可选的模型配置。每次请求及每次启动会话都重新检查宿主的可执行文件。`available` 仅表示找到可执行程序，认证和剩余额度需另查。Codex 可在宿主设置 `ALWAYSON_CODEX_MODEL`、`ALWAYSON_CODEX_EFFORT=max`，实际调用带 `--model`、`--effort`，运行记录保留配置。
+- 当 `GET /health` 的 `discovery` 为真时，可调用以下实时接口。可选查询参数 `?provider=codex` 限定一个已支持的底座。返回数组，含宿主默认值、`checked_at`、`status` 和成功时的 `source`。未知底座返回 400。单个探测失败不影响其余结果，`missing` 表示程序缺失，`timeout` 表示超时，`unavailable` 表示未取得有效数据，`unsupported` 表示无此接口。
+- `GET /agents/models` 并行读取已安装底座，或只读取指定底座。`models[].id` 可用于执行。模型的 `efforts` 是模型级选项，空数组表示无可选强度，`null` 才使用底座的 `efforts`。不要用宿主默认字段 `model`、`effort` 推断支持范围。
+- `GET /agents/quota` 默认仅查询 Codex 和 agy。`quotas[]` 包含 `group`、`window`（`5h` 或 `weekly`）、`remaining_percent`（0 到 100）及可选的 RFC3339 时间 `resets_at`。只返回真实窗口，`partial` 表示部分窗口未上报。不返回账户详情。两类请求都不使用持久缓存，探测上限 20 秒，可取消。
 - 支持 `codex`、`claude`、`qodercli`、`codebuddy`、`agy`。创建时省略 `agent` 会沿用宿主默认值。显式选择会持久化到项目，执行中切换返回 409，不支持的名称返回 400，程序缺失返回 503。
 - `GET /runs` 记录执行器 `agent`、是否进入外部执行阶段 `external`。启动时先记宿主配置的 `model`，未指定时用执行器名。CLI 返回实际模型时优先采用返回值。成功、失败和暂停中断都会尽量保留已解析的 `session_id` 与用量。
 - `usage_reported=true` 表示收到用量，此时省略 `tokens` 代表明确的零。两者都缺失表示未知。旧记录中的正数仍有效，过去缺失的回执无法补填。CLI 数据仅用于追踪，不作账单。

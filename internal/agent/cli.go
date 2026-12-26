@@ -29,6 +29,7 @@ type Host struct {
 	primary         string
 	timeout         time.Duration
 	programs        map[string]program
+	probes          chan struct{}
 	codexEffort     string
 	codebuddyEffort string
 }
@@ -38,7 +39,7 @@ func NewHost(primary string, timeout time.Duration) (*Host, error) {
 	if timeout < time.Second || timeout > 24*time.Hour {
 		return nil, errors.New("session timeout must be between 1s and 24h")
 	}
-	h := &Host{primary: primary, timeout: timeout, programs: map[string]program{}}
+	h := &Host{primary: primary, timeout: timeout, programs: map[string]program{}, probes: make(chan struct{}, 6)}
 	if bash, err := exec.LookPath("bash"); err == nil && filepath.IsAbs(bash) {
 		h.bash = bash
 	}
@@ -56,11 +57,7 @@ func NewHost(primary string, timeout time.Duration) (*Host, error) {
 		if path == "" {
 			path = name
 		}
-		resolved, err := exec.LookPath(path)
-		if err != nil || !filepath.IsAbs(resolved) {
-			resolved = ""
-		}
-		h.programs[name] = program{resolved, os.Getenv(prefix + "_MODEL")}
+		h.programs[name] = program{path, os.Getenv(prefix + "_MODEL")}
 	}
 	if h.codebuddyEffort == "" && h.programs["codebuddy"].model == "deepseek-v4.1-flash" {
 		h.codebuddyEffort = "max"
@@ -76,8 +73,8 @@ func (h *Host) Timeout() time.Duration { return h.timeout }
 func (h *Host) Agents() []core.AgentInfo {
 	var out []core.AgentInfo
 	for _, name := range providers {
-		p := h.programs[name]
-		info := core.AgentInfo{Name: name, Available: p.path != "", Model: p.model}
+		p, _ := h.resolve(name)
+		info := core.AgentInfo{DynamicEffort: true, Name: name, Available: p.path != "", Model: p.model}
 		switch name {
 		case "codex":
 			info.Effort = h.codexEffort
@@ -179,7 +176,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		name = h.primary
 		in.Agent = name
 	}
-	p, ok := h.programs[name]
+	p, ok := h.resolve(name)
 	if !ok || p.path == "" {
 		return core.Output{}, fmt.Errorf("%w: %s CLI unavailable on this host", core.ErrUnavailable, name)
 	}

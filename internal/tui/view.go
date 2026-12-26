@@ -41,6 +41,7 @@ const helpText = `导航
   Ctrl+V      粘贴 PNG 截图，也可拖入本机图片路径
   Ctrl+X      移除最后一张待发送图片，Esc 放弃整条消息
   v           查看对话图片，n / p 翻页，Esc 返回
+  u           读取 Codex / agy 的 5 小时和每周剩余额度，r 重新读取
   g           调整底座、模型和推理强度。首页改项目，Chat 改会话，6 改任务
   Ctrl+G      在输入消息时调整本会话配置，保留草稿
   d           触发离线报价演示
@@ -147,6 +148,9 @@ func (m *model) summary(h int) string {
 func (m *model) body(w, h int) string {
 	if m.images.picker != nil {
 		return m.images.selection(w)
+	}
+	if m.live.cancel != nil && m.title == "" {
+		return "\n" + aqua.Render("正在读取 "+one(m.live.provider)+" 的实时配置…")
 	}
 	if m.form != nil {
 		return m.form.View()
@@ -258,6 +262,10 @@ func (m *model) hint() string {
 		return "空格 多选   Enter 添加或进入目录   Ctrl+O 确认   ← 上级   Esc 返回"
 	}
 	switch {
+	case m.live.cancel != nil:
+		return "Esc 取消读取"
+	case m.title == quotaTitle:
+		return "r 重新读取   ↑↓ 滚动   Esc 返回"
 	case m.busy:
 		return gold.Render("正在提交请求…")
 	case m.retry != nil:
@@ -424,6 +432,9 @@ func (m *model) View() tea.View {
 		foot = "2 待答   5 运行   6 长程   r 刷新"
 		if m.data.tunable {
 			foot = "g 项目配置   2 待答   5 运行   6 长程"
+			if m.data.discovery {
+				foot = "g 项目配置   u 额度   2 待答   5 运行   6 长程"
+			}
 		}
 	}
 	if m.loc.page == work && m.data.tunable && m.title == "" {
@@ -447,11 +458,22 @@ func (m *model) View() tea.View {
 	}
 	if m.form != nil || m.retry != nil {
 		foot = "Esc 取消"
+		if m.live.reload != nil {
+			foot += "   Ctrl+R 重新读取"
+		}
 		help = "Ctrl+C 退出"
 	}
 	if m.images.picker != nil {
 		foot = "PNG  JPEG  GIF  WebP"
 		help = "最多 4 张"
+	}
+	if m.title == quotaTitle {
+		foot = "5 小时 / 每周剩余额度"
+		help = "本地时间"
+	}
+	if m.live.cancel != nil {
+		foot = "正在读取"
+		help = "Ctrl+C 退出"
 	}
 	body := block(m.body(w, h), w, h)
 	all := strings.Join([]string{header, m.nav(w), rule, body, rule, ansi.Truncate(m.hint(), w, "…"), subtle.Render(pair(foot, help, w))}, "\n")
