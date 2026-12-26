@@ -1,6 +1,6 @@
 # Baton（接力）
 
-Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。交互界面仅使用 Bubble Tea TUI，与命令行共用 HTTP API。服务不再提供浏览器界面。
+Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy，默认开发执行器为 CodeBuddy（`deepseek-v4.1-flash`，`max`）。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。交互界面仅使用 Bubble Tea TUI，与命令行共用 HTTP API。服务不再提供浏览器界面。
 
 **版本 0.1.0** · Linux / WSL2 · Go 1.25 + SQLite · Bubble Tea 终端客户端。独立运行，沿用各 CLI 自己的登录状态。
 
@@ -27,8 +27,10 @@ export BATON_API=http://127.0.0.1:8787/api
 停止上面的演示服务后，以服务用户安装并登录所需 CLI。启用会话命令和 Skill 需要匹配版本的客户端。可以用 `ALWAYSON_AO_BIN` 指定客户端绝对路径。显式配置无效会阻止启动。未指定时先在服务端同目录查找 `baton`、`ao`，再查找 `PATH`。均未找到时服务会告警并继续使用旧文件协议。使用脚本还需在服务的 `PATH` 中安装 Bash 及脚本依赖。
 
 ```sh
-# 终端一，默认监听 127.0.0.1:8787，按需更换默认 CLI
-./bin/batond -agent codex -data data/agents -long-work
+# 终端一，默认监听 127.0.0.1:8787，按需选择默认 CLI
+export ALWAYSON_CODEBUDDY_MODEL=deepseek-v4.1-flash
+./bin/batond -agent codebuddy -data data/agents -long-work
+# 可将 -agent 改为 codex
 
 # 终端二，连接单入口后端
 export BATON_API=http://127.0.0.1:8787/api
@@ -40,8 +42,9 @@ export BATON_API=http://127.0.0.1:8787/api
 
 ```sh
 make server
+export ALWAYSON_CODEBUDDY_MODEL=deepseek-v4.1-flash
 ./bin/batond -addr 0.0.0.0:8787 -data data/preview -local-agent-data data/cli -long-work
-# 在另一个终端使用本机真实 CLI，默认 Codex
+# 在另一个终端使用本机真实 CLI，默认 CodeBuddy（deepseek-v4.1-flash，max），可用 -local-agent 选择执行器
 export BATON_API=http://127.0.0.1:8787/cli/api
 ./bin/baton agents
 ```
@@ -57,7 +60,7 @@ export BATON_API=http://127.0.0.1:8787/cli/api
 ```sh
 make client
 ./bin/baton health
-./bin/baton project create daily --title 日报 --goal 汇总输入 --agent codex
+./bin/baton project create daily --title 日报 --goal 汇总输入 --agent codebuddy
 printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --file -
 ./bin/baton script run daily echo --key once --data '{"count":3}' --stdout
 ./bin/baton run list daily
@@ -132,10 +135,11 @@ printf '%s\n' 'set -euo pipefail' 'cat' | ./bin/baton script put daily echo --fi
 | Codex | `codex` | `codex` | `ALWAYSON_CODEX_BIN`、`ALWAYSON_CODEX_MODEL`、`ALWAYSON_CODEX_EFFORT` |
 | Claude Code | `claude` | `claude` | `ALWAYSON_CLAUDE_BIN`、`ALWAYSON_CLAUDE_MODEL` |
 | Qoder CLI | `qodercli` | `qodercli` | `ALWAYSON_QODERCLI_BIN`、`ALWAYSON_QODERCLI_MODEL` |
-| CodeBuddy | `codebuddy` | `codebuddy` | `ALWAYSON_CODEBUDDY_BIN`、`ALWAYSON_CODEBUDDY_MODEL` |
+| CodeBuddy | `codebuddy` | `codebuddy` | `ALWAYSON_CODEBUDDY_BIN`、`ALWAYSON_CODEBUDDY_MODEL`、`ALWAYSON_CODEBUDDY_EFFORT` |
 | Antigravity CLI | `agy` | `agy` | `ALWAYSON_AGY_BIN`、`ALWAYSON_AGY_MODEL` |
 
 - 宿主配置继续使用 `ALWAYSON_*`。会话变量优先使用 `BATON_*`，保留对应 `AO_*` 别名。启动时从服务的 `PATH` 查找程序。可用 `_BIN` 指定绝对路径，`_MODEL` 留空沿用 CLI 默认模型。安装或改配置后重启后端。已移除内置模型循环，启动前请清除旧 `ALWAYSON_CHAT_URL` 和 `ALWAYSON_MODEL`。
+- CodeBuddy 当模型为 `deepseek-v4.1-flash` 且未显式配置推理强度时默认 `max`。其他模型不会自动设为 `max`。`ALWAYSON_CODEBUDDY_EFFORT` 支持 `minimal`、`low`、`medium`、`high`、`xhigh`、`max`，非法值会阻止启动。`baton agents` 和运行记录显示实际模型与推理强度，启动参数包含对应的 `--effort`。Codex 保留 `ALWAYSON_CODEX_EFFORT` 及原有选项。双入口模式由 `-local-agent` 选择 `/cli/api` 的默认执行器，默认 `codebuddy`，项目已显式指定的执行器保持不变。
 - 每轮单独启动 `codex exec --json` 或其他 CLI 的 `-p --output-format json`。会话 ID 仅用于追踪。程序不会请求恢复厂商聊天历史。
 - CLI 的临时工作目录包含受管项目材料和 `.alwayson/turn.json`。每轮最多提交 32 份改动，限 `memory/`、`work/`、`inputs/`、`artifacts/` 下的一级 UTF-8 文件，每份至多 2 MiB。禁止删除材料，修改 `AGENTS.md` 和 `goal.md` 请用 API。临时目录不会同步其他文件或整个 Git 仓库。
 - **特权模式**下 CLI 以服务用户身份运行，可直接使用原生文件、Shell 和网络工具。临时目录只用于交接材料，不提供权限隔离。项目内容可能发送给当前 CLI 的服务商。仅处理可信项目，勿在材料里保存密钥。

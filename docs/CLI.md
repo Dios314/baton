@@ -39,14 +39,15 @@ baton api GET '/projects/report/questions?state=open'
 
 ```sh
 baton project list
-baton project create report --title '日报' --goal '按确认的口径生成日报' --agent codex --timezone Asia/Shanghai
+baton project create report --title '日报' --goal '按确认的口径生成日报' --timezone Asia/Shanghai
+baton project create codex-report --title '日报' --goal '按确认的口径生成日报' --agent codex --timezone Asia/Shanghai
 baton project status report
 baton project agent report claude
 baton project pause report
 baton project resume report
 ```
 
-创建时省略 `--agent` 使用宿主默认执行器。`baton agents` 显示宿主发现的程序。切换执行器会持久化，执行中切换可能返回 HTTP 409。
+创建时省略 `--agent` 使用宿主默认执行器。本项目开发环境配置 CodeBuddy，模型 `deepseek-v4.1-flash`、推理强度 `max`。双入口宿主由 `-local-agent` 选择 `/cli/api` 的默认执行器（默认 `codebuddy`），项目已显式指定的执行器保持不变。Codex 仍受支持，可用 `--agent codex` 选择。`baton agents` 显示宿主发现的程序及实际模型、推理强度。切换执行器会持久化，执行中切换可能返回 HTTP 409。
 
 ## Agent 会话工具
 

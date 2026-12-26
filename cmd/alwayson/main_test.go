@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestListenNetwork(t *testing.T) {
@@ -90,5 +91,55 @@ func TestLegacyDaemonWithoutClient(t *testing.T) {
 	t.Setenv("ALWAYSON_AO_BIN", filepath.Join(t.TempDir(), "missing"))
 	if err := configureClient(h, "http://127.0.0.1:8787/api"); err == nil {
 		t.Fatal("bad explicit override silently ignored")
+	}
+}
+
+func TestLocalAgentSelection(t *testing.T) {
+	install := func(name string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	t.Setenv("ALWAYSON_CODEX_EFFORT", "")
+	t.Setenv("ALWAYSON_CODEBUDDY_EFFORT", "")
+	t.Setenv("ALWAYSON_CODEX_BIN", install("codex"))
+	t.Setenv("ALWAYSON_CODEX_MODEL", "gpt-6.3-astra")
+	t.Setenv("ALWAYSON_CODEBUDDY_BIN", install("codebuddy"))
+	t.Setenv("ALWAYSON_CODEBUDDY_MODEL", "deepseek-v4.1-flash")
+
+	if defaultLocalAgent != "codebuddy" {
+		t.Fatalf("default local agent = %q", defaultLocalAgent)
+	}
+	h, err := newLocalHost(defaultLocalAgent, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Name() != "codebuddy" {
+		t.Fatalf("name = %q", h.Name())
+	}
+	found := false
+	for _, info := range h.Agents() {
+		if info.Name == "codebuddy" {
+			found = true
+			if !info.Available || info.Model != "deepseek-v4.1-flash" || info.Effort != "max" {
+				t.Fatalf("codebuddy info = %+v", info)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing codebuddy agent info")
+	}
+
+	h, err = newLocalHost("codex", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Name() != "codex" {
+		t.Fatalf("name = %q", h.Name())
+	}
+	if _, err := newLocalHost("unknown", time.Second); err == nil {
+		t.Fatal("unknown local agent accepted")
 	}
 }

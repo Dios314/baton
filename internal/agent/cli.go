@@ -23,13 +23,14 @@ var providers = []string{"codex", "claude", "qodercli", "codebuddy", "agy"}
 // Host is immutable after construction. Only trusted process configuration
 // determines which binaries to execute, never a project archive or HTTP input.
 type Host struct {
-	api         string
-	client      string
-	bash        string
-	primary     string
-	timeout     time.Duration
-	programs    map[string]program
-	codexEffort string
+	api             string
+	client          string
+	bash            string
+	primary         string
+	timeout         time.Duration
+	programs        map[string]program
+	codexEffort     string
+	codebuddyEffort string
 }
 type program struct{ path, model string }
 
@@ -47,6 +48,12 @@ func NewHost(primary string, timeout time.Duration) (*Host, error) {
 	default:
 		return nil, errors.New("invalid ALWAYSON_CODEX_EFFORT")
 	}
+	h.codebuddyEffort = os.Getenv("ALWAYSON_CODEBUDDY_EFFORT")
+	switch h.codebuddyEffort {
+	case "", "minimal", "low", "medium", "high", "xhigh", "max":
+	default:
+		return nil, errors.New("invalid ALWAYSON_CODEBUDDY_EFFORT")
+	}
 	for _, name := range providers {
 		prefix := "ALWAYSON_" + strings.ToUpper(name)
 		path := os.Getenv(prefix + "_BIN")
@@ -58,6 +65,9 @@ func NewHost(primary string, timeout time.Duration) (*Host, error) {
 			resolved = ""
 		}
 		h.programs[name] = program{resolved, os.Getenv(prefix + "_MODEL")}
+	}
+	if h.codebuddyEffort == "" && h.programs["codebuddy"].model == "deepseek-v4.1-flash" {
+		h.codebuddyEffort = "max"
 	}
 	if _, ok := h.programs[primary]; !ok {
 		return nil, fmt.Errorf("unknown CLI %q; choose %s", primary, strings.Join(providers, ", "))
@@ -72,8 +82,11 @@ func (h *Host) Agents() []core.AgentInfo {
 	for _, name := range providers {
 		p := h.programs[name]
 		info := core.AgentInfo{Name: name, Available: p.path != "", Model: p.model}
-		if name == "codex" {
+		switch name {
+		case "codex":
 			info.Effort = h.codexEffort
+		case "codebuddy":
+			info.Effort = h.codebuddyEffort
 		}
 		out = append(out, info)
 	}
@@ -178,6 +191,9 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	args, input := arguments(name, p.model, prompt, h.timeout)
 	if name == "codex" && h.codexEffort != "" {
 		args = append(args[:len(args)-1], "--effort", h.codexEffort, "-")
+	}
+	if name == "codebuddy" && h.codebuddyEffort != "" {
+		args = append(args, "--effort", h.codebuddyEffort)
 	}
 	cmd := exec.CommandContext(ctx, p.path, args...)
 	cmd.Dir = dir

@@ -20,10 +20,16 @@ import (
 	"alwayson/internal/httpapi"
 )
 
+const defaultLocalAgent = "codebuddy"
+
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func newLocalHost(name string, timeout time.Duration) (*agent.Host, error) {
+	return agent.NewHost(name, timeout)
 }
 func run() error {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen IP:port (0.0.0.0 for a trusted LAN demo)")
@@ -33,6 +39,7 @@ func run() error {
 	provider := flag.String("agent", "demo", "default session provider: codex, claude, qodercli, codebuddy, agy or demo")
 	timeout := flag.Duration("session-timeout", 15*time.Minute, "maximum duration of an external CLI session")
 	localData := flag.String("local-agent-data", "", "optional separate root for loopback-only CLI API under /cli, on a demo host")
+	localAgent := flag.String("local-agent", defaultLocalAgent, "default session provider for -local-agent-data projects: codex, claude, qodercli, codebuddy or agy")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -81,7 +88,7 @@ func run() error {
 	defer service.Close()
 	handler := service.Handler("")
 	if *localData != "" {
-		host, err := agent.NewHost("codex", *timeout)
+		host, err := newLocalHost(*localAgent, *timeout)
 		if err != nil {
 			return err
 		}

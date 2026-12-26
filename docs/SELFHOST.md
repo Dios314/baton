@@ -1,6 +1,6 @@
 # 用 Baton 验收 Baton
 
-在开发者终端操作，`BATON_API` 指向已配置 Codex 的 Baton 实例。用 `baton agents` 核对 `gpt-6.3-astra` 和 `max`，用 `baton health` 确认 `bash` 为真。宿主需有 Bash、Python 3、Make、Go 1.25、C 编译器和预热的 Go 模块缓存。
+在开发者终端操作，`BATON_API` 指向已配置 CodeBuddy 的 Baton 实例。用 `baton agents` 核对 `deepseek-v4.1-flash` 和 `max`，用 `baton health` 确认 `bash` 为真。Codex（`gpt-6.3-astra` 和 `max`）仍受支持，可显式选择。宿主需有 Bash、Python 3、Make、Go 1.25、C 编译器和预热的 Go 模块缓存。
 
 ## 导入可信源码
 
@@ -9,7 +9,7 @@
 ```bash
 p=baton-dev
 review=$(mktemp -d)
-baton project create "$p" --title Baton --goal '交付可重放的候选源码和验证记录' --agent codex
+baton project create "$p" --title Baton --goal '交付可重放的候选源码和验证记录' --agent codebuddy
 field() {
   python3 -c 'import json,sys
 print(json.load(sys.stdin)[sys.argv[1]])' "$1"
@@ -31,7 +31,7 @@ baton file put "$p" inputs/source.json --file "$review/source.json" --revision "
 
 ## 派发与交付
 
-下面的示例会调用真实 Codex。按需修改任务，每个新事件使用新的来源编号。
+下面的示例会调用真实 CodeBuddy（`deepseek-v4.1-flash`，`max`）。如需改用 Codex，可把 `--agent` 换成 `codex`。按需修改任务，每个新事件使用新的来源编号。
 
 ```bash
 eid=$(baton event send "$p" '{"source":"dev","source_event_id":"docs-1","thread_id":"main","type":"user.message","payload":{"text":"读取 inputs/source.json 路径映射，只在 README.md 增加指向 docs/SELFHOST.md 的自举链接。保留其他文件，将完整映射写入 artifacts/candidate.json，在 work/notes.md 记录改动，提交后结束。"}}' | field event_id)
@@ -72,4 +72,4 @@ PY
 
 ## 替换会话
 
-上一轮提交后，用 `baton thread get "$p" main` 核对交付。沿用同一线程再发一条新编号的事件，要求从已验收的 `artifacts/candidate.json` 和 `work/notes.md` 继续。平台会启动新会话，临时目录不会沿用。需要切换执行器时，先在空闲状态执行 `baton project agent "$p" codex` 选定接手者。验收不会覆盖宿主仓库或替换运行中的服务。
+上一轮提交后，用 `baton thread get "$p" main` 核对交付。沿用同一线程再发一条新编号的事件，要求从已验收的 `artifacts/candidate.json` 和 `work/notes.md` 继续。平台会启动新会话，临时目录不会沿用。需要切换执行器时，先在空闲状态执行 `baton project agent "$p" codebuddy`（例如改用 Codex 时传 `codex`）选定接手者。验收不会覆盖宿主仓库或替换运行中的服务。
