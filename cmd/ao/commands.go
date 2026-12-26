@@ -20,6 +20,12 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
 以下 PROJECT 是项目 ID。JSON 可写原文、-（标准输入）或 @文件。FILE 可用 -。
 
   baton                                         进入项目仪表盘，c 新对话，h 历史会话
+  daemon status|start|stop|restart|logs|install   管理本机用户共享的后台服务
+  init [PROJECT] [--title NAME] [--path DIR]     创建项目并绑定目录，默认当前目录
+  here [DIR]                                    查找所在项目，优先最近一级绑定
+  project workspace PROJECT                     查看本机工作区
+  project bind PROJECT [DIR]                    将已有项目绑定至本机目录
+  project unbind PROJECT                        解除绑定，保留源码和项目记录
   resume [PROJECT THREAD]                        在终端选择或直接恢复已有会话
   sessions [PROJECT]                             列出会话及执行器（同 chat sessions）
   api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件

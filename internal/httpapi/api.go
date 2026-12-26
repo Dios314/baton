@@ -62,7 +62,7 @@ func (s *Service) Handler(_ string) http.Handler {
 	host, agentHost := s.agent.(core.AgentHost)
 	discover, canDiscover := s.agent.(discoveryHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "discovery": canDiscover, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "bash": bash, "chat": agentHost, "workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	if canDiscover {
@@ -120,6 +120,7 @@ func (s *Service) Handler(_ string) http.Handler {
 		})
 	}
 	if agentHost {
+		s.workspaceRoutes(api)
 		s.imageRoutes(api)
 		s.chatSessionRoutes(api)
 		route("GET", "runtime/{kind}", func(r *http.Request, p *core.Store) (any, error) {

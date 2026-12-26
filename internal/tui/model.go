@@ -519,6 +519,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.loc.page == dashboard {
 		switch k {
+		case "b":
+			return m, m.configureWorkspace()
 		case "c":
 			return m, m.beginChat(m.loc.project)
 		case "enter":

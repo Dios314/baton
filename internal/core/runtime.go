@@ -57,6 +57,7 @@ type Turn struct {
 	Management *Management       `json:"management,omitempty"`
 	Runtime    *RuntimeReceipt   `json:"runtime,omitempty"`
 	Plan       *SessionPlan      `json:"-"`
+	Workspace  string            `json:"-"`
 	RunID      string            `json:"run_id,omitempty"`
 	Script     *ScriptTurn       `json:"script,omitempty"`
 	Recovery   *Recovery         `json:"recovery,omitempty"`
@@ -740,7 +741,10 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 			}
 			s.activeMu.Unlock()
 		}()
-		out, err = agent.Run(step, turn, t)
+		turn.Workspace, err = s.workspaceForRun(run)
+		if err == nil {
+			out, err = agent.Run(step, turn, t)
+		}
 		if t.submitted {
 			// A terminal Baton command has already committed this event. A late
 			// provider reply (even an error) can only add accounting metadata.

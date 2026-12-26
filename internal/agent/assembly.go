@@ -47,6 +47,8 @@ func (h *Host) assemble(dir string, in *core.Turn, prompt string) (launch, error
 		if err != nil {
 			return launch{}, err
 		}
+	} else if in.Workspace != "" {
+		env = materialEnv(env, dir)
 	}
 	bundles := map[string]map[string]string{"baton": {"SKILL.md": skills.AlwaysOn}}
 	for k, v := range plan.Skills {
@@ -55,6 +57,12 @@ func (h *Host) assemble(dir string, in *core.Turn, prompt string) (launch, error
 	var brief strings.Builder
 	brief.WriteString(prompt)
 	native := nativeProfiles[name]
+	cwd := dir
+	if in.Workspace != "" {
+		cwd = in.Workspace
+	}
+	env = withEnv(env, "PWD", cwd)
+	env = sessionVars(env, "WORKSPACE="+cwd, "NATIVE_INSTRUCTION_PATH="+filepath.Join(dir, native.instruction))
 	for _, k := range slices.Sorted(maps.Keys(plan.Skills)) {
 		fmt.Fprintf(&brief, "\n项目技能 %s，按需读取 %s/%s/SKILL.md。", k, native.skills, k)
 	}

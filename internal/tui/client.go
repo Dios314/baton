@@ -91,6 +91,8 @@ type document struct {
 	Content string
 }
 type snapshot struct {
+	workspaces  bool
+	workspace   string
 	discovery   bool
 	tunable     bool
 	settings    executionSettings
@@ -121,6 +123,7 @@ func (c client) read(loc location) (snapshot, error) {
 	defer cancel()
 	var s snapshot
 	var health struct {
+		Workspaces        bool
 		Discovery         bool
 		ExecutionSettings bool `json:"execution_settings"`
 		ChatSessions      bool `json:"chat_sessions"`
@@ -144,6 +147,14 @@ func (c client) read(loc location) (snapshot, error) {
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
 		return s, err
+	}
+	s.workspaces = health.Workspaces && c.localServer()
+	if s.workspaces && loc.project == "" && len(s.projects) > 0 && (loc.page == dashboard || loc.page == sessionList) {
+		id, err := c.here(ctx)
+		if err != nil {
+			return s, err
+		}
+		loc.project = id
 	}
 	if s.hasSessions && (loc.page == dashboard || loc.page == sessionList) {
 		if err := c.do(ctx, "GET", "/chat/sessions", nil, &s.sessions); err != nil {
@@ -173,6 +184,13 @@ func (c client) read(loc location) (snapshot, error) {
 	}
 	loc.project = s.status.ID
 	get := func(path string, v any) error { return c.do(ctx, "GET", loc.path(path), nil, v) }
+	if s.workspaces && loc.page == dashboard {
+		var binding struct{ Path string }
+		if err := get("workspace", &binding); err != nil {
+			return s, err
+		}
+		s.workspace = binding.Path
+	}
 	if s.tunable && loc.page != sessionList {
 		if err := get("runtime/executions", &s.settings); err != nil {
 			return s, err

@@ -75,9 +75,13 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 		fmt.Fprintln(diag, "baton 需要完整的 HTTP(S) API 地址，不含凭据、查询或片段")
 		return 2
 	}
+	auto := env("API") == "" && !specified(f, "api")
+	if f.Arg(0) == "daemon" {
+		return daemonCommand(f.Args()[1:], out, diag, specified(f, "api") || base != defaultAPI)
+	}
 	// 每个请求独占一个 HTTP/1 连接，避免复用连接或 HTTP/2 流重试导致写入重放。
 	if f.NArg() == 0 || f.Arg(0) == "resume" {
-		return terminalUI(base, f.Args(), in, out, diag)
+		return terminalUI(base, f.Args(), in, out, diag, auto)
 	}
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
@@ -91,7 +95,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	if err := c.command(f.Args()); err != nil {
+	if err := c.dispatch(f.Args(), auto); err != nil {
 		fmt.Fprintln(diag, "baton", err)
 		if errors.Is(err, errUsage) {
 			return 2

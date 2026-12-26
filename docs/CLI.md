@@ -1,14 +1,40 @@
 # Baton 命令行指南
 
-`baton` 是 Baton（接力）的非交互式 HTTP 客户端，使用 Go 1.25 标准库。在仓库根目录构建并加入当前终端的搜索路径。
+`baton` 包含命令行和 Bubble Tea 交互界面，二者共用 HTTP 接口。在仓库根目录构建并加入当前终端的搜索路径。
 
 ```sh
-make client
+make all
 export PATH="$PWD/bin:$PATH"
 baton --help
 ```
 
 以下示例假定 `baton` 已在 `PATH` 中。`baton --help` 或命令末尾的 `--help` 列出全部用法。示例中的项目、事件、问题、运行 ID 及版本号需要替换为实际值。
+
+## 本机工作区
+
+一个系统用户共享一个 `batond.service`，每个项目有独立数据库和队列。同一项目串行执行，不同项目可并行执行。在项目根目录显式登记一次。未绑定的老项目继续使用每轮独立的受管目录。
+
+```sh
+baton init                 # 绑定当前目录并生成项目 ID，重复执行返回原项目
+baton here                 # 在子目录也可查询，未命中返回 {}
+baton project workspace example
+baton project bind example .   # 已有项目选择此命令，无需先 init
+baton project unbind example   # 保留项目、源码和 Git 记录
+```
+
+可以用 `baton init new-id --path DIR --title NAME` 指定新项目。路径按真实目录匹配，嵌套绑定取最近的根目录。同一目录只能归属一个项目。改绑前先解除原绑定，项目有执行中或排队事件时先等到空闲。仪表盘按 `b` 管理当前项目的绑定。显式选择项目或指定会话时尊重选择。绑定前检查目录和已有定时任务，后续任务可直接改动源码。
+
+默认连接下 `baton`、`baton resume`、`baton-tui` 和工作区命令先探测本地服务。健康实例直接复用。没有响应时通过 systemd 用户服务按需启动。显式传入地址或设置 `BATON_API`、`AO_API` 将关闭自动拉起。常规非交互命令仍可直接请求指定服务。
+
+| 操作 | 范围 |
+| --- | --- |
+| `baton daemon status` | 查看用户服务、PID、自启及健康状态，仅读取 |
+| `baton daemon install` | 安装并启用登录自启，保留自定义 unit |
+| `baton daemon start` | 安装或启动并等待本地 API 就绪 |
+| `baton daemon logs` | 查看最近 80 行用户服务日志 |
+| `baton daemon stop`、`restart` | 停止或重启整个用户服务，会影响所有项目，操作前检查任务 |
+
+默认服务使用同目录的 `batond` 和 `127.0.0.1:8787`，两套数据在 `$XDG_DATA_HOME/baton`（缺省为 `~/.local/share/baton`）的 `preview`、`projects` 目录。旧服务迁移时先指定原数据目录，停止旧服务，再切换。生命周期命令只管理用户级 `batond.service`。关闭 TUI 不影响任务。服务异常退出由 systemd 尝试重新启动，已进入外部执行的事件需要人工核对再重试。需要最后一次注销后继续运行或开机即启动时可按本机策略使用 `loginctl enable-linger "$USER"`。关机、休眠或 WSL 实例关闭期间无法执行。没有用户级 systemd 时可手动启动 `batond` 并显式指定 API。
 
 ## 连接与输入输出
 
@@ -67,7 +93,7 @@ baton chat send report --image-id IMAGE_ID
 
 ## Agent First Chat
 
-在交互终端运行 `baton` 进入仪表盘，默认定位最近一次 Chat 所在的项目。按 `p` 切换项目。首页按 `c` 新建对话并直接输入，按 Enter 继续本项目最近会话。新会话的首条消息成功入队后才出现在列表里。按 Esc 退出输入，按 `h` 浏览会话，按 `/` 搜索，Tab 切换范围，空格查看详情，Enter 继续。Chat 内可用 `n` 新建、`g` 选管理 Agent、`a` 答复、`i` 输入。输入框支持 `/resume`、`/new`，空输入时 Ctrl+R 打开会话列表。按 `0` 返回仪表盘。
+在交互终端运行 `baton` 进入仪表盘，优先定位当前目录所属项目，无匹配时定位最近一次 Chat 所在的项目。按 `p` 切换项目。首页按 `c` 新建对话并直接输入，按 Enter 继续本项目最近会话。新会话的首条消息成功入队后才出现在列表里。按 Esc 退出输入，按 `h` 浏览会话，按 `/` 搜索，Tab 切换范围，空格查看详情，Enter 继续。Chat 内可用 `n` 新建、`g` 选管理 Agent、`a` 答复、`i` 输入。输入框支持 `/resume`、`/new`，空输入时 Ctrl+R 打开会话列表。按 `0` 返回仪表盘。
 
 ```bash
 baton
@@ -119,6 +145,7 @@ baton project resume report
 |---|---|---|
 | `BATON_API` | `AO_API` | 实际监听端口和入口的完整 API 地址 |
 | `BATON_CLI_PATH` | `AO_CLI_PATH` | 宿主选定的客户端绝对路径 |
+| `BATON_WORKSPACE` | `AO_WORKSPACE` | Agent 或业务 Bash 本轮实际工作目录 |
 | `BATON_ROOT`、`BATON_SKILL_PATH` | `AO_ROOT`、`AO_SKILL_PATH` | 本轮临时目录和其中的 .agents 技能路径 |
 | `BATON_PROJECT_ID`、`BATON_THREAD_ID` | `AO_PROJECT_ID`、`AO_THREAD_ID` | 项目和当前线程 |
 | `BATON_EVENT_ID`、`BATON_RUN_ID` | `AO_EVENT_ID`、`AO_RUN_ID` | 事件和本轮运行，重试时运行 ID 会变 |

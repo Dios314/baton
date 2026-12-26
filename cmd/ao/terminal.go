@@ -12,12 +12,22 @@ import (
 )
 
 // Do not start a terminal reader in a pipe, a worker subprocess or a script.
-func terminalUI(api string, args []string, in io.Reader, out, diag io.Writer) int {
+func terminalUI(api string, args []string, in io.Reader, out, diag io.Writer, auto bool) int {
 	input, iok := in.(*os.File)
 	output, ook := out.(*os.File)
 	if !iok || !ook || !term.IsTerminal(int(input.Fd())) || !term.IsTerminal(int(output.Fd())) {
 		fmt.Fprintln(diag, "交互界面需要终端。请用 baton --help 或 baton chat sessions 查看命令和会话。")
 		return 2
+	}
+	if len(args) > 0 && (len(args) != 1 && len(args) != 3 || len(args) == 3 && (!idPattern.MatchString(args[1]) || !idPattern.MatchString(args[2]))) {
+		fmt.Fprintln(diag, "baton resume", errUsage)
+		return 2
+	}
+	if auto {
+		if err := ensureLocal(); err != nil {
+			fmt.Fprintln(diag, "baton", err)
+			return 1
+		}
 	}
 	server := strings.TrimSuffix(strings.TrimRight(api, "/"), "/api")
 	var model tea.Model
@@ -28,10 +38,6 @@ func terminalUI(api string, args []string, in io.Reader, out, diag io.Writer) in
 	case 1:
 		model, err = tui.Resume(server, "", "")
 	case 3:
-		if !idPattern.MatchString(args[1]) || !idPattern.MatchString(args[2]) {
-			err = errUsage
-			break
-		}
 		model, err = tui.Resume(server, args[1], args[2])
 	default:
 		err = errUsage

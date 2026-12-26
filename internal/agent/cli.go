@@ -120,6 +120,10 @@ func arguments(name, model, prompt string, timeout time.Duration) ([]string, io.
 // appendCLIArgs preserves provider arguments. Codex additionally receives
 // repeated native -i image flags, with the stdin prompt marker "-" last.
 func appendCLIArgs(name string, args, flags, images []string) []string {
+	return appendCLIArgsAt(name, args, flags, images, "")
+}
+
+func appendCLIArgsAt(name string, args, flags, images []string, imageRoot string) []string {
 	if name != "codex" {
 		return append(args, flags...)
 	}
@@ -130,7 +134,7 @@ func appendCLIArgs(name string, args, flags, images []string) []string {
 	base = append(base, flags...)
 	for _, rel := range images {
 		if trustedImagePath(rel) {
-			base = append(base, "-i", rel)
+			base = append(base, "-i", filepath.Join(imageRoot, rel))
 		}
 	}
 	return append(base, "-")
@@ -180,7 +184,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if !ok || p.path == "" {
 		return core.Output{}, fmt.Errorf("%w: %s CLI unavailable on this host", core.ErrUnavailable, name)
 	}
-	dir, err := os.MkdirTemp("", "baton-session-")
+	dir, cwd, err := executionDirs("baton-session-", in.Workspace)
 	if err != nil {
 		return core.Output{}, err
 	}
@@ -189,19 +193,30 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if err != nil {
 		return core.Output{}, err
 	}
-	prompt := bootstrap
-	if h.api != "" && h.client != "" {
-		prompt = toolPrompt
-	}
+	hasClient := h.api != "" && h.client != ""
+	prompt := startupPrompt(in.Workspace != "", hasClient)
 	if in.Script != nil {
 		prompt += scriptPrompt
+		if in.Workspace != "" {
+			prompt += `业务脚本启动时当前目录为 "$BATON_WORKSPACE"，请从 "$BATON_ROOT/.alwayson/turn.json" 读取事件，使用 "$BATON_ROOT" 下的受管材料。--self-test 在独立的空临时目录运行，不依赖这些变量。`
+		}
 	}
-	if in.Management != nil && h.api != "" && h.client != "" {
+	if in.Management != nil && hasClient {
 		prompt += chatAgentPrompt
 	}
-	prompt += imagePrompt(name, prepared.event, prepared.skipped)
+	// agy puts the prompt in argv. Keep session-specific image paths in
+	// the private native instructions when launching in a bound workspace.
+	brief := prompt
+	imageRoot := ""
+	if in.Workspace != "" {
+		imageRoot = dir
+		brief += imagePromptAt(name, prepared.event, prepared.skipped, dir)
+	} else {
+		prompt += imagePrompt(name, prepared.event, prepared.skipped)
+		brief = prompt
+	}
 	snapshot := in
-	launch, err := h.assemble(dir, &snapshot, prompt)
+	launch, err := h.assemble(dir, &snapshot, brief)
 	if err != nil {
 		return core.Output{}, err
 	}
@@ -213,9 +228,9 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		}
 		launch.flags = append(launch.flags, flag, launch.effort)
 	}
-	args = appendCLIArgs(name, args, launch.flags, prepared.event)
+	args = appendCLIArgsAt(name, args, launch.flags, prepared.event, imageRoot)
 	cmd := exec.CommandContext(ctx, p.path, args...)
-	cmd.Dir = dir
+	cmd.Dir = cwd
 	cmd.Env = launch.env
 	cmd.Stdin = input
 	stdout, stderr := &boundedBuffer{max: 16 << 20}, &boundedBuffer{max: 64 << 10}

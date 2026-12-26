@@ -87,7 +87,7 @@ func (h *Host) executeBash(ctx context.Context, in core.Turn, t *core.Tools) (co
 	if !h.BashAvailable() {
 		return out, core.ErrUnavailable
 	}
-	dir, err := os.MkdirTemp("", "baton-bash-")
+	dir, cwd, err := executionDirs("baton-bash-", in.Workspace)
 	if err != nil {
 		return out, err
 	}
@@ -96,7 +96,11 @@ func (h *Host) executeBash(ctx context.Context, in core.Turn, t *core.Tools) (co
 		return out, err
 	}
 	// Recheck the materialized copy, including after archive import or retry.
-	body, err := os.ReadFile(filepath.Join(dir, d.Path))
+	if !core.ValidPath(d.Path) {
+		return out, core.ErrInvalid
+	}
+	script := filepath.Join(dir, d.Path)
+	body, err := os.ReadFile(script)
 	if err != nil || hash(string(body)) != d.SHA {
 		return out, core.ErrConflict
 	}
@@ -104,7 +108,8 @@ func (h *Host) executeBash(ctx context.Context, in core.Turn, t *core.Tools) (co
 	if err != nil {
 		return out, err
 	}
-	cmd := h.bashCommand(ctx, dir, "--", d.Path)
+	cmd := h.bashCommand(ctx, cwd, "--", script)
+	cmd.Env = sessionVars(append(cmd.Env, "PWD="+cwd), "ROOT="+dir, "WORKSPACE="+cwd)
 	cmd.Env = sessionVars(cmd.Env, "PROJECT_ID="+in.Project.ID, "THREAD_ID="+in.Event.Thread, "EVENT_ID="+in.Event.ID, "SCRIPT_ID="+d.ID)
 	cmd.Stdin = bytes.NewReader(append(data, '\n'))
 	stdout, stderr := &boundedBuffer{max: 64 << 10}, &boundedBuffer{max: 16 << 10}

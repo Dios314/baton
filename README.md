@@ -8,9 +8,23 @@ Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接�
 
 在真实 CLI 项目中可用 `baton profile inspect PROJECT` 核对会话依赖。配置环境、绑定 Skill 和 MCP、迁移快照见[会话配置](docs/RUNTIME.md)。
 
+## 一个用户，一个后台
+
+Linux / WSL2 开启 systemd 用户服务后，构建一次，将 `bin` 的绝对路径加入 PATH，保持二进制位置稳定。默认地址下第一次打开终端界面或执行 `baton init` 时会按需启用用户服务 `batond.service`。后续所有终端复用同一服务。
+
+```sh
+make all
+export PATH="$PWD/bin:$PATH"
+cd /path/to/my-project
+baton init
+baton
+```
+
+在项目根目录或子目录打开仪表盘会选中对应项目。按 `b` 管理目录绑定、`p` 切换项目、`c` 开始聊天、`q` 退出界面。绑定之后 Agent 和业务 Bash 会直接读写当前项目的实际文件。已有项目需显式绑定，命令和服务生命周期详见[本机工作区](docs/CLI.md#本机工作区)。
+
 ## 本地运行
 
-需要 Go 1.25、支持 CGO 的 C 编译器和 Make。先构建服务端、命令行和终端界面。以下示例只在本机运行离线演示。
+需要 Go 1.25、支持 CGO 的 C 编译器和 Make。先构建服务端、命令行和终端界面。以下是手动启动离线演示的独立示例，先确认端口空闲。
 
 ```sh
 make all
@@ -152,7 +166,7 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 
 ## 把 baton 用作 Agent 工具
 
-每次事件启动一个新会话。宿主将 [Baton Skill](skills/baton/SKILL.md) 写入临时目录的 `.agents/skills/baton/SKILL.md` 和 `.claude/skills/baton/SKILL.md`。先读 `.alwayson/turn.json`、`AGENTS.md`、`goal.md` 和项目记忆。以下命令在 Agent 会话内执行。
+每次事件启动一个新会话。宿主将 [Baton Skill](skills/baton/SKILL.md) 写入临时目录的 `.agents/skills/baton/SKILL.md` 和 `.claude/skills/baton/SKILL.md`。先在 `$BATON_ROOT` 读取 `.alwayson/turn.json`、`AGENTS.md`、`goal.md` 和项目记忆。以下命令在 Agent 会话内执行。
 
 ```sh
 "$BATON_CLI_PATH" context

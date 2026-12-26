@@ -181,9 +181,12 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 	for _, c := range chipList {
 		chips = append(chips, violet.Render(c.key)+" "+c.label)
 	}
+	if s.workspaces && hasProject {
+		chips = append(chips, violet.Render("b")+" 工作区")
+	}
 	allChips := strings.Join(chips, "   ")
 	shortcutLines := func() []string {
-		if w >= 57 {
+		if w >= labelWidth+labelGap+ansi.StringWidth(allChips) {
 			return []string{ansi.Truncate(fieldRow(strong.Render("快捷操作"), allChips), w, "…")}
 		}
 		if ansi.StringWidth(allChips) <= w {
@@ -210,6 +213,17 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 
 	// Overview: detailed rows for tall screens, a compact two-column grid for
 	// short ones. All key/value pairs go through fieldRow/fieldBlock.
+	workspace := one(s.workspace)
+	if workspace == "" {
+		workspace = "受管临时目录"
+	}
+	workspaceLine := func(width int) string {
+		value := workspace
+		if n := ansi.StringWidth(value) - (width - labelWidth - labelGap); n > 0 {
+			value = ansi.TruncateLeft(value, n+1, "…")
+		}
+		return ansi.Truncate(fieldRow("工作区", value), width, "…")
+	}
 	overviewDetailed := func(width int) []string {
 		out := []string{violet.Render("◆ 项目概览")}
 		if !hasProject {
@@ -218,6 +232,9 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 		} else {
 			title := ansi.Truncate(one(cur.ID), max(8, width-labelWidth-labelGap), "…")
 			out = append(out, fieldBlock("项目 ID", title, width))
+			if s.workspaces {
+				out = append(out, workspaceLine(width))
+			}
 		}
 		out = append(out,
 			ansi.Truncate(fieldRow("项目数", num(projectCount, violet)), width, "…"),
@@ -238,6 +255,8 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 		}
 		if !hasProject {
 			out = append(out, wrapStyled("还没有项目。按 n 新建项目开始。", width, gold)...)
+		} else if s.workspaces {
+			out = append(out, workspaceLine(width))
 		}
 		out = append(out,
 			twoCol(
