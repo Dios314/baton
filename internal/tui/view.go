@@ -323,6 +323,8 @@ func (m *model) hint() string {
 	switch {
 	case m.live.cancel != nil:
 		return "Esc 取消读取"
+	case m.title == overviewTitle && m.data.environment != 0:
+		return "e 环境变量  r 刷新  ↑↓ 滚动  Esc 返回"
 	case m.title == quotaTitle || m.title == overviewTitle:
 		return "r 重新读取   ↑↓ 滚动   Esc 返回"
 	case m.busy:
@@ -498,6 +500,9 @@ func (m *model) View() tea.View {
 		v := tea.NewView("请放大终端至 36 × 12 以上")
 		v.AltScreen = true
 		return v
+	}
+	if m.env != nil {
+		return m.environmentView(w, m.height)
 	}
 	modelName := one(m.data.model)
 	if modelName == "demo" {

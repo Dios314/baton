@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"alwayson/internal/core"
 )
 
 const skillLimit = 1 << 20
@@ -117,6 +120,48 @@ func (c *client) objectArg(arg string) (json.RawMessage, error) {
 	return json.RawMessage(b), nil
 }
 
+func (c *client) envValuesArg(arg string) (map[string]string, error) {
+	raw, err := c.objectArg(arg)
+	if err != nil {
+		return nil, err
+	}
+	values, err := core.DecodeEnvironment(raw)
+	if err != nil {
+		return nil, fmt.Errorf("请提供无重复键的环境变量对象，值必须是字符串，%w", errUsage)
+	}
+	return values, nil
+}
+
+func (c *client) replaceEnv(project string, args []string) error {
+	pos, rf, err := runtimeArgs(args, false, false, true)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || !rf.hasRevision {
+		return fmt.Errorf("替换环境变量需要 JSON 对象或 - 和正整数 --revision，%w", errUsage)
+	}
+	values, err := c.envValuesArg(pos[0])
+	if err != nil {
+		return err
+	}
+	body := privateRequest{"op": "env.replace", "revision": rf.revision, "value": values}
+	// 只输出写入回执，防止服务端附带的环境变量进入标准输出。
+	var receipt struct {
+		OK       bool  `json:"ok"`
+		Revision int64 `json:"revision"`
+	}
+	if _, err := c.readJSON(context.Background(), "POST", "/projects/"+project+"/runtime", body, &receipt); err != nil {
+		return err
+	}
+	if !receipt.OK || receipt.Revision < 1 {
+		return errors.New("未收到有效的替换回执，请先核对项目版本")
+	}
+	if err := json.NewEncoder(c.out).Encode(receipt); err != nil {
+		return errors.New("传输响应失败")
+	}
+	return nil
+}
+
 func (c *client) runtimeCommand(project, cmd string, args []string) (bool, error) {
 	switch cmd {
 	case "env list", "skill list", "mcp list", "profile list":
@@ -139,6 +184,17 @@ func (c *client) runtimeCommand(project, cmd string, args []string) (bool, error
 			path += "?profile=" + pos[0]
 		}
 		return true, c.send("GET", path, nil)
+
+	case "env reveal":
+		f := flags()
+		showValues := f.Bool("show-values", false, "")
+		if parse(f, args) != nil || !*showValues {
+			return true, fmt.Errorf("查看项目环境变量值需显式传入 --show-values，%w", errUsage)
+		}
+		return true, c.send("POST", "/projects/"+project+"/runtime/env/reveal", privateRequest{})
+
+	case "env replace":
+		return true, c.replaceEnv(project, args)
 
 	case "env set":
 		pos, rf, err := runtimeArgs(args, false, false, true)

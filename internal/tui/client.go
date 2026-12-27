@@ -22,6 +22,14 @@ type client struct {
 	http *http.Client
 }
 
+// Callers handling sensitive data can use the status without echoing the body.
+type responseError struct {
+	status  int
+	message string
+}
+
+func (e responseError) Error() string { return e.message }
+
 func (c client) do(ctx context.Context, method, path string, body, target any) error {
 	var data []byte
 	var err error
@@ -49,7 +57,7 @@ func (c client) do(ctx context.Context, method, path string, body, target any) e
 		if dec.Decode(&e) != nil || e.Error == "" {
 			e.Error = res.Status
 		}
-		return fmt.Errorf("%s", e.Error)
+		return responseError{res.StatusCode, e.Error}
 	}
 	if target == nil {
 		_, err = io.Copy(io.Discard, res.Body)
@@ -97,6 +105,7 @@ type snapshot struct {
 	workspace           string
 	discovery           bool
 	tunable             bool
+	environment         envCapability
 	settings            executionSettings
 	sessions            []core.ChatSession
 	hasSessions         bool
@@ -135,6 +144,7 @@ func (c client) read(loc location) (snapshot, error) {
 		Workspaces          bool
 		Discovery           bool
 		ExecutionSettings   bool `json:"execution_settings"`
+		EnvironmentEditor   bool `json:"environment_editor"`
 		ChatSessions        bool `json:"chat_sessions"`
 		Model               string
 		Agents              []core.AgentInfo
@@ -156,6 +166,14 @@ func (c client) read(loc location) (snapshot, error) {
 	s.chat = health.Chat
 	s.hasSessions = health.ChatSessions
 	s.tunable = health.ExecutionSettings
+	if c.localServer() {
+		switch {
+		case health.EnvironmentEditor:
+			s.environment = envEditor
+		case health.ExecutionSettings:
+			s.environment = envLegacy
+		}
+	}
 	s.images = health.Images
 	s.hasTasks = health.Tasks
 	s.hasOverview = health.ProjectOverview

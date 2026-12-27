@@ -28,6 +28,7 @@ type model struct {
 	images                imageDraft
 	thumbs                thumbnails
 	api                   client
+	env                   *environment
 	loc                   location
 	data                  snapshot
 	width, height         int
@@ -104,6 +105,7 @@ func (m *model) refresh() tea.Cmd {
 	}
 }
 func (m *model) navigate(where location) tea.Cmd {
+	m.clearEnvironment()
 	if where.page != timers || where.project != m.loc.project {
 		m.wakeThread, m.wakeFocus = "", ""
 	}
@@ -292,6 +294,9 @@ func (m *model) openFile(doc core.Document) tea.Cmd {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.env != nil {
+		return m, m.updateEnvironment(msg)
+	}
 	switch v := msg.(type) {
 	case discoveryResult:
 		return m, m.discovered(v)
@@ -577,6 +582,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.title == overviewTitle && m.loc.page == dashboard && k == "r" {
 			return m, m.openOverview()
 		}
+		if m.title == overviewTitle && m.loc.page == dashboard && k == "e" {
+			return m, m.openEnvironment()
+		}
 		if k == "esc" || k == "enter" || k == "?" {
 			m.title, m.detail, m.file = "", nil, nil
 			m.layout(!m.loc.page.isTasks() && m.loc.page != timers)
@@ -607,6 +615,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.data.hasOverview && m.loc.project != "" {
 				help = "仪表盘按 o 查看当前项目摘要，r 刷新，Esc 返回。\n\n" + help
+			}
+			if m.data.environment != 0 && m.loc.project != "" {
+				help = environmentHelp(m.data.environment) + "\n\n" + help
 			}
 			return help
 		})
@@ -685,6 +696,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.loc.page == dashboard {
 		switch k {
+		case "e":
+			return m, m.openEnvironment()
 		case "o":
 			return m, m.openOverview()
 		case "b":

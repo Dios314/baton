@@ -319,16 +319,25 @@ curl -sS "$p/work"
 
 仅真实执行器入口提供。`GET /projects/{id}/runtime/{env|skill|mcp|profile}` 返回 `revision`、`active` 和 `items`。`GET /projects/{id}/runtime/inspect?profile=dev` 查看选定配置的 `agent`、`env_keys`、`skills`、`mcp`、`instructions` 及预检结果。省略查询参数时使用当前配置。
 
-`POST /projects/{id}/runtime` 接受一项变更。所有变更可带项目的 `revision`，成功返回 `ok` 和新的 `revision`。运行中、冻结或版本冲突返回 409，参数不合法返回 400。下表中的名称均使用 `name` 字段。
+`POST /projects/{id}/runtime` 接受一项变更。所有变更可带项目的 `revision`，成功返回 `ok` 和新的 `revision`。运行中、冻结或版本冲突返回 409，参数不合法返回 400。单项操作中的名称使用 `name` 字段。
 
 | op | 其他字段 |
 |---|---|
 | `env.set`、`env.unset` | 键名。set 另传字符串 `value` |
+| `env.replace` | 必填项目版本 `revision` 及完整项目层键值对象 `value`，不带 `name` 或 `profile`。空对象清空项目变量 |
 | `skill.install` | 包名和 `value` 对象，包含 `files` 路径到文本的映射和可选 `version` |
 | `mcp.add`、`profile.put` | 名称和 `value` 配置对象 |
 | `skill.bind`、`skill.unbind`、`mcp.bind`、`mcp.unbind` | 资源名及 `profile` |
 | `skill.remove`、`mcp.remove`、`profile.remove`、`profile.use` | 名称 |
 | `profile.clear` | 无 |
+
+### 项目环境变量编辑
+
+本机 `GET /health` 中的 `environment_editor` 为真时，可使用完整的项目环境编辑接口。
+
+- `GET /projects/{id}/runtime/env` 列出项目变量名，`profile_keys` 列出活动 Profile 提供的键名。旧服务可能省略此字段。两个列表相交的键由 Profile 覆盖。
+- 明确解锁时才向 `POST /projects/{id}/runtime/env/reveal` 发送 JSON 空对象 `{}`。响应含 `project_id`、`revision`、`active`、`items` 和活动配置的键名。`items` 只含项目保存的字符串。宿主密钥引用保持原文，不解析宿主值。响应禁止缓存。服务日志记录解锁或整组保存时的项目 ID、版本和变量数量，不记录键值。
+- 用解锁返回的版本向 `POST /projects/{id}/runtime` 发送 `{"op":"env.replace","revision":7,"value":{"STAGE":"staging","LOG_LEVEL":"info"}}`。提交会原子替换整个项目变量集合，未列出的键将删除。Profile 和其他项目配置保持原样。发生版本冲突时重新读取并核对，不要拿新版本号直接重放旧内容。
 
 `project status` 会标出 `active_profile` 和显式配置的 `profile_agent`。Agent 运行记录的 `runtime` 只含键名、绑定和版本信息。见[会话配置](RUNTIME.md)。
 

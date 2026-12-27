@@ -96,7 +96,8 @@ func (s *Service) Handler(_ string) http.Handler {
 			"project_overview": agentHost, "task_verification": agentHost && s.longWork && bash, "daemon_drain": agentHost,
 			"wake_checks": agentHost && bash, "bash": bash, "chat": agentHost,
 			"workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost,
-			"chat_sessions": agentHost, "images": agentHost,
+			"environment_editor": agentHost && LocalRequest(r),
+			"chat_sessions":      agentHost, "images": agentHost,
 		}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
@@ -169,12 +170,18 @@ func (s *Service) Handler(_ string) http.Handler {
 		route("GET", "runtime/{kind}", func(r *http.Request, p *core.Store) (any, error) {
 			return p.RuntimeView(r.PathValue("kind"), r.URL.Query().Get("profile"), s.agent.Name(), s.agents())
 		})
+		route("POST", "runtime/env/reveal", revealEnvironment)
 		route("POST", "runtime", func(r *http.Request, p *core.Store) (any, error) {
-			in, err := decode[core.RuntimeChange](r)
+			in, err := decodeRuntimeChange(r)
 			if err != nil {
 				return nil, core.ErrInvalid
 			}
-			if in.Op == "profile.tune" {
+			switch in.Op {
+			case "env.replace":
+				if err := checkEnvironmentEditor(r); err != nil {
+					return nil, err
+				}
+			case "profile.tune":
 				var x core.Execution
 				if json.Unmarshal(in.Value, &x) != nil {
 					return nil, core.ErrInvalid

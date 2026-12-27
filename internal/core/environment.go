@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
@@ -76,8 +77,10 @@ func reservedEnv(k string) bool {
 	return false
 }
 
+const maxVariables = 256
+
 func validateVariables(m map[string]string, header bool) error {
-	if len(m) > 256 {
+	if len(m) > maxVariables {
 		return invalid("too many variables or headers")
 	}
 	for k, v := range m {
@@ -223,15 +226,22 @@ func decodeRuntimeValue(raw json.RawMessage, dest any) error {
 }
 
 func (c *RuntimeConfig) edit(a RuntimeChange) error {
-	if a.Op != "profile.clear" && a.Name == "" {
+	unnamed := a.Op == "profile.clear" || a.Op == "env.replace"
+	if !unnamed && a.Name == "" {
 		return invalid("name required")
 	}
 	bind := strings.HasSuffix(a.Op, ".bind") || strings.HasSuffix(a.Op, ".unbind")
-	writes := slices.Contains([]string{"env.set", "skill.install", "mcp.add", "profile.put", "profile.tune"}, a.Op)
-	if bind != (a.Profile != "") || writes != (a.Value != nil) || a.Op == "profile.clear" && a.Name != "" {
+	writes := slices.Contains([]string{"env.set", "env.replace", "skill.install", "mcp.add", "profile.put", "profile.tune"}, a.Op)
+	if bind != (a.Profile != "") || writes != (a.Value != nil) || unnamed && a.Name != "" {
 		return invalid("unexpected runtime fields")
 	}
 	switch a.Op {
+	case "env.replace":
+		env, err := DecodeEnvironment(a.Value)
+		if err != nil {
+			return err
+		}
+		c.Env = env
 	case "env.set":
 		var v string
 		if err := decodeRuntimeValue(a.Value, &v); err != nil {
@@ -330,7 +340,12 @@ func (c *RuntimeConfig) edit(a RuntimeChange) error {
 }
 
 func (s *Store) ChangeRuntime(a RuntimeChange) (int64, error) {
+	if a.Op == "env.replace" && (a.Revision == nil || *a.Revision < 1) {
+		return 0, invalid("env.replace requires a positive revision")
+	}
 	var rev int64
+	var projectID string
+	var count int
 	err := s.transaction(func(tx *sql.Tx) error {
 		ctrl, err := control(tx)
 		if err != nil {
@@ -350,6 +365,7 @@ func (s *Store) ChangeRuntime(a RuntimeChange) (int64, error) {
 		if err = cfg.edit(a); err != nil {
 			return err
 		}
+		projectID, count = ctrl.ID, len(cfg.Env)
 		rev = ctrl.Revision
 		if fingerprint(cfg) == before {
 			return nil
@@ -361,13 +377,23 @@ func (s *Store) ChangeRuntime(a RuntimeChange) (int64, error) {
 		rev = ctrl.Revision
 		return save(tx, ctrl)
 	})
+	if err != nil {
+		return rev, err
+	}
+	if a.Op == "env.replace" {
+		slog.Info("env.replace", "project_id", projectID, "revision", rev, "count", count)
+	}
+	s.renderMu.Lock()
+	err = s.renderProject()
 	if err == nil {
-		s.renderMu.Lock()
-		err = s.renderProject()
-		if err == nil {
-			err = s.renderRuntime()
-		}
-		s.renderMu.Unlock()
+		err = s.renderRuntime()
+	}
+	s.renderMu.Unlock()
+	if err != nil && a.Op == "env.replace" {
+		// As in Submit, a stale file view must not invite a retry of a
+		// committed edit. The next render rebuilds it from SQLite.
+		slog.Error("env.replace metadata refresh failed", "project_id", projectID, "revision", rev)
+		return rev, nil
 	}
 	return rev, err
 }

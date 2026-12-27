@@ -28,6 +28,9 @@ const (
 
 type object map[string]any
 
+// privateRequest 与 object 编码相同，出错时只显示状态码，避免服务端回显明文。
+type privateRequest object
+
 type binaryBody struct {
 	data []byte
 	mime string
@@ -253,6 +256,9 @@ func (c *client) request(ctx context.Context, method, path string, data any) (io
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
+		if _, private := data.(privateRequest); private {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
 		var problem struct {
 			Error string `json:"error"`
 		}

@@ -187,6 +187,9 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 	for _, c := range chipList {
 		chips = append(chips, violet.Render(c.key)+" "+c.label)
 	}
+	if s.environment != 0 && hasProject {
+		chips = append(chips, badge.Render(" e 环境变量 "))
+	}
 	if s.hasTasks && hasProject {
 		chips = append(chips, violet.Render("7")+" 任务管理")
 	}

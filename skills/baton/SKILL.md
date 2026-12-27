@@ -131,4 +131,6 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 
 ## 本轮环境
 
+人可以在仪表盘按 `e` 管理当前项目的环境变量。先用 `env list` 和 `profile inspect` 核对项目层和活动配置，重名时以配置为准。需要调整时请在项目空闲后带读取时的 `--revision` 执行 `env set` 或 `env unset`。明确要替换完整集合时才用 `env replace PROJECT - --revision N` 从标准输入提交，缺少的键将被删除。保持密钥为宿主引用。不要为排查问题自动解锁或打印变量值。发生冲突时先核对人的变更。
+
 `context` 的 `runtime` 列出项目注入的变量名、技能、MCP 和指令文件。用 `"$BATON_CLI_PATH" profile inspect` 核对依赖。可按需调用 `env list`、`skill list` 和 `mcp list`。`BATON_PROFILE` 是本轮启用的配置名，`BATON_NATIVE_SKILL_PATH` 是内置技能的原生路径。项目技能位于同级子目录中，按需读取对应的 `SKILL.md` 和引用文件。配置修改只在项目空闲时提交。遇到缺失的宿主依赖请报告名称，不输出变量值或 MCP 配置文件。

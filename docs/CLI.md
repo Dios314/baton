@@ -404,6 +404,10 @@ baton work tune report review-1 --config-version 1 --inherit
 
 ## 会话配置
 
+仪表盘按 `e` 管理当前项目的环境变量。用 `baton env list PROJECT` 获取项目键名和版本，`baton profile inspect PROJECT` 查看有效键名。单项调整用 `baton env set PROJECT STAGE staging` 或 `baton env unset PROJECT STAGE`。完整步骤见[项目环境变量](RUNTIME.md#在终端管理项目环境变量)。
+
+仅在可信的本机终端显式运行 `baton env reveal PROJECT --show-values` 才能读出项目保存的键值。不要把输出写到共享日志。用 `baton env replace PROJECT - --revision N` 从标准输入读取完整 JSON 对象，N 是读取时的项目版本。该命令将删除遗漏的键，只调整一项时应使用 set 或 unset。
+
 `baton env`、`baton profile`、`baton skill` 和 `baton mcp` 的项目参数紧跟子命令。添加或切换后用 `baton profile inspect PROJECT` 预检。详见[会话配置](RUNTIME.md)。
 
 ## 异步跟进

@@ -102,6 +102,35 @@ def invoke(cli, agent, secret):
     assert content == agent + " " + hashlib.sha256(secret.encode()).hexdigest()
 
 
+def check_env_editor(cli):
+    # Project-only reveal must preserve stored references and never resolve a host secret.
+    assert cli("health")["environment_editor"]
+    current = cli("env", "list", "p")
+    assert current["items"] == ["EXTRA", "PROBE_TOKEN", "STAGE"]
+    assert current["profile_keys"] == ["STAGE"]
+    assert "secret.PROBE" not in json.dumps(current)
+    cli("env", "reveal", "p", fail=True)
+    old = cli("env", "reveal", "p", "--show-values")
+    assert old["project_id"] == "p" and old["revision"] == current["revision"]
+    assert old["items"] == {"EXTRA": "yes", "STAGE": "base", "PROBE_TOKEN": "${secret.PROBE}"}
+    rev = str(old["revision"])
+    new = dict(old["items"], STAGE="pre-release", REGION="try=me #literal")
+    payload = json.dumps(new).encode()
+    cli("env", "replace", "p", "-", data=payload, fail=True)
+    for bad in (b'{"EXTRA":null}', b'{"A":"a","A":"b"}', b'{"A":"a","PATH":"bad"}',
+                b'{"EXTRA":"applied?","PROBE_TOKEN":"plaintext"}'):
+        cli("env", "replace", "p", "-", "--revision", rev, data=bad, fail=True)
+    assert cli("env", "reveal", "p", "--show-values") == old
+    saved = cli("env", "replace", "p", "-", "--revision", rev, data=payload)
+    assert saved == {"ok": True, "revision": int(rev) + 1}
+    cli("env", "replace", "p", "-", "--revision", rev, data=b"{}", fail=True)
+    latest = cli("env", "reveal", "p", "--show-values")
+    assert latest["items"] == new and latest["active"] == "dev"
+    for view in (cli("env", "list", "p"), cli("project", "overview", "p"), cli("profile", "inspect", "p")):
+        assert "try=me" not in json.dumps(view) and "secret.PROBE" not in json.dumps(view)
+    print("PASS: opt-in environment reveal, atomic replace, profile precedence, stale revision rejection")
+
+
 def verify(root):
     with serve(root / "first", "fixture-pin-one") as cli:
         cli("project", "create", "p", "--title", "Runtime", "--goal", "Test")
@@ -147,6 +176,7 @@ def verify(root):
         assert cli("project","status","p")["profile_agent"] == "codebuddy"
         cli("profile","use","p","dev")
         cli("skill", "remove", "p", "release", fail=True)
+        check_env_editor(cli)
         for agent in NATIVE:
             cli("project", "agent", "p", agent)
             invoke(cli, agent, "fixture-pin-one")

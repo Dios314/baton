@@ -36,7 +36,11 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   context [PROJECT] [--thread NAME] [--run ID]   本轮输入或项目上下文
   context --project [PROJECT]                    查看项目全局摘要（同 project overview）
   skill show                                    查看宿主分发给会话的 Skill
-  env list PROJECT                              列出项目环境变量名
+  env list PROJECT                              列出项目环境变量名和版本号
+  env reveal PROJECT --show-values              明文显示项目层存储的值，保留 ${secret.NAME} 引用
+  env replace PROJECT JSON|- --revision N       全量替换项目层环境变量，{} 清空项目层
+                                                N 为 env list 返回的正整数版本号，JSON 对象的值须为字符串
+                                                建议用 - 从标准输入读取，避免将值写入命令历史
   env set PROJECT KEY VALUE [--revision N]      设置环境变量
   env unset PROJECT KEY [--revision N]          移除环境变量
   skill list PROJECT                            查看技能

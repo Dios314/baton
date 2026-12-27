@@ -146,9 +146,10 @@ func (p SessionPlan) Resolve() (map[string]string, map[string]MCPServer, []strin
 }
 
 type RuntimeView struct {
-	Revision int64  `json:"revision"`
-	Active   string `json:"active"`
-	Items    any    `json:"items,omitempty"`
+	Revision    int64    `json:"revision"`
+	Active      string   `json:"active"`
+	Items       any      `json:"items,omitempty"`
+	ProfileKeys []string `json:"profile_keys,omitzero"`
 	*RuntimeReceipt
 	Agent   *AgentInfo `json:"agent,omitempty"`
 	Missing []string   `json:"missing,omitempty"`
@@ -169,6 +170,7 @@ func (s *Store) RuntimeView(kind, profile, fallback string, choices []AgentInfo)
 		switch kind {
 		case "env":
 			view.Items = envNames(c.Env)
+			view.ProfileKeys = envNames(c.Profiles[c.Active].Env)
 		case "skill":
 			view.Items = skillIndex(c.Skills)
 		case "mcp":
