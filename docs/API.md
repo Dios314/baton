@@ -9,7 +9,7 @@
 - `GET /projects/{id}/logs` 查询指定项目的状态历史。能力标识为 `health.logs`。
 - `GET /logs` 查询当前数据根目录的守护进程和 HTTP 请求记录。能力标识为 `health.system_logs`。可用响应头 `X-Request-ID` 的值查 `request_id`。
 - 两个接口限本机访问。精确筛选可组合 `level`（`info`、`warn`、`error`）、`kind`、`action`、`state`、`reason`、`event_type`、`project_id`、`object_id`、`thread_id`、`event_id`、`run_id`、`task_id`、`wakeup_id`、`receipt_id`、`question_id`、`script_id`、`timer_id`、`work_id`、`request_id`。时间下界 `since` 使用 RFC 3339。每页 `limit` 取 1 到 500，默认 100。未知或非法参数返回 400。
-- `after` 与 `before` 互斥，均排除指定序号。省略 `after` 取最新一页，指定时向后取下一页。无论方向，`items` 按 `seq` 升序，`more` 表示当前方向还有匹配记录。向后取用 `next`，向前取用当前页首项的 `seq`。无匹配时 `items=[]`。全库留存边界为 `oldest` 和 `latest`。每库最多保留 30 天、1 GiB 的 JSON 内容。使用 `after` 续查时，`gap=true` 表示有记录已淘汰，空页也按返回的 `next` 继续。
+- `after` 与 `before` 互斥，均排除指定序号。省略 `after` 取最新一页，指定时向后取下一页。无论方向，`items` 按 `seq` 升序，`more` 表示当前方向还有匹配记录。向后取用 `next`，向前取用当前页首项的 `seq`。无匹配时 `items=[]`。全库留存边界为 `oldest` 和 `latest`。两类日志最多保留 30 天，JSON 容量上限为每个项目 1 GiB、每个数据根目录的系统日志 5 GiB。使用 `after` 续查时，`gap=true` 表示有记录已淘汰，空页也按返回的 `next` 继续。
 - 示例 `GET /projects/report/logs?task_id=build&after=0&limit=50`。记录至少包含 `seq`、`at`、`level`、`kind`、`action`，按对象补充状态变化、关联 ID、原因码、执行和耗时等字段。详见[运行日志示例与留存范围](CLI.md#查运行日志)。
 
 ## 项目任务

@@ -42,7 +42,11 @@ func TestLogPruningIdle(t *testing.T) {
 			t.Helper()
 			for _, db := range dbs {
 				e := logbook.Entry{Kind: "idle", Action: "test", At: time.Now().Add(-30*24*time.Hour + 30*time.Second)}
-				if err := logbook.Write(db, e); err != nil {
+				write := logbook.Write
+				if db == system {
+					write = logbook.WriteSystem
+				}
+				if err := write(db, e); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -332,4 +336,74 @@ func TestLogHandlerAborted(t *testing.T) {
 	if len(rows) != 1 || rows[0].Level != "error" || rows[0].RequestID == "" || rows[0].Status != 0 {
 		t.Fatal("missing failed request or fabricated response", rows)
 	}
+}
+
+func TestLogWriteLimits(t *testing.T) {
+	entry := logbook.Entry{Kind: "http", Action: "request", ProjectID: "demo"}
+	check := func(t *testing.T, db *sql.DB, limit int64, write func() error) {
+		t.Helper()
+		if _, err := db.Exec("DELETE FROM baton_logs; UPDATE baton_log_usage SET bytes=0"); err != nil {
+			t.Fatal(err)
+		}
+		if err := write(); err != nil {
+			t.Fatal(err)
+		}
+		// Equal-sized entries reach the limit on the second write, then
+		// displace only the oldest entry on the third.
+		if _, err := db.Exec("UPDATE baton_log_usage SET bytes=?-bytes", limit); err != nil {
+			t.Fatal(err)
+		}
+		var oldest int64
+		for extra := range 2 {
+			if err := write(); err != nil {
+				t.Fatal(err)
+			}
+			var used, first int64
+			var count int
+			err := db.QueryRow(`SELECT bytes, count(*), min(seq) FROM baton_logs, baton_log_usage`).Scan(&used, &count, &first)
+			if extra == 0 {
+				oldest = first
+			}
+			if err != nil || used != limit || count != 2 || first != oldest+int64(extra) {
+				t.Fatalf("write %d: used %d, count %d, first %d: %v", extra+2, used, count, first, err)
+			}
+		}
+	}
+	t.Run("system", func(t *testing.T) {
+		db, err := logbook.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var s Service
+		check(t, db, 5<<30, func() error {
+			s.writeLog(db, entry)
+			return nil
+		})
+	})
+	t.Run("project", func(t *testing.T) {
+		dir := t.TempDir()
+		p, err := core.New(dir, "demo", "Demo", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		db, err := sql.Open("sqlite3", filepath.Join(dir, ".runtime", "state.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		check(t, db, 1<<30, func() error { return p.RecordLog(entry) })
+		check(t, db, 1<<30, func() error {
+			tx, err := db.Begin()
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			if err := logbook.Append(tx, entry); err != nil {
+				return err
+			}
+			return tx.Commit()
+		})
+	})
 }

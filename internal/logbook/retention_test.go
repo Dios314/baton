@@ -66,7 +66,7 @@ func TestRetentionMigration(t *testing.T) {
 	}
 	defer db.Close()
 	checkUsage(t, db, 2*size)
-	if err = Write(db, Entry{}); err != nil {
+	if err = WriteSystem(db, Entry{}); err != nil {
 		t.Fatal(err)
 	}
 	p := readPage(t, db, Query{})
@@ -89,7 +89,7 @@ func TestRetentionTimeBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = retain(tx, now, maxLogBytes); err != nil {
+	if err = retain(tx, now, maxProjectLogBytes); err != nil {
 		t.Fatal(err)
 	}
 	var first, count int
@@ -214,5 +214,54 @@ func TestByteEvictionAcrossBatches(t *testing.T) {
 	after = n - 2
 	if p := readPage(t, db, q); p.Gap || p.Next != n-1 {
 		t.Fatalf("boundary: %+v", p)
+	}
+}
+
+func TestRetentionLimitsOnReopen(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int64
+	}{
+		{"project", 1 << 30},
+		{"system", 5 << 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			open := func() *sql.DB {
+				t.Helper()
+				var db *sql.DB
+				var err error
+				if tc.name == "system" {
+					db, err = Open(dir)
+				} else {
+					db, err = sql.Open("sqlite3", filepath.Join(dir, "state.sqlite"))
+					if err == nil {
+						err = Init(db)
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { db.Close() })
+				return db
+			}
+			db := open()
+			if _, err := db.Exec("INSERT INTO baton_logs(data) VALUES(?),(?)", logJSON(time.Now().Add(-time.Hour)), logJSON(time.Now())); err != nil {
+				t.Fatal(err)
+			}
+			for extra := range 2 {
+				if _, err := db.Exec("UPDATE baton_log_usage SET bytes=?", tc.limit+int64(extra)); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				db = open()
+				p := readPage(t, db, Query{})
+				if len(p.Items) != 2-extra || p.Oldest != int64(1+extra) {
+					t.Fatalf("limit + %d bytes: %+v", extra, p)
+				}
+			}
+		})
 	}
 }

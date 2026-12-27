@@ -7,10 +7,11 @@ import (
 )
 
 const (
-	maxLogAge   = 30 * 24 * time.Hour
-	maxLogBytes = 1 << 30
-	pruneBatch  = 512
-	hasExpired  = "EXISTS(SELECT 1 FROM baton_logs WHERE data->>'at' < ?)"
+	maxLogAge                = 30 * 24 * time.Hour
+	maxProjectLogBytes int64 = 1 << 30
+	maxSystemLogBytes  int64 = 5 << 30
+	pruneBatch               = 512
+	hasExpired               = "EXISTS(SELECT 1 FROM baton_logs WHERE data->>'at' < ?)"
 )
 
 // The scalar subquery runs only when upgrading a database without a counter.

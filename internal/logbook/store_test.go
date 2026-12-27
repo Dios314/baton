@@ -164,7 +164,7 @@ func TestOpenRestartAndConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := Entry{Kind: "daemon", Action: "start"}
-	if err = Write(db, e); err != nil {
+	if err = WriteSystem(db, e); err != nil {
 		t.Fatal(err)
 	}
 	var mode string
@@ -202,7 +202,7 @@ func TestOpenRestartAndConcurrency(t *testing.T) {
 		wg.Go(func() {
 			for range 12 {
 				if i%2 == 0 {
-					if err := Write(db, e); err != nil {
+					if err := WriteSystem(db, e); err != nil {
 						t.Error(err)
 						return
 					}

@@ -25,7 +25,7 @@ const logsHelp = `  baton logs [PROJECT] [--system] [--follow]     查询本机�
       [--receipt ID] [--timer ID] [--question ID] [--work ID] [--object ID] [--request ID]
       [--after SEQ | --before SEQ] [--limit N]    默认最新 100 条，N 为 1–500
       项目与系统独立编号，均按 seq 升序输出。--after 取序号后一页，--before 取序号前一页。
-      每库独立保留最近 30 天，JSON 内容最多 1 GiB。超出任一限制时清理旧记录。
+      JSON 日志最多保留 30 天，每个项目上限 1 GiB，系统日志上限 5 GiB。超限时清理最旧的记录。
       游标不含边界，--after 0 从最早保留的记录开始。
       --follow 先输出一页，再按 next 跟随新增记录，每行一条 JSON（NDJSON）。
       日志间断（gap）在标准错误提示，按 Ctrl+C 停止。

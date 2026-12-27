@@ -29,7 +29,7 @@ DROP TRIGGER IF EXISTS baton_logs_trim;`
 
 // Init shares the project's database without changing its schema version.
 func Init(db *sql.DB) error {
-	return initWithLimit(db, maxLogBytes)
+	return initWithLimit(db, maxProjectLogBytes)
 }
 
 func initWithLimit(db *sql.DB, limit int64) error {
@@ -114,7 +114,7 @@ func Open(dir string) (*sql.DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if err = Init(db); err != nil {
+	if err = initWithLimit(db, maxSystemLogBytes); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -227,10 +227,14 @@ func (e *Entry) normalize() {
 	}
 }
 
-// Append writes one JSON document in the caller's transaction. Only the
-// database assigns sequence numbers. A fixed UTC representation also makes
-// the indexed JSON timestamp sortable across subsecond boundaries.
+// Append writes one entry in the caller's project transaction.
 func Append(tx *sql.Tx, e Entry) error {
+	return appendWithLimit(tx, e, maxProjectLogBytes)
+}
+
+// Only the database assigns sequence numbers. A fixed UTC representation
+// makes the indexed JSON timestamp sortable across subsecond boundaries.
+func appendWithLimit(tx *sql.Tx, e Entry, limit int64) error {
 	e.normalize()
 	e.Seq = 0
 	data, err := json.Marshal(struct {
@@ -243,17 +247,26 @@ func Append(tx *sql.Tx, e Entry) error {
 	if _, err = tx.Exec("INSERT INTO baton_logs(data) VALUES(?)", string(data)); err != nil {
 		return err
 	}
-	return retain(tx, time.Now(), maxLogBytes)
+	return retain(tx, time.Now(), limit)
 }
 
-// Write commits one standalone entry to the system database.
+// Write commits one standalone project entry.
 func Write(db *sql.DB, e Entry) error {
+	return writeWithLimit(db, e, maxProjectLogBytes)
+}
+
+// WriteSystem commits one entry to the system database opened by Open.
+func WriteSystem(db *sql.DB, e Entry) error {
+	return writeWithLimit(db, e, maxSystemLogBytes)
+}
+
+func writeWithLimit(db *sql.DB, e Entry, limit int64) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = Append(tx, e); err != nil {
+	if err = appendWithLimit(tx, e, limit); err != nil {
 		return err
 	}
 	return tx.Commit()

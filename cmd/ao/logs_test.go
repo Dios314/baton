@@ -66,7 +66,7 @@ func TestLogsUsage(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--help"}, {"logs", "--help"}} {
 		got := invoke("", args...)
-		for _, want := range []string{"logs [PROJECT]", "--system", "--after", "--before", "--follow", "NDJSON", "Ctrl+C", "30 天", "1 GiB"} {
+		for _, want := range []string{"logs [PROJECT]", "--system", "--after", "--before", "--follow", "NDJSON", "Ctrl+C", "30 天", "每个项目上限 1 GiB", "系统日志上限 5 GiB"} {
 			if got.code != 0 || !strings.Contains(got.out, want) {
 				t.Errorf("帮助缺少 %s", want)
 			}

@@ -84,7 +84,7 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 ## 回查运行日志
 
 - `health` 返回 `logs=true` 时，用 `"$BATON_CLI_PATH" logs --event "$BATON_EVENT_ID"` 查看当前项目的事件历史，或用 `logs --task TASK_ID`、`logs --run RUN_ID`、`logs --receipt RECEIPT_ID` 查具体尝试与回执。用 `items` 中的 `previous`、`state`、`reason` 和关联 ID 确认故障发生在哪一步。查拒绝请求用 `logs "$BATON_PROJECT_ID" --system --request REQUEST_ID`，需要 `system_logs=true`。
-- 每次只读一页 JSON，按需用 `--after` 和 `next` 续查。不要在 Agent 回合驻留 `--follow`。每个日志库最多保留 30 天、1 GiB 的 JSON 内容。遇到 `gap` 或缺少回执时核查当前任务、运行和外部结果，不能仅据缺少日志重放操作。交接时给出关键 ID、状态和证据，不粘贴原始请求或敏感数据。
+- 每次只读一页 JSON，按需用 `--after` 和 `next` 续查。不要在 Agent 回合驻留 `--follow`。JSON 日志最多保留 30 天，每个项目上限 1 GiB，系统日志上限 5 GiB。遇到 `gap` 或缺少回执时核查当前任务、运行和外部结果，不能仅据缺少日志重放操作。交接时给出关键 ID、状态和证据，不粘贴原始请求或敏感数据。
 
 ## 项目进度和自动验收
 

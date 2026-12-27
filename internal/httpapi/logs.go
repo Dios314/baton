@@ -91,7 +91,7 @@ func (s *Service) closeSystemLogs() {
 
 func (s *Service) writeLog(db *sql.DB, entry logbook.Entry) {
 	entry.At = time.Now().UTC()
-	if err := logbook.Write(db, entry); err != nil {
+	if err := logbook.WriteSystem(db, entry); err != nil {
 		s.logWarning.Do(func() { log.Print("Baton: system log write failed") })
 	}
 }
