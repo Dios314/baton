@@ -3,6 +3,8 @@
 *.sqlite*
 /web/node_modules/
 /web/dist/
+/chat-ui/node_modules/
+/chat-ui/dist/
 *.tsbuildinfo
 .env*
 !*.example

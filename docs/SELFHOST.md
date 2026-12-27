@@ -39,7 +39,7 @@ python3 - > "$review/source.json" <<'PY'
 import json, pathlib, subprocess, sys
 files = {}
 for name in subprocess.check_output(["git","ls-files","-z"]).decode().split("\0")[:-1]:
-    if not name.startswith(("internal/", "cmd/", "tests/", "docs/", "scripts/", "skills/")) and name not in {"AGENTS.md", "Makefile", "README.md", "go.mod", "go.sum"}:
+    if not name.startswith(("internal/", "cmd/", "tests/", "docs/", "scripts/", "skills/", "chat-ui/")) and name not in {"AGENTS.md", "Makefile", "README.md", "go.mod", "go.sum"}:
         continue
     path = pathlib.Path(name)
     if path.resolve() != path.absolute():

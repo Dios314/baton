@@ -96,6 +96,34 @@ func waitQuestion(t *testing.T, base string) core.Question {
 	return core.Question{}
 }
 
+func TestChatUploadCannotInvalidateRunningTurn(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	host := &apiHost{infos: apiChatInfos(), fn: func(_ core.Turn, _ *core.Tools) (core.Output, error) {
+		close(started)
+		<-release
+		return core.Output{Outcome: "send", Message: "ok"}, nil
+	}}
+	srv, _, stop := serveAgent(t, t.TempDir(), host)
+	defer stop()
+	releaseTurn := sync.OnceFunc(func() { close(release) })
+	defer releaseTurn()
+	base := srv.URL + "/api/projects/p"
+	req(t, "POST", srv.URL+"/api/projects", Create{ID: "p", Title: "Chat"}, 200)
+	file := base + "/file?path=inputs/chat-data.txt&if_idle=1"
+	req(t, "PUT", file, map[string]any{"content": "first", "expected_revision": 1}, 200)
+	req(t, "POST", base+"/chat", core.ChatInput{Key: "k", Text: "hello"}, 200)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("turn did not start")
+	}
+	req(t, "PUT", file, map[string]any{"content": "second", "expected_revision": 2}, 409)
+	if status := read[core.Status](t, base+"/status"); status.Revision != 2 || status.Owner == "" {
+		t.Fatalf("running turn affected: %+v", status)
+	}
+	releaseTurn()
+}
+
 func TestChatHTTPRouteAndValidation(t *testing.T) {
 	demoURL, closeDemo2 := serve(t, t.TempDir())
 	defer closeDemo2()

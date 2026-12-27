@@ -442,6 +442,9 @@ func (s *Service) Handler(_ string) http.Handler {
 		if v.Text == nil || v.Expected < 1 {
 			return nil, core.ErrInvalid
 		}
+		if r.Method == http.MethodPut && r.URL.Query().Get("if_idle") == "1" {
+			return nil, p.EditIfIdle(path(r), v.Text, v.Expected)
+		}
 		return nil, p.Edit(path(r), v.Text, v.Expected)
 	}
 	route("GET", "file", read)

@@ -6,7 +6,7 @@
 
 未绑定项目目录时，会话临时目录随本轮结束而清理，只有提交的受管材料会传给下一轮。宿主仓库和 Git 历史需另行授权导入。不要读取或泄露凭据，也不要把密钥写入快照、日志或回复。
 
-交互界面只用 Bubble Tea TUI，保留 CLI 和 HTTP API。`web/` 仅作历史留档，不修改、不构建、不运行、不测试。用 `make all` 构建，`make e2e` 验证命令行、恢复与终端交互。
+主界面使用 Bubble Tea TUI，保留 CLI 和 HTTP API。可选的浏览器客户端限于 Chat 单页，位于 `chat-ui/` 和 `cmd/baton-chat/`，复用 React、Ant Design 和 Ant Design X，使用 `make chat-test` 验收。`web/` 仅作历史留档，不修改、不构建、不运行、不测试。用 `make all` 构建，`make e2e` 验证命令行、恢复与终端交互。
 
 Baton 优先让 Agent 管理开发。新增操作应支持命令行和 HTTP API，内置 Skill 写清当前项目、重试语义、完成凭证与交接方式。TUI 复用这些操作。
 

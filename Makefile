@@ -1,4 +1,4 @@
-.PHONY: all server terminal tui client cli cli-tui serve test e2e tui-e2e cli-e2e recovery-e2e run
+.PHONY: all server terminal tui client cli cli-tui serve test e2e tui-e2e cli-e2e recovery-e2e run chat-build chat chat-test
 
 all: server client terminal
 
@@ -24,6 +24,23 @@ cli: client
 	./bin/baton $(if $(ARGS),$(ARGS),--help)
 
 cli-tui: tui
+
+# Optional browser client. The daemon and terminal builds remain Node-free.
+chat-ui/node_modules/.baton-install: chat-ui/package.json chat-ui/package-lock.json
+	npm --prefix chat-ui ci --ignore-scripts --prefer-offline --no-audit --no-fund
+	touch $@
+
+chat-build: chat-ui/node_modules/.baton-install
+	npm --prefix chat-ui run build
+	go build -trimpath -o bin/baton-chat ./cmd/baton-chat
+
+chat: chat-build
+	./bin/baton-chat $(ARGS)
+
+chat-test: chat-build server
+	go test -race -count=1 ./cmd/baton-chat
+	npm --prefix chat-ui test
+	npm --prefix chat-ui run e2e
 
 cli-e2e: server client
 	python3 tests/cli_e2e.py

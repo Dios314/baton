@@ -95,6 +95,15 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 
 打开会话读取原有 `GET /projects/{id}/threads/{thread}`。继续时向原 `POST /projects/{id}/chat` 传同一 `thread_id`、选定的 `agent` 和新消息的幂等键。打开和搜索不入队。已有 `chat` 线程自动纳入会话列表。
 
+### 浏览器 Chat 的本机入口
+
+独立的 `baton-chat` 为 React 单页提供同源接口。默认地址为 `http://127.0.0.1:8790`，根页面可用 `/?project=p&session=review` 打开。只代理 Chat 所需的项目、会话、问题答复、图片与产物路由。请求必须使用实际监听地址，POST 需携带同源 Origin。原有守护进程的 API 和数据库结构保持不变。
+
+以下两个接口仅由网页服务提供。图片沿用守护进程的 `images` 接口。
+
+- `POST /api/projects/{id}/attachments?name=notes.txt` 接收文件原始字节，最多 8 MiB。返回 `id`、`name`、`bytes`、`encoding`、`paths`。小型 UTF-8 文本按原文存入项目 `inputs/`，二进制或大文件按顺序存为 Base64 分片。消息末尾附带文件描述和读取方式。写入时使用 `PUT /file?if_idle=1&path=…`，在同一事务中核对项目空闲和版本。旧版守护进程只支持网页服务写入前的状态预检。忙碌或项目版本冲突返回 409，可按原文件重试。文件按项目、名称和内容去重。
+- `GET /api/projects/{id}/attachments?id=…&name=notes.txt` 校验项目、原名、顺序、长度和 SHA-256 后返回下载。网页通过 `GET /api/projects/{id}/file?path=artifacts/…` 预览受管产物，不能用该代理读取任意本机文件。
+
 ## Agent First Chat
 
 `GET /health` 返回 `chat` 能力。使用真实 CLI 入口的项目，向 `POST /projects/{id}/chat` 提交以下 JSON。

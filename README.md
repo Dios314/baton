@@ -1,6 +1,6 @@
 # Baton（接力）
 
-Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy，默认开发执行器为 CodeBuddy（`deepseek-v4.1-flash`，`max`）。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。交互界面仅使用 Bubble Tea TUI，与命令行共用 HTTP API。服务不再提供浏览器界面。
+Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接收事件，按需启动 Codex、Claude Code、Qoder CLI、CodeBuddy 或 agy，默认开发执行器为 CodeBuddy（`deepseek-v4.1-flash`，`max`）。常规任务可以直接由 Bash 执行。后端从项目恢复目标、记忆、工作材料、问题答复和操作回执。Bubble Tea TUI、命令行和可选的[浏览器 Chat](#浏览器-chat) 共用同一套项目和会话。
 
 **版本 0.1.0** · Linux / WSL2 · Go 1.25 + SQLite · Bubble Tea 终端客户端。独立运行，沿用各 CLI 自己的登录状态。
 
@@ -37,6 +37,16 @@ baton
 ```
 
 在项目根目录或子目录打开仪表盘会选中对应项目。按 `b` 管理目录绑定、`p` 切换项目、`c` 开始聊天、`q` 退出界面。绑定之后 Agent 和业务 Bash 会直接读写当前项目的实际文件。已有项目需显式绑定，命令和服务生命周期详见[本机工作区](docs/CLI.md#本机工作区)。
+
+## 浏览器 Chat
+
+在仓库根目录运行 `make chat`，打开 `http://127.0.0.1:8790`。需要 Node.js 24、npm 和已开启 Chat 的本机 `batond`。首次构建按锁文件安装依赖，后续可以直接运行 `./bin/baton-chat`。退出页面或用 Ctrl+C 停止网页服务，守护进程会继续执行任务。
+
+- 默认连接 `http://127.0.0.1:8787/cli/api`。其他本机端口或单入口实例可用 `BATON_API`，也可运行 `./bin/baton-chat -api http://127.0.0.1:8787/api -addr 127.0.0.1:8791`。请使用启用了真实 Agent 的入口。页面只监听回环地址。
+- 左侧搜索或新建项目，选择会话继续聊天，也可以新建会话。输入框下方切换 Agent。Enter 发送，Shift + Enter 换行。刷新或复制会话链接可恢复同一项目的对话。历史范围沿用线程接口，最近 30 条事件和 30 条通知，另含提问。
+- 用回形针选择文件，也可以拖放或粘贴。每条最多 8 个非空附件，含最多 4 张图片，每个最多 8 MiB。附件属于项目，同项目的其他 Agent 也可读取。上传新文档时需项目空闲，发生冲突可稍后重试。重试沿用相同附件，已上传的文件在消息发送失败后仍保留。
+- 点击回复内的文件卡片或右上角的“产物”查看、复制或下载 `artifacts/` 下的受管文件。当前会话按可见事件的运行 ID 归属，项目全部列出最新版本，包括来自其他任务的产物。受管产物上限为每个 2 MiB UTF-8 文本。
+- `make chat-build` 仅构建这个客户端。测试需先在 `chat-ui` 下执行 `npx playwright install chromium`，然后回到仓库根目录运行 `make chat-test`。浏览器验收使用临时守护进程、独立项目和离线执行器。
 
 ## 本地运行
 
@@ -228,6 +238,7 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 |---|---|
 | `cmd/alwayson` | 参数、CLI 与连接器装配、监听与优雅停机 |
 | `cmd/ao` | 通过 HTTP 操作项目，支持脚本调用和管道 |
+| `cmd/baton-chat`、`chat-ui/` | 可选的本机 Chat 单页与受限接口，使用 React、Ant Design 和 Ant Design X |
 | `internal/core/scripts.go`、`internal/agent/bash.go` | 脚本版本、Agent 开发和修复、Bash 执行与回执 |
 | `cmd/alwayson-tui`、`internal/tui` | Bubble Tea、Bubbles、Huh、Lip Gloss 终端工作台与 HTTP 客户端 |
 | `internal/core/store.go`、`files.go`、`archive.go` | 每项目状态库、不可变文件、逻辑快照与冻结导入 |

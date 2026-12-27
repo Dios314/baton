@@ -114,6 +114,16 @@ func (s *Store) File(path string) (Document, string, error) {
 }
 
 func (s *Store) Edit(path string, text *string, expected int64) error {
+	return s.edit(path, text, expected, false)
+}
+
+// EditIfIdle is for uploads that must not invalidate a running agent's revision.
+// A claim can start without changing the revision, so check ownership in the same transaction.
+func (s *Store) EditIfIdle(path string, text *string, expected int64) error {
+	return s.edit(path, text, expected, true)
+}
+
+func (s *Store) edit(path string, text *string, expected int64, idle bool) error {
 	if !ValidPath(path) {
 		return invalid("path")
 	}
@@ -135,7 +145,7 @@ func (s *Store) Edit(path string, text *string, expected int64) error {
 		if c.Status == "frozen" {
 			return ErrPaused
 		}
-		if c.Revision != expected {
+		if c.Revision != expected || (idle && c.Owner != "") {
 			return ErrConflict
 		}
 		if doc.Deleted {
