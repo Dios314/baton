@@ -59,7 +59,7 @@ func (t *Tools) restoreDrafts(in *Turn, id string) error {
 	if err != nil {
 		return err
 	}
-	if prev.ID != id || prev.EventID != t.token.EventID || prev.ProjectID != t.token.ProjectID ||
+	if prev.ID != id || (prev.EventID != t.token.EventID && (prev.TaskID == "" || prev.TaskID != t.token.TaskID)) || prev.ProjectID != t.token.ProjectID ||
 		prev.State != "failed" || !prev.External || prev.Revision > t.token.Revision ||
 		len(prev.Drafts) == 0 || len(prev.Drafts) > maxChanges {
 		return invalid("mismatched draft run")

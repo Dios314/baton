@@ -4,6 +4,25 @@
 
 请求和响应默认使用 JSON。成功一般返回 200，参数错误为 400，找不到对象为 404，重复键异文、冻结或版本冲突为 409。不同业务项目互相隔离。默认入口只在可信的本机使用。
 
+## 项目任务
+
+真实执行器启用 `-long-work` 时 `GET /health` 返回 `tasks=true`。下表路径相对 `/projects/{id}`。成功返回 200 和任务对象，列表返回数组。未启用时不注册任务路由。
+
+| 请求 | 语义 |
+| --- | --- |
+| `GET /tasks`、`GET /tasks?ready=true` | 全部任务或按调度顺序排列的可执行任务 |
+| `POST /tasks` | 创建，例如 `{"task_id":"review","title":"核对","thread_id":"main","description":"检查明细","acceptance":"金额一致","priority":50,"depends_on":["parse"]}` |
+| `GET /tasks/{task}` | 查看定义、状态和当前版本 |
+| `PATCH /tasks/{task}` | 按版本更新未开始或阻塞任务，例如 `{"version":1,"priority":80,"depends_on":[]}` |
+| `POST /tasks/claim` | `{"run_id":"run-..."}` 领取本轮候选，`task_id` 可选且须匹配。相同活动运行重复领取返回同一任务 |
+| `POST /tasks/{task}/complete` | `{"run_id":"run-...","result":"验证通过"}` 提交材料和完成状态。结果可省略 |
+| `POST /tasks/{task}/release` | `{"run_id":"run-..."}` 提交材料并交还 |
+| `POST /tasks/{task}/{action}` | 人工 `complete`、`block`、`reopen` 或 `cancel`，正文 `{"version":3}`。人工完成允许带 `result` |
+
+任务记录以 `task_id` 为键。版本从 1 起，每次变更递增。运行租约以 `run_id` 为准，`attempts` 累计调度次数，`misses` 统计连续未完成次数。等待人工时带 `question_id`，重试最早时刻 `ready_ms` 为 Unix 毫秒。状态有 `todo`、`running`、`waiting`、`blocked`、`done`、`cancelled`。`task.pick` 由宿主生成。`turn.json` 的 `task` 是本次候选快照，领取后读 `context` 获取当前状态。
+
+每个项目同时运行一个会话。`complete`、`release` 与本轮受管材料在同一事务中生效。重复提交相同运行和参数返回原回执。过期运行不能修改新状态。`question ask` 使用既有问题接口。人工答复恢复原任务，调度器不会再为答复另起一轮普通消息。未完成按 1 秒、2 秒退避，第三次阻塞。外部操作结果未知时需先核实再重开。完整项目快照包含任务，恢复时重新校验依赖和关联记录。绑定仓库与宿主凭据单独迁移。
+
 ## 本机目录绑定
 
 仅真实执行器入口提供此功能，`GET /health` 返回 `workspaces: true`。以下路径均相对所选 API。目录参数需要服务主机上的绝对目录。客户端仅向回环服务自动发送本地路径。绑定保存在本机数据库，不随项目快照迁移。
@@ -79,8 +98,8 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 - `text` 和 `images` 至少提供一项有效内容。线程默认 `chat`。用 `key` 或 HTTP 的 `Idempotency-Key` 标识一次请求，原样重试取得相同事件，换 Agent 或内容须使用新键。
 - `agent` 可省略，默认跟随项目配置。切换到其他执行器时使用宿主为该执行器配置的模型和推理强度，保留项目环境、工作指令、技能和 MCP。项目开发配置保持不变。
 - 成功返回 HTTP 200 和事件回执，包含 `event_id`、`type=user.message`、`source=chat`、`payload.text` 和 `chat_agent`（所选执行器或 `default`）。通用事件接口禁止写入 `chat_agent`。
-- 管理会话的 `context` 与 `.alwayson/turn.json` 提供 `management`。其中 developer 是项目开发执行器，long_work 表示长程能力，recent_work 包含项目最近创建的 8 项任务，目标最多显示 160 个字符。完整信息用工作列表核对。
-- 用 `GET /projects/{id}/threads/{thread}` 读取对话。Chat 提问的人工答复由原执行器继续处理。派工复用 `POST /projects/{id}/work`，任务交付时回执进入任务线程。
+- 管理会话的 `context` 与 `.alwayson/turn.json` 提供 `management`。其中 developer 是项目开发执行器，long_work 表示长程能力，recent_tasks 是最近的 8 项数据库任务，recent_work 包含项目最近创建的 8 项任务，目标最多显示 160 个字符。完整信息用工作列表核对。
+- 用 `GET /projects/{id}/threads/{thread}` 读取对话。Chat 提问的人工答复由原执行器继续处理。新任务通过任务 API 派发。旧分段派工复用 `POST /projects/{id}/work`，任务交付时回执进入任务线程。
 
 ## 会话工具接口
 
@@ -156,7 +175,7 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 | 分段检查点 | `{"alwayson":"checkpoint","summary":"已整理第一批材料","done":false}` |
 | 可选宿主连接器 | `{"alwayson":"silent","operations":[{"key":"report-v1","args":{"dry":true}}]}` |
 
-简单提问省略 `options` 即为自由文本。完整多题用 `request`，结构见工作目录的 `.alwayson/ask.schema.json`。提问会结束会话，普通任务的答复生成 `question.answered` 事件并交给届时选中的 CLI。分段任务只接受 `checkpoint` 和 `ask_user`。每次会话都在新的临时目录运行，材料提交须通过项目版本、执行权、文件及动作检查。
+简单提问省略 `options` 即为自由文本。完整多题用 `request`，结构见工作目录的 `.alwayson/ask.schema.json`。提问会结束会话，普通任务的答复生成 `question.answered` 事件并交给届时选中的 CLI。旧分段任务也接受正常退出。仅当本轮写入的交付物通过文件验收时可自动完成。每次会话都在新的临时目录运行，材料提交须通过项目版本、执行权、文件及动作检查。
 
 分段任务还可把非空检查点摘要写入 `.alwayson/progress.txt`（继续）或 `.alwayson/done.txt`（申请完成）。两者与 `.alwayson/result.json` 互斥。控制文件冲突、空摘要或 JSON 不合法会拒绝本次提交，禁止回退到普通回复。申请完成仍须通过 `output` 和 `must_contain` 验收。
 

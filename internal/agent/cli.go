@@ -195,6 +195,13 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	}
 	hasClient := h.api != "" && h.client != ""
 	prompt := startupPrompt(in.Workspace != "", hasClient)
+	if in.Task != nil {
+		if !hasClient {
+			return core.Output{}, fmt.Errorf("%w: %v", core.ErrUnavailable, ErrNoClient)
+		}
+		prompt += taskAgentPrompt
+	}
+
 	if in.Script != nil {
 		prompt += scriptPrompt
 		if in.Workspace != "" {
@@ -239,14 +246,15 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	if err = t.BeginExternal(); err != nil {
 		return core.Output{}, err
 	}
-	closeSession := t.BindSession(ctx, in, func(tmp *core.Tools) error {
+	capture := func(tmp *core.Tools) error {
 		root, err := os.OpenRoot(dir)
 		if err != nil {
 			return err
 		}
 		defer root.Close()
 		return stageMaterials(root, snapshot, tmp)
-	})
+	}
+	closeSession := t.BindSession(ctx, in, capture)
 	execErr := cmd.Run()
 	submitted := closeSession()
 	res, parseErr := parseResponse(name, stdout.buf.Bytes())
@@ -255,6 +263,11 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	meta := core.Output{Tokens: res.tokens, UsageReported: res.reported, Session: res.session, Model: res.model}
 	if submitted {
 		return meta, nil
+	}
+	if in.Task != nil {
+		if err := t.CaptureMaterials(capture); err != nil {
+			return meta, fmt.Errorf("%w: %v", core.ErrInvalidResult, err)
+		}
 	}
 	if execErr != nil {
 		if ctx.Err() != nil {
@@ -267,6 +280,10 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	}
 	if parseErr != nil {
 		return meta, fmt.Errorf("%s: %w", name, parseErr)
+	}
+	if in.Task != nil {
+		meta.Outcome = "silent"
+		return meta, nil
 	}
 	out, err := collect(ctx, dir, snapshot, t, res.text)
 	if err != nil {

@@ -263,7 +263,7 @@ func Import(root string, b []byte) (*Store, error) {
 		_, hasRuntimeView := files[".baton/runtime.json"]
 		for _, r := range snap.Records {
 			switch r.Kind {
-			case "event", "question", "timer", "meta", "message", "operation", "run", "work":
+			case "event", "question", "timer", "meta", "message", "operation", "run", "work", "task":
 			case "runtime":
 				hasRuntimeView = false
 				var cfg RuntimeConfig
@@ -338,7 +338,23 @@ func Import(root string, b []byte) (*Store, error) {
 		if err != nil {
 			return invalid("event")
 		}
+		if err = validateTasks(tx); err != nil {
+			return invalid("task graph")
+		}
+		if err = validateTaskLinks(tx); err != nil {
+			return invalid("task links")
+		}
 		for _, ev := range events {
+			if ev.TaskID != "" {
+				if ev.Type != "task.pick" || ev.Source != "runtime" || (ev.State != "consumed" && ev.State != "suppressed") {
+					return invalid("task event")
+				}
+				if _, err := get[Task](tx, "task", ev.TaskID); err != nil {
+					return invalid("missing task")
+				}
+			} else if ev.Type == "task.pick" {
+				return invalid("unbound task event")
+			}
 			if len(ev.Images) == 0 {
 				continue
 			}

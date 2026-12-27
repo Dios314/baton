@@ -1,0 +1,284 @@
+package core
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// One live Run per project. Selecting a candidate and acquiring the project
+// lease are atomic. Only an explicit claim grants the right to finish it.
+func taskReserved(q reader, c Control, id string) (bool, error) {
+	if c.Owner == "" {
+		return false, nil
+	}
+	r, err := get[Run](q, "run", c.Owner)
+	return r.TaskID == id, err
+}
+
+func saveTask(tx *sql.Tx, t Task, now time.Time) (Task, error) {
+	t.Version++
+	t.UpdatedAt = now
+	return t, put(tx, "task", t.ID, t)
+}
+
+// Materialize a single delivery only when the inbox is idle. Unlike submitted
+// user events, task deliveries are disposable. A new run re-reads SQLite.
+func nextTaskEvent(tx *sql.Tx, c Control, now time.Time) (Entry, error) {
+	ready, err := readyTasks(tx, now)
+	if err != nil {
+		return Entry{}, err
+	}
+	for _, t := range ready {
+		payloadData := map[string]any{"task_id": t.ID, "attempt": t.Attempts + 1}
+		if t.QuestionID != "" {
+			q, err := get[Question](tx, "question", t.QuestionID)
+			if err != nil {
+				return Entry{}, err
+			}
+			valid, err := q.validRefs(tx)
+			if err != nil {
+				return Entry{}, err
+			}
+			if !valid || q.TaskID != t.ID || q.State != "answered" || q.Reply == nil {
+				t.Status, t.Error = "blocked", "答复所依赖的材料已更新，需重新核对"
+				if _, err = saveTask(tx, t, now); err != nil {
+					return Entry{}, err
+				}
+				continue
+			}
+			payloadData["question_id"] = q.ID
+			payloadData["answers"] = q.Reply.Choices
+		}
+		e, err := enqueue(tx, Event{ProjectID: c.ID, Thread: t.Thread, Type: "task.pick", Source: "runtime", Key: fmt.Sprintf("task/%s/%d", t.ID, t.Version), Payload: payloadData}, now)
+		if err != nil {
+			return Entry{}, err
+		}
+		if e.State != "pending" || e.Attempts != 0 {
+			return Entry{}, ErrConflict
+		}
+		e.TaskID = t.ID
+		e.DraftRun = t.DraftRun
+		t.Attempts++
+		t.LastEvent = e.ID
+		if _, err = saveTask(tx, t, now); err != nil {
+			return Entry{}, err
+		}
+		return e, put(tx, "event", e.ID, e)
+	}
+	return Entry{}, nil
+}
+
+func (s *Store) ClaimTask(in TaskClaim) (Task, error) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	sess, err := s.live(in.RunID)
+	if err != nil {
+		return Task{}, err
+	}
+	r := sess.tools.token
+	if r.TaskID == "" || in.ID != "" && r.TaskID != in.ID {
+		return Task{}, ErrConflict
+	}
+	var task Task
+	err = s.transaction(func(tx *sql.Tx) error {
+		if _, err := s.guard(tx, r); err != nil {
+			return err
+		}
+		t, err := get[Task](tx, "task", r.TaskID)
+		if err != nil {
+			return err
+		}
+		if t.LastEvent != r.EventID {
+			return ErrFenced
+		}
+		if t.Status == "running" && t.RunID == r.ID {
+			task = t
+			return nil
+		}
+		if t.Status != "todo" || t.RunID != "" {
+			return ErrConflict
+		}
+		t.RunID, t.Status = r.ID, "running"
+		task, err = saveTask(tx, t, s.clock())
+		return err
+	})
+	if err == nil {
+		sess.tools.taskClaimed = true
+		sess.turn.Task = &task
+	}
+	return task, err
+}
+
+// Complete and release use the session's transactional material collector.
+// Repeating a terminal action returns its original receipt, even when the
+// task has already been reopened, and never applies it to a later owner.
+func (s *Store) ActTask(id, action string, in TaskAction) (Task, error) {
+	if !identifier.MatchString(id) || len(in.Result) > 8192 || action != "complete" && in.Result != "" {
+		return Task{}, ErrInvalid
+	}
+	if in.RunID == "" {
+		if action == "release" {
+			return Task{}, ErrConflict
+		}
+		return s.manualTask(id, action, in)
+	}
+	if in.Version != 0 || action != "complete" && action != "release" {
+		return Task{}, ErrInvalid
+	}
+	r, err := s.Submit(in.RunID, RunAction{Action: "task." + action, TaskID: id, Summary: in.Result})
+	if err != nil {
+		return Task{}, err
+	}
+	if r.TaskReceipt == nil || r.TaskReceipt.ID != id {
+		return Task{}, ErrConflict
+	}
+	return *r.TaskReceipt, nil
+}
+
+const taskMissLimit = 3
+
+// The counter is bounded even if a provider exits without claiming. The next
+// run inspects the project before doing work. Unknown connector writes must
+// be reconciled first, irrespective of the remaining number of attempts.
+func deferTask(tx *sql.Tx, t Task, e Entry, reason string, now time.Time, block bool) (Task, error) {
+	if t.LastEvent != e.ID || t.Status != "todo" && t.Status != "running" {
+		return Task{}, ErrFenced
+	}
+	if err := checkOperations(tx, e.ID); err != nil {
+		if !errors.Is(err, ErrConflict) {
+			return Task{}, err
+		}
+		block = true
+		reason = "存在未核实的外部操作，请核实后重新打开"
+	}
+	t.RunID = ""
+	t.Misses++
+	t.Error = reason
+	t.DraftRun = e.DraftRun
+	t.Status = "todo"
+	t.ReadyMS = now.Add(backoff(t.Misses)).UnixMilli()
+	if block || t.Misses >= taskMissLimit {
+		t.Status = "blocked"
+		t.ReadyMS = 0
+		if err := queueMessage(tx, Message{ID: "blocked-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + reason, At: now}); err != nil {
+			return Task{}, err
+		}
+	}
+	return saveTask(tx, t, now)
+}
+
+func abandonTask(tx *sql.Tx, e Entry, reason string, now time.Time, block bool) error {
+	t, err := get[Task](tx, "task", e.TaskID)
+	if err != nil {
+		return err
+	}
+	if _, err = deferTask(tx, t, e, reason, now, block); err != nil {
+		return err
+	}
+	e.State, e.Error = "suppressed", reason
+	return put(tx, "event", e.ID, e)
+}
+
+func settleTask(tx *sql.Tx, r *Run, e Entry, out Output, q Question, now time.Time) error {
+	t, err := get[Task](tx, "task", e.TaskID)
+	if err != nil {
+		return err
+	}
+	if t.LastEvent != e.ID || r.TaskID != t.ID {
+		return ErrFenced
+	}
+	claimed := t.RunID == r.ID && t.Status == "running"
+	if !claimed && (out.taskAction != "" || out.Outcome == "ask") {
+		return ErrConflict
+	}
+	if err = checkOperations(tx, e.ID); err != nil {
+		return err
+	}
+	t.RunID, t.Error, t.DraftRun, t.ReadyMS = "", "", "", 0
+	switch {
+	case out.Outcome == "ask":
+		if q.State != "open" || q.TaskID != "" || q.WorkID != "" {
+			return ErrConflict
+		}
+		q.TaskID = t.ID
+		t.Status, t.QuestionID, t.Misses = "waiting", q.ID, 0
+		if err = saveQuestion(tx, q); err != nil {
+			return err
+		}
+	case out.taskAction == "task.complete":
+		t.Status, t.Result, t.QuestionID, t.Misses = "done", strings.TrimSpace(out.taskResult), "", 0
+		if err = queueMessage(tx, Message{ID: "done-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已完成 · " + t.Title, At: now}); err != nil {
+			return err
+		}
+	default:
+		reason := "本轮退出时任务尚未完成"
+		if !claimed {
+			reason = "本轮退出前未领取任务"
+		}
+		if out.taskAction == "task.release" {
+			reason = "会话已释放任务"
+		}
+		if claimed {
+			e.DraftRun = ""
+		}
+		saved, err := deferTask(tx, t, e, reason, now, false)
+		if err == nil {
+			r.TaskReceipt = &saved
+		}
+		return err
+	}
+	saved, err := saveTask(tx, t, now)
+	if err == nil {
+		r.TaskReceipt = &saved
+	}
+	return err
+}
+
+func resolveTaskQuestion(tx *sql.Tx, q Question, now time.Time) error {
+	t, err := get[Task](tx, "task", q.TaskID)
+	if err != nil {
+		return err
+	}
+	if t.Status != "waiting" || t.QuestionID != q.ID {
+		return nil
+	}
+	t.Status, t.Error = "blocked", "问题已关闭 · "+q.State
+	if q.State == "answered" {
+		t.Status, t.Error = "todo", ""
+	}
+	_, err = saveTask(tx, t, now)
+	return err
+}
+
+func validateTaskLinks(q reader) error {
+	tasks, err := list[Task](q, "task", "")
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if t.LastEvent != "" {
+			e, err := get[Entry](q, "event", t.LastEvent)
+			if err != nil || e.TaskID != t.ID || e.Thread != t.Thread {
+				return ErrInvalid
+			}
+		}
+		if t.QuestionID != "" {
+			card, err := get[Question](q, "question", t.QuestionID)
+			if err != nil || card.TaskID != t.ID || card.Thread != t.Thread || t.Status == "waiting" && card.State != "open" || t.Status == "todo" && card.State != "answered" {
+				return ErrInvalid
+			}
+		} else if t.Status == "waiting" {
+			return ErrInvalid
+		}
+		if t.DraftRun != "" {
+			r, err := get[Run](q, "run", t.DraftRun)
+			if err != nil || r.TaskID != t.ID || r.State != "failed" || len(r.Drafts) == 0 {
+				return ErrInvalid
+			}
+		}
+	}
+	return nil
+}

@@ -72,6 +72,8 @@ const (
 	chatView
 	dashboard
 	sessionList
+	tasks
+	readyTasks
 )
 
 // chatThread remains the default thread for clients without session support.
@@ -113,6 +115,8 @@ type snapshot struct {
 	docs        []core.Document
 	runs        []core.Run
 	works       []core.Work
+	hasTasks    bool
+	tasks       []core.Task
 }
 
 // Fetch only the active screen. A failed read never replaces a good screen
@@ -130,6 +134,7 @@ func (c client) read(loc location) (snapshot, error) {
 		Model             string
 		Agents            []core.AgentInfo
 		LongWork          *bool `json:"long_work"`
+		Tasks             bool  `json:"tasks"`
 		Images            bool
 		Chat              bool `json:"chat"`
 	}
@@ -143,6 +148,7 @@ func (c client) read(loc location) (snapshot, error) {
 	s.hasSessions = health.ChatSessions
 	s.tunable = health.ExecutionSettings
 	s.images = health.Images
+	s.hasTasks = health.Tasks
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
@@ -290,6 +296,14 @@ func (c client) read(loc location) (snapshot, error) {
 		err = get("runs", &s.runs)
 	case work:
 		err = get("work", &s.works)
+	case tasks, readyTasks:
+		if s.hasTasks {
+			path := "tasks"
+			if loc.page == readyTasks {
+				path += "?ready=true"
+			}
+			err = get(path, &s.tasks)
+		}
 	}
 	sort.SliceStable(s.docs, func(i, j int) bool {
 		a, b := s.docs[i], s.docs[j]

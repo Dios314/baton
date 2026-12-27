@@ -35,7 +35,7 @@ func run() error {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen IP:port (0.0.0.0 for a trusted LAN demo)")
 	data := flag.String("data", "data", "directory containing projects")
 	flag.String("web", "", "deprecated, ignored (API only)")
-	longWork := flag.Bool("long-work", false, "enable optional checkpointed work")
+	longWork := flag.Bool("long-work", false, "enable project task scheduling and legacy work")
 	provider := flag.String("agent", "demo", "default session provider: codex, claude, qodercli, codebuddy, agy or demo")
 	timeout := flag.Duration("session-timeout", 15*time.Minute, "maximum duration of an external CLI session")
 	localData := flag.String("local-agent-data", "", "optional separate root for loopback-only CLI API under /cli, on a demo host")

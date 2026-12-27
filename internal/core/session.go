@@ -101,6 +101,7 @@ func (s *Store) Context(thread, run string) (Turn, error) {
 }
 
 type RunAction struct {
+	TaskID  string `json:"task_id,omitempty"`
 	Action  string `json:"action"`
 	Message string `json:"message,omitempty"`
 	Summary string `json:"summary,omitempty"`
@@ -111,6 +112,18 @@ type RunAction struct {
 func (a RunAction) output(in Turn) (Output, error) {
 	if a.Thread != "" && a.Thread != in.Event.Thread {
 		return Output{}, ErrConflict
+	}
+	if a.Action == "task.complete" || a.Action == "task.release" {
+		if in.Task == nil || a.TaskID != in.Task.ID || in.Task.Status != "running" {
+			return Output{}, ErrConflict
+		}
+		if a.Message != "" || a.Request != nil || len(a.Summary) > 8192 || a.Action == "task.release" && a.Summary != "" {
+			return Output{}, ErrInvalid
+		}
+		return Output{Outcome: "silent", taskAction: a.Action, taskResult: a.Summary}, nil
+	}
+	if a.TaskID != "" || in.Task != nil && a.Action != "ask" {
+		return Output{}, ErrInvalid
 	}
 	if a.Action == "ask" && a.Request != nil && a.Message == "" && a.Summary == "" {
 		return Output{Outcome: "ask", Request: a.Request}, a.Request.Validate()
@@ -193,6 +206,21 @@ func (s *Store) Submit(runID string, a RunAction) (Run, error) {
 	return s.Run(runID)
 }
 
+// CaptureMaterials stages a complete, valid set of files after a task
+// process exits, even on a non-zero exit. Partial scans are never published.
+func (t *Tools) CaptureMaterials(collect func(*Tools) error) error {
+	if t.token.TaskID != "" && !t.taskClaimed {
+		return nil
+	}
+	tmp := *t
+	tmp.docs = maps.Clone(t.docs)
+	if err := collect(&tmp); err != nil {
+		return err
+	}
+	t.docs = tmp.docs
+	return nil
+}
+
 func (s *Store) observeSubmitted(id string, out Output) error {
 	return s.transaction(func(tx *sql.Tx) error {
 		r, err := get[Run](tx, "run", id)
@@ -214,7 +242,7 @@ func (s *Store) Invoke(runID, key string, args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if v.turn.Script != nil {
+	if v.turn.Script != nil || v.turn.Task != nil && v.turn.Task.Status != "running" {
 		return "", ErrConflict
 	}
 	return v.tools.Execute(v.active, key, args)

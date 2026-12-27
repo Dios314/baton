@@ -27,6 +27,14 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 "$BATON_CLI_PATH" run draft "$BATON_PROJECT_ID" run-1 artifacts/report.md
 ```
 
+## 领取项目任务
+
+仅 `task.pick` 开发会话使用。`BATON_TASK_ID` 是本轮候选 ID。先执行 `"$BATON_CLI_PATH" task claim`，领取失败立即停止。用 `context` 重读任务，查看 `task.acceptance`、前置任务的结果和 `event.payload.answers`，检查已有文件、可选的 `plan.md`、Git 和操作回执。受管产物写入 `"$BATON_ROOT/artifacts/"`。只做本项并验证，不递归派工，不维护任务清单文件。
+
+- 通过验收再执行 `"$BATON_CLI_PATH" task complete "$BATON_TASK_ID" --result '实际结果和验证'`。摘要可省略。
+- 需要决策用 `question ask`。要交还任务用 `"$BATON_CLI_PATH" task release "$BATON_TASK_ID"`。
+- 任一结束命令成功后立即退出。普通回复不会完成任务。未完成会自动重试，连续三次转阻塞。重试前核实副作用，结果未知时勿重复外发。
+
 ## 需要业务决定
 
 先保存进度。用 `question ask` 实现 `ask_user`，成功即结束本轮，不代选、不等待。文本题省略选项，2–6 个选项默认单选，多选加 `--multiple`。用 `--content-file` 附说明，`--attachment` 引用受管路径。
@@ -61,19 +69,15 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 
 ## 在 Chat 中管理项目
 
-仅当 `event.chat_agent` 非空时采用管理角色。读取项目目标和当前事件。`management` 包含开发执行器、长程能力和最近创建的 8 项任务摘要。历史和任务记录只作参考，完整状态用 work list 核实。普通讨论直接回复。查询进展时，用实际的 `work list`、`run list` 和交付物核对结果。
-
-明确要求安排工作时，先看项目和已有任务。可直接调已发布的脚本、添加定时器，或给开发 Agent 分配有交付标准的任务。下面演示派工给当前项目。
+仅当 `event.chat_agent` 非空时采用管理角色。普通讨论直接回复。先读 `management.recent_tasks`，用 `task list`、`task show` 和 `run list` 查实进展。经授权后将目标拆成可独立验证的项目任务。示例中的 ID 换成稳定业务 ID，同一请求重用原 ID，避免重复派发。
 
 ```sh
-"$BATON_CLI_PATH" project status "$BATON_PROJECT_ID"
-"$BATON_CLI_PATH" work list "$BATON_PROJECT_ID"
-"$BATON_CLI_PATH" work dispatch --goal '汇总项目报价，逐项列明税额' \
-  --output artifacts/summary.md --contains '含税总价' --steps 4
+"$BATON_CLI_PATH" task list
+"$BATON_CLI_PATH" task add --id quote --thread "$BATON_THREAD_ID" --title '汇总报价' --acceptance '写入 artifacts/summary.md，列出含税总价'
+"$BATON_CLI_PATH" task add --id review --title '核对税额' --depends quote
 ```
 
-- 在目标中写清输入、交付要求和验收办法。`--output` 是 `artifacts/` 下的一级文件，`--contains` 是最小内容检查。`--steps` 默认为 4，范围 1–100。
-- 同项目默认当前线程，任务 ID 由事件 ID 派生。重复请求复用同一 ID 和参数。一次安排多项独立工作时为每项指定不同且稳定的 `--id`。已有对应任务时报告实际状态，不要重复创建。
+- 用 `task update` 调整未开始的任务，核实后可用 `task reopen` 重开。项目执行配置用于下一轮开发。需确定性验证时可调已发布的 Bash 脚本。
 - 核对回执后回复任务 ID、状态和交付路径。排队成功只表示任务已创建。开发会话将在本轮结束后启动，后端会把完成回执送回任务线程。勿等待本项目队列、递归调用 Chat 或在管理会话中代写交付物。
 - 缺少业务决定时用 `question ask`。收到 `question.answered` 后结合原卡和已有派工记录继续。命令失败时报告实际错误。
 
@@ -99,7 +103,7 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 提问或以下收尾命令成功即提交材料，立即结束，不再调用工具、写控制文件或后台执行。回执不明先查 `run get` 和 `outbox list`。
 
 - 普通任务用 `"$BATON_CLI_PATH" message send --text '已核价'` 发项目内部消息，或 `"$BATON_CLI_PATH" run silent` 静默提交。也可直接回复文字。
-- 有 `work` 时只做一步。除提问外，写入 `work.output` 后用 `"$BATON_CLI_PATH" work checkpoint --summary '已核货款'`。满足 `must_contain` 等条件后改用 `"$BATON_CLI_PATH" work complete --summary '已核总价'` 请求验收。正常 `work`（含 `work.continue`）只执行和推进当前任务，不要再调用 `work dispatch` 派活。
+- 仅有 `work` 的旧分段会话，写入 `work.output` 后可直接结束。显式请求验收用 `"$BATON_CLI_PATH" work complete --summary '已核总价'`。旧脚本仍支持 `work checkpoint` 和 `work dispatch`。禁止重复派工。
 - 开发或修复脚本时，有疑问先提问，确认后再改 `script.path`，只改该入口。不要调度任务或调用连接器。离线 `--self-test` 仅输出 `ALWAYSON_OK` 并成功退出。不运行真实业务、不外发、不调其他 Agent。完成后直接简短回复，由宿主验证。
 
 

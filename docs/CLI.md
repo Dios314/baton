@@ -10,6 +10,37 @@ baton --help
 
 以下示例假定 `baton` 已在 `PATH` 中。`baton --help` 或命令末尾的 `--help` 列出全部用法。示例中的项目、事件、问题、运行 ID 及版本号需要替换为实际值。
 
+## 项目任务
+
+启用真实 Agent 和 `-long-work`，检查 `baton health` 的 `tasks`。任务按项目隔离，继承项目执行配置。以下示例假设项目 `report` 已创建。可以先暂停空闲项目、安排任务，再恢复调度。
+
+```sh
+baton project pause report
+baton task add report --id T01 --title '汇总明细' --priority 80 --description '读取 inputs/orders.csv' --acceptance '金额按分计算'
+baton task add report --id T02 --title '验证总额' --depends T01
+baton task update report T02 --version 1 --acceptance '欠款和退款都计入'
+baton task list report
+baton task ready report
+baton task show report T01
+baton project resume report
+```
+
+同一 ID 重复创建时定义必须一致。多依赖用逗号分隔，移除全部用 `--clear-depends`。线程默认同 ID，可用 `--thread` 指定。数字优先级 0 到 100，越大越先。相同优先级按创建顺序。`ready` 列出依赖均完成且已到重试时间的待办。`task list` 包含全部状态。活动会话独占项目，先处理已有事件。
+
+在受管开发会话中，项目、任务和运行 ID 由 `BATON_PROJECT_ID`、`BATON_TASK_ID`、`BATON_RUN_ID` 注入，兼容 `AO_*`。`claim` 领取本轮候选项，也可传入该 ID 核对。只在领取成功后修改工作区。
+
+```sh
+"$BATON_CLI_PATH" task claim
+"$BATON_CLI_PATH" context
+# 完成工作并核实验收标准后执行
+"$BATON_CLI_PATH" task complete "$BATON_TASK_ID" --result '汇总和退款测试均通过'
+```
+
+- 每轮只提交一种结束动作。`--result` 可选。主动交还用 `task release "$BATON_TASK_ID"`，等待决策用 `question ask --title '是否包含退款？'`。问题答复后新会话可读 `event.payload.answers`。问题被关闭、过期或材料失效时任务阻塞。
+- 正常退出但未完成、释放、进程异常或租约中断都会重新排队。连续三次未完成会阻塞。平台连接器结果未知时直接阻塞，先核实并用 `operation reconcile` 记录真实回执。绑定目录中的文件和命令可能已生效，重试前务必核实。
+- 人工可用 `task block report T01`、`task reopen report T01`、`task cancel report T01`、`task complete report T01`。写入时可指定 `--version N`，省略则 CLI 先读当前版本。人工操作不能抢占正在执行的任务。TUI 的 `7` 页支持查看和干预，`6` 保留旧工作。
+- 任务完成表示执行者已核验并提交完成。`acceptance` 是给执行者的验收要求。需要独立自动验收时另行安排 Bash 脚本，按实际结果重开任务。无需维护进度文件。
+
 ## 本机工作区
 
 一个系统用户共享一个 `batond.service`，每个项目有独立数据库和队列。同一项目串行执行，不同项目可并行执行。在项目根目录显式登记一次。未绑定的老项目继续使用每轮独立的受管目录。
@@ -119,7 +150,7 @@ baton work list report
 ```
 
 - `chat send [PROJECT]` 接受 `--text TEXT` 或 `--file FILE`，用 `--file -` 读取标准输入。可指定 `--thread`、`--agent`、`--key`。线程默认 `chat`。不传执行器时使用项目配置。重试同一请求请指定相同的键，省略时 CLI 每次生成新键。
-- 发送后返回事件回执。用 `chat history [PROJECT] [--thread NAME]` 查看最近事件、回复和问题。人工答复后由原管理 Agent 接手。按 `6` 或用 `work list PROJECT` 查看任务。
+- 发送后返回事件回执。用 `chat history [PROJECT] [--thread NAME]` 查看最近事件、回复和问题。人工答复后由原管理 Agent 接手。按 `7` 或用 `task list PROJECT` 查看任务。
 - `work dispatch [PROJECT] --goal TEXT --output artifacts/FILE --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 把工作交给项目开发配置。项目会话内可省略项目，默认当前线程和按事件派生的任务 ID。外部调用默认线程为 `chat`，未指定 ID 时生成新 ID。多项任务分别指定稳定 ID，重复使用相同 ID 时参数须一致。
 - 派工成功表示已入队。项目内串行执行，当前会话提交后开发会话才能启动。不要在当前会话等待同项目的任务。
 
@@ -325,7 +356,7 @@ baton outbox list report
 baton operation list report
 ```
 
-`work dispatch [PROJECT] --goal TEXT --output artifacts/xxx.md --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 在当前项目、当前线程创建异步任务，由项目当前开发配置执行，不在同项目阻塞等待。Chat Agent 用它派工，并在回执中报告任务 ID 和交付路径。
+`work dispatch [PROJECT] --goal TEXT --output artifacts/xxx.md --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 在当前项目、当前线程创建异步任务，由项目当前开发配置执行，不在同项目阻塞等待。旧分段任务可用它派工，并在回执中报告任务 ID 和交付路径。
 
 `outbox list` 查看内部消息、问题和提醒，`local/` 回执只说明进入项目动态。经授权且宿主已配置 HTTP 连接器时，普通或分段会话可用 `baton operation execute report-v1 '{"report":"daily"}'`。参数须为双方约定的 JSON 对象。同项目、同线程以业务键去重，复用键时参数也须一致。该操作立即执行，不随本轮材料提交失败而撤销。
 

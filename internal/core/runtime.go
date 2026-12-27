@@ -13,6 +13,8 @@ import (
 const Lease = 2 * time.Minute
 
 type Run struct {
+	TaskReceipt   *Task           `json:"task_receipt,omitempty"`
+	TaskID        string          `json:"task_id,omitempty"`
 	Runtime       *RuntimeReceipt `json:"runtime,omitempty"`
 	plan          *SessionPlan
 	ActionHash    string `json:"action_hash,omitempty"`
@@ -53,6 +55,7 @@ type Thread struct {
 	Operations []Operation `json:"operations"`
 }
 type Turn struct {
+	Task       *Task             `json:"task,omitempty"`
 	Images     []Image           `json:"images,omitempty"`
 	Management *Management       `json:"management,omitempty"`
 	Runtime    *RuntimeReceipt   `json:"runtime,omitempty"`
@@ -71,6 +74,7 @@ type Turn struct {
 	Context    map[string]string `json:"context"`
 }
 type Output struct {
+	taskAction, taskResult string
 	ShellResult
 	Session       string
 	Model         string
@@ -289,7 +293,10 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	run.End = &now
 	e.State = "pending"
 	e.Ready = 0
-	if run.External {
+	if e.TaskID != "" {
+		run.Error = "task session interrupted"
+		err = abandonTask(tx, e, run.Error, now, false)
+	} else if run.External {
 		run.Error = "CLI interrupted; verify native side effects before retry"
 		if run.Phase == ExecuteScript {
 			run.Error = "Bash interrupted; verify side effects before retry"
@@ -411,6 +418,15 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 		if err != nil {
 			return err
 		}
+		if len(entries) == 0 && s.workEnabled.Load() && choices != nil {
+			e, err := nextTaskEvent(tx, c, now)
+			if err != nil {
+				return err
+			}
+			if e.ID != "" {
+				entries = append(entries, e)
+			}
+		}
 		for _, e := range entries {
 			ok, err := eligible(tx, e)
 			if err != nil {
@@ -450,7 +466,7 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 			if c.Agent != "" {
 				provider = c.Agent
 			}
-			next := Run{ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: provider, Revision: c.Revision, At: now, State: "running"}
+			next := Run{TaskID: e.TaskID, ProjectID: c.ID, Thread: e.Thread, EventID: e.ID, Agent: provider, Model: provider, Revision: c.Revision, At: now, State: "running"}
 			if e.ScriptID != "" {
 				if err = planScript(tx, e, &next); err != nil {
 					if err = quarantine(tx, e, err.Error()); err != nil {
@@ -461,6 +477,10 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 			}
 			if err = next.selectRuntime(tx, choices, e); err != nil {
 				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrMissing) {
+					if e.TaskID != "" {
+						return abandonTask(tx, e, err.Error(), now, true)
+					}
+
 					if err = quarantine(tx, e, err.Error()); err != nil {
 						return err
 					}
@@ -595,6 +615,11 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		} else if out.Point != nil {
 			return invalid("unexpected checkpoint")
 		}
+		if e.TaskID != "" {
+			if err = settleTask(tx, &run, e, out, question, now); err != nil {
+				return err
+			}
+		}
 		e.State = "consumed"
 		e.Error = ""
 		e.DraftRun = ""
@@ -658,7 +683,14 @@ func (s *Store) fail(t *Tools, e Entry, cause error) error {
 				return err
 			}
 		}
-		if !repairing && (run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) || e.ScriptID != "") {
+		if e.TaskID != "" {
+			if run.External && len(t.docs) > 0 {
+				if err := saveDrafts(tx, &run, &e, t.docs); err != nil {
+					return err
+				}
+			}
+			err = abandonTask(tx, e, run.Error, now, errors.Is(cause, ErrUnknown) || errors.Is(cause, ErrUnavailable))
+		} else if !repairing && (run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) || e.ScriptID != "") {
 			if run.External && errors.Is(cause, ErrInvalidResult) && len(t.docs) > 0 {
 				if err := saveDrafts(tx, &run, &e, t.docs); err != nil {
 					return err
@@ -714,6 +746,11 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 			}
 		}
 	}
+	if err == nil && e.TaskID != "" {
+		var task Task
+		task, err = s.Task(e.TaskID)
+		turn.Task = &task
+	}
 	if err == nil && e.WorkID != "" {
 		var w Work
 		w, err = get[Work](s.db, "work", e.WorkID)
@@ -755,6 +792,10 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		if err == nil {
 			err = step.Err()
 		}
+	}
+	if e.TaskID != "" && !t.taskClaimed {
+		// An unclaimed delivery may not publish recovered drafts or changes.
+		t.docs = nil
 	}
 	if err == nil {
 		err = s.finish(t, e, out)

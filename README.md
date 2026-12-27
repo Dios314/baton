@@ -8,6 +8,20 @@ Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接�
 
 在真实 CLI 项目中可用 `baton profile inspect PROJECT` 核对会话依赖。配置环境、绑定 Skill 和 MCP、迁移快照见[会话配置](docs/RUNTIME.md)。
 
+## 让 Agent 按任务接力
+
+真实执行器启动时启用 `-long-work`，用 `baton health` 确认 `tasks` 为 true。打开 `baton`，按 `7` 查看任务，按 `n` 创建，也可按 `c` 让 Chat Agent 拆分目标和安排依赖。
+
+```sh
+baton task add report --id extract --title '提取报价' --acceptance '保留币种和税率'
+baton task add report --id review --title '复核总价' --depends extract
+baton task list report
+```
+
+任务及进度只保存在各项目的 SQLite。守护进程按依赖、优先级依次提供任务。每轮由新会话用 `task claim` 领取，验证后用 `task complete` 标记完成。退出终端不影响调度。未标完成的任务稍后自动重试，连续三次未完成转为阻塞。提问释放会话，答复后重新领取。
+
+绑定的 Git 仓库保存源码、可选的 `plan.md` 和历史。项目快照保留任务、问答、运行记录和受管材料。迁移时另带仓库并重新绑定。详见[任务命令](docs/CLI.md#项目任务)和[API](docs/API.md#项目任务)。
+
 ## 一个用户，一个后台
 
 Linux / WSL2 开启 systemd 用户服务后，构建一次，将 `bin` 的绝对路径加入 PATH，保持二进制位置稳定。默认地址下第一次打开终端界面或执行 `baton init` 时会按需启用用户服务 `batond.service`。后续所有终端复用同一服务。
@@ -142,7 +156,7 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 | `y` | 在运行记录或长程任务中，核实外部操作后确认重试失败事件 |
 | `?`、`r` | 查看帮助、刷新。若提示提交失败，`r` 重试原请求，Esc 放弃 |
 
-用 `-long-work` 开启分段工作后，按 `6`、`n` 创建任务。指定目标、交付文件、必须包含的文本和分段上限。后端逐步检查文件，遇到问题就结束本轮，等收到答复后再调用当前项目的 CLI。
+旧分段工作仍可按 `6`、`n` 创建任务。指定目标、交付文件、必须包含的文本和分段上限。后端逐步检查文件，遇到问题就结束本轮，等收到答复后再调用当前项目的 CLI。
 
 ## 构建与测试
 
@@ -176,7 +190,7 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 
 提问立即提交当前材料和问题卡，随后退出。用户可以在 TUI 中回答，也可以用 `baton question get`、`baton question answer` 查看并回答。普通任务在同一线程收到 `question.answered`，由当时选定的 CLI 开新会话按实际答复接续。等待期间可重启服务或切换执行器。
 
-普通任务可直接回复，或用 `baton message send` 提交项目内部消息、`baton run silent` 静默提交。分段工作用 `baton work checkpoint` 和 `baton work complete`。收尾命令成功后立即退出，不再提交。Outbox 的本地回执只表示消息进入项目动态。外部写入需另行授权并核对连接器回执。详见[会话命令与注入变量](docs/CLI.md#agent-会话工具)和[会话结果协议](docs/API.md#会话结果协议)。
+普通任务可直接回复，或用 `baton message send` 提交项目内部消息、`baton run silent` 静默提交。旧分段工作兼容 `baton work checkpoint` 和 `baton work complete`。收尾命令成功后立即退出，不再提交。Outbox 的本地回执只表示消息进入项目动态。外部写入需另行授权并核对连接器回执。详见[会话命令与注入变量](docs/CLI.md#agent-会话工具)和[会话结果协议](docs/API.md#会话结果协议)。
 
 ## 本机 CLI 接入
 
@@ -209,7 +223,8 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 | `internal/core/store.go`、`files.go`、`archive.go` | 每项目状态库、不可变文件、逻辑快照与冻结导入 |
 | `internal/core/events.go`、`runtime.go`、`drafts.go` | 输入去重、执行租约、上下文、状态提交、草稿与恢复 |
 | `internal/core/timers.go`、`questions.go`、`outbox.go`、`tools.go` | 定时器、异步提问、投递、特权工具与回执 |
-| `internal/core/work.go` | 默认关闭的长程工作扩展 |
+| `internal/core/task_store.go`、`task_exec.go` | 任务依赖、领取、交接与恢复 |
+| `internal/core/work.go` | 旧分段任务兼容 |
 | `internal/agent` | 本机 CLI 适配、项目材料交接、结果解析、可选 HTTP 连接器与离线演示 |
 | `internal/httpapi` | 多项目宿主、HTTP 路由及测试 |
 

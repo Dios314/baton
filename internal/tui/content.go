@@ -37,6 +37,7 @@ func state(s string) string {
 		"expired": "已过期", "superseded": "已失效", "armed": "待触发", "fired": "已触发", "cancelled": "已取消",
 		"completed": "已完成", "failed": "失败", "interrupted": "已中断", "running": "执行中", "ask": "提问", "send": "回复", "silent": "静默",
 		"ready": "待执行", "waiting_human": "等你回答", "budget_exhausted": "达到上限", "stalled": "无进展", "blocked": "阻塞",
+		"todo": "待办", "waiting": "等待中", "done": "已完成",
 	}
 	if label, ok := names[s]; ok {
 		return label
@@ -473,6 +474,7 @@ func (m *model) buildTable(w, h int, reset bool) {
 		rows = append(rows, table.Row{one(name), one(status), one(detail)})
 	}
 	var titles [3]string
+	var cols []table.Column
 	s := m.data
 	switch m.loc.page {
 	case projects:
@@ -532,12 +534,20 @@ func (m *model) buildTable(w, h int, reset bool) {
 		for _, v := range s.works {
 			add(v.ID, v.Goal, state(v.State), fmt.Sprintf("%d / %d", v.Version, v.MaxSteps))
 		}
+	case tasks, readyTasks:
+		cols = taskColumns(w)
+		for _, t := range s.tasks {
+			m.keys = append(m.keys, t.ID)
+			rows = append(rows, table.Row{state(t.Status), fmt.Sprint(t.Priority), one(taskDependencies(t)), one(t.ID), one(t.Title)})
+		}
 	}
-	last := min(22, max(11, w/5))
-	if w < 52 {
-		last = 0
+	if cols == nil {
+		last := min(22, max(11, w/5))
+		if w < 52 {
+			last = 0
+		}
+		cols = []table.Column{{Title: titles[0], Width: w - last - 16}, {Title: titles[1], Width: 10}, {Title: titles[2], Width: last}}
 	}
-	cols := []table.Column{{Title: titles[0], Width: w - last - 16}, {Title: titles[1], Width: 10}, {Title: titles[2], Width: last}}
 	styles := table.DefaultStyles()
 	styles.Selected = active
 	styles.Header = violet.Padding(0, 1)

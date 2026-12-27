@@ -62,7 +62,7 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
       适用于单题卡。允许补充的多选题可同时传 --select 和 --text。多题卡使用完整 JSON。
   message send --text TEXT                       提交当前材料并发送回复
   run silent                                     提交当前材料并静默结束
-  work checkpoint --summary TEXT                 提交当前分段进度
+` + taskHelp + "\n" + `  work checkpoint --summary TEXT                 提交当前分段进度
   work complete --summary TEXT                   提交交付物并请求验收
   operation execute KEY JSON                     调用已配置的宿主连接器
       会话动作读取 BATON_PROJECT_ID 和 BATON_RUN_ID，也可传 --project ID --run ID。
@@ -176,6 +176,9 @@ var routes = map[string]struct {
 }
 
 func (c *client) command(args []string) error {
+	if len(args) > 0 && args[0] == "task" {
+		return c.taskCommand(args[1:])
+	}
 	if len(args) > 0 && args[0] == "sessions" {
 		args = append([]string{"chat"}, args...)
 	}

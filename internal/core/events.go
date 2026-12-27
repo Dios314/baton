@@ -24,6 +24,7 @@ type Event struct {
 	Payload   map[string]any `json:"payload"`
 }
 type Entry struct {
+	TaskID         string `json:"task_id,omitempty"`
 	LastRun        string `json:"last_run_id,omitempty"`
 	RepairRun      string `json:"repair_run_id,omitempty"`
 	Repaired       bool   `json:"repaired,omitempty"`
@@ -86,7 +87,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 		return entry, err
 	}
 	// An event can satisfy a reminder even while the model is busy.
-	if e.Type != "timer.due" && e.Type != "work.continue" {
+	if e.Type != "timer.due" && e.Type != "work.continue" && e.Type != "task.pick" {
 		timers, err := list[Timer](tx, "timer", "AND data->>'thread_id'=? AND data->>'cancel_on'=? AND data->>'state'!='cancelled'", e.Thread, e.Type)
 		if err != nil {
 			return entry, err
@@ -101,7 +102,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 }
 
 func (s *Store) Enqueue(e Event) (entry Entry, err error) {
-	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" || e.Execution != (Execution{}) || len(e.Images) > 0 {
+	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Type == "task.pick" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" || e.Execution != (Execution{}) || len(e.Images) > 0 {
 		return entry, invalid("reserved event")
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -127,7 +128,15 @@ func (s *Store) Enqueue(e Event) (entry Entry, err error) {
 
 // Management is a bounded project overview for the manager. The complete
 // ledger remains available via work list. Worker turns do not carry this view.
+type TaskBrief struct {
+	ID       string `json:"task_id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Priority int    `json:"priority"`
+	Version  int    `json:"version"`
+}
 type Management struct {
+	Tasks     []TaskBrief `json:"recent_tasks,omitempty"`
 	Developer string      `json:"developer"`
 	LongWork  bool        `json:"long_work"`
 	Recent    []WorkBrief `json:"recent_work"`
@@ -153,7 +162,11 @@ func (s *Store) management(developer string) (*Management, error) {
 			recent[i].Goal = string(goal[:160]) + "…"
 		}
 	}
-	return &Management{Developer: developer, LongWork: s.workEnabled.Load(), Recent: recent}, nil
+	tasks, err := list[TaskBrief](s.db, "task", "ORDER BY seq DESC LIMIT 8")
+	if err != nil {
+		return nil, err
+	}
+	return &Management{Tasks: tasks, Developer: developer, LongWork: s.workEnabled.Load(), Recent: recent}, nil
 }
 
 type ChatInput struct {
@@ -290,7 +303,7 @@ func (s *Store) Retry(id string) error {
 		if err != nil {
 			return err
 		}
-		if e.State != "failed" {
+		if e.TaskID != "" || e.State != "failed" {
 			return ErrConflict
 		}
 		if err = checkOperations(tx, e.ID); err != nil {

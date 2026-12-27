@@ -29,14 +29,15 @@ type Privileged struct{}
 func (Privileged) Allow(string) error { return nil }
 
 type Tools struct {
-	submitted bool
-	s         *Store
-	token     Run
-	connector Connector
-	policy    Privileged
-	docs      map[string]Document
-	schedules []Schedule
-	cancels   map[string]int64
+	taskClaimed bool
+	submitted   bool
+	s           *Store
+	token       Run
+	connector   Connector
+	policy      Privileged
+	docs        map[string]Document
+	schedules   []Schedule
+	cancels     map[string]int64
 }
 
 // Native CLIs can execute their own tools outside the runtime's operation

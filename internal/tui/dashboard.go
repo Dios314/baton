@@ -181,6 +181,9 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 	for _, c := range chipList {
 		chips = append(chips, violet.Render(c.key)+" "+c.label)
 	}
+	if s.hasTasks && hasProject {
+		chips = append(chips, violet.Render("7")+" 任务管理")
+	}
 	if s.workspaces && hasProject {
 		chips = append(chips, violet.Render("b")+" 工作区")
 	}

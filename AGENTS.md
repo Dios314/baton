@@ -10,6 +10,10 @@
 
 Baton 优先让 Agent 管理开发。新增操作应支持命令行和 HTTP API，内置 Skill 写清当前项目、重试语义、完成凭证与交接方式。TUI 复用这些操作。
 
+## 任务交接
+
+新开发工作由 Chat 或 CLI 用 `baton task add` 派发。任务状态、依赖和运行回执保存在项目 SQLite。收到 `task.pick` 后先 `baton task claim`，核对已有修改、测试和副作用，再按验收要求开发。用 `baton task complete "$BATON_TASK_ID"` 完成，遇到决策用 `baton question ask`。不要创建额外任务清单或要求提交检查点。
+
 ## 终端排版
 
 所有键值详情、侧栏和任务卡都复用 fieldRow 或 fieldBlock，采用固定宽度标签列（fixed-width label column）。按 ansi.StringWidth 计算终端显示格数，标签左对齐占 8 格，留 2 格后显示值。新标签控制在 8 格内。多行值按值列续行。表格交给 Bubbles 或 Lip Gloss 管理列宽。修改布局时要覆盖中英文混排、长文本和窄屏回归测试。

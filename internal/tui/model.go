@@ -211,6 +211,14 @@ func (m *model) send(op action) tea.Cmd {
 	if m.busy {
 		return nil
 	}
+	switch op.body.(type) {
+	case core.TaskSpec, core.TaskPatch, core.TaskAction:
+		if !m.data.hasTasks {
+			m.retry = nil
+			m.notice = tasksDisabled
+			return nil
+		}
+	}
 	if m.data.status.Status == "frozen" && op.path != "/projects" {
 		m.notice = "项目已冻结，请先在控制台核实并接管"
 		return nil
@@ -356,6 +364,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.input.Reset()
 		m.input.Placeholder = "输入消息，Enter 发送"
 		return m, tea.Batch(m.navigate(v.op.next), tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return settled{v.op.next} }))
+	case taskOpened:
+		m.busy = false
+		if v.err != nil {
+			m.notice = one(v.err.Error())
+			return m, m.refresh()
+		}
+		// Keep the version and lease shown in the detail until the list
+		// refresh completes, even if the user immediately starts an edit.
+		if i := slices.Index(m.keys, v.task.ID); i >= 0 && i < len(m.data.tasks) {
+			m.data.tasks[i] = v.task
+		}
+		m.show(taskDetailTitle, func(w int) string { return taskDetail(v.task, w) })
+		return m, nil
 	case opened:
 		m.busy = false
 		if v.err != nil {
@@ -414,6 +435,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			done := m.finish
 			m.live.back, m.live.reload = nil, nil
 			m.form, m.finish = nil, nil
+			if m.loc.page.isTasks() {
+				m.layout(false)
+			}
 			return m, done()
 		}
 		return m, cmd
@@ -471,12 +495,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.title != "" {
+		if m.title == taskDetailTitle && k == "2" {
+			return m, m.goTo(questions)
+		}
 		if m.title == quotaTitle && k == "r" {
 			return m, m.discover("quota", "", nil)
 		}
 		if k == "esc" || k == "enter" || k == "?" {
 			m.title, m.detail, m.file = "", nil, nil
-			m.layout(true)
+			m.layout(!m.loc.page.isTasks())
 			return m, m.refresh()
 		}
 		m.scroll, _ = m.scroll.Update(key)
@@ -491,7 +518,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = "当前后端未开启实时发现"
 		return m, nil
 	case "?":
-		m.show("键盘操作", func(int) string { return helpText })
+		m.show("键盘操作", func(int) string {
+			if m.data.hasTasks {
+				return taskHelp + "\n\n" + helpText
+			}
+			return helpText
+		})
 		return m, nil
 	case "r":
 		m.thumbs = thumbnails{}
@@ -511,8 +543,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if k == "7" {
+		if !m.data.hasTasks {
+			m.notice = tasksDisabled
+			return m, nil
+		}
+		return m, m.goTo(tasks)
+	}
 	if m.loc.page == sessionList {
 		return m, m.historyKeys(k, key)
+	}
+	if m.loc.page.isTasks() {
+		switch k {
+		case "enter", "f", "n", "e", "d", "b", "y", "x":
+			return m, m.taskKey(k)
+		}
 	}
 	if k == "h" || k == "ctrl+r" {
 		return m, m.openHistory()
@@ -545,7 +590,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "tab", "right", "shift+tab", "left":
 		order := []page{chat, chatView, questions, timers, files, runs, work}
+		if m.data.hasTasks {
+			order = append(order, tasks)
+		}
 		at := slices.Index(order, m.loc.page)
+		if m.loc.page == readyTasks {
+			at = slices.Index(order, tasks)
+		}
 		step := 1
 		if k == "shift+tab" || k == "left" {
 			step = -1

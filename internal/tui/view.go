@@ -204,6 +204,16 @@ func (m *model) body(w, h int) string {
 		return lipgloss.JoinHorizontal(lipgloss.Top, block(main, w-34, h), "  ", m.summary(h))
 	}
 	if len(m.keys) == 0 {
+		if m.loc.page.isTasks() {
+			switch {
+			case !m.data.hasTasks:
+				return "\n" + ansi.Hardwrap(tasksDisabled, w, true)
+			case m.loc.page == readyTasks:
+				return "\n暂无可领取任务。按 f 查看全部。"
+			default:
+				return "\n暂无任务。按 n 新建。"
+			}
+		}
 		if m.loc.page == work && m.data.longWork {
 			return "\n暂无长程任务。按 n 新建。"
 		}
@@ -217,6 +227,9 @@ func (m *model) nav(w int) string {
 		return violet.Render(one(m.title))
 	}
 	if m.form != nil {
+		if m.loc.page.isTasks() {
+			return violet.Render("任务管理")
+		}
 		if m.data.tunable {
 			switch m.loc.page {
 			case dashboard:
@@ -234,19 +247,31 @@ func (m *model) nav(w int) string {
 		pg         page
 	}{
 		{"0", "首页", dashboard}, {"c", "Chat", chatView}, {"h", "会话", sessionList}, {"1", "对话", chat}, {"2", "问题", questions}, {"3", "跟进", timers},
-		{"4", "文件", files}, {"5", "运行", runs}, {"6", "长程", work}, {"p", "项目", projects}, {"t", "线程", threads},
+		{"4", "文件", files}, {"5", "运行", runs}, {"6", "长程", work}, {"7", "任务", tasks}, {"p", "项目", projects}, {"t", "线程", threads},
+	}
+	full, compact := 92, 66
+	if m.data.hasTasks {
+		full, compact = 100, 72
 	}
 	var items []string
 	for _, tab := range tabs {
+		if tab.pg == tasks {
+			if !m.data.hasTasks {
+				continue
+			}
+			if m.loc.page == readyTasks {
+				tab.pg, tab.label = readyTasks, "可领"
+			}
+		}
 		label := tab.label
 		if tab.pg == questions && m.data.status.Waiting > 0 && w >= 80 {
 			label += fmt.Sprintf(" %d", min(999, m.data.status.Waiting))
 		}
 		item := " " + tab.key + " " + label + " "
-		if w < 92 {
+		if w < full {
 			item = tab.key + label + " "
 		}
-		if w < 66 && tab.pg != m.loc.page {
+		if w < compact && tab.pg != m.loc.page {
 			item = tab.key + " "
 		}
 		if tab.pg == m.loc.page {
@@ -284,8 +309,12 @@ func (m *model) hint() string {
 			return "↑↓ 选择   Enter 确认   Shift+Tab 上一步"
 		case *huh.Confirm:
 			return "← → 选择   Enter 确认"
+		case *huh.Text:
+			return "Enter 下一项   Ctrl+J 换行   Shift+Tab 上一步"
 		}
 		return "Enter 确认   Shift+Tab 上一步"
+	case m.title == taskDetailTitle:
+		return "↑↓ 滚动   2 问题页   Esc 返回"
 	case m.title != "":
 		return "↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"
 	case m.composing:
@@ -334,6 +363,8 @@ func (m *model) hint() string {
 		if m.width >= 82 {
 			if m.data.images {
 				prompt += "   v 看图"
+			} else if m.data.hasTasks {
+				prompt += "   7 任务   4 文件"
 			} else {
 				prompt += "   6 任务   4 文件"
 			}
@@ -367,6 +398,8 @@ func (m *model) hint() string {
 		return "↑↓ 选择   Enter 预览文件"
 	case runs:
 		return "↑↓ 选择   Enter 查看运行详情   y 重试失败事件"
+	case tasks, readyTasks:
+		return m.taskHint()
 	case work:
 		if !m.data.longWork {
 			return "长程任务未启用 · 启动后端时加 -long-work"
@@ -425,8 +458,16 @@ func (m *model) View() tea.View {
 	}
 	if m.loc.page == chatView && m.data.chat && m.data.images && m.title == "" {
 		foot = "Ctrl+O 选图   Ctrl+V 粘图"
-		if w >= 80 {
+		if w >= 80 && m.data.hasTasks {
+			foot += "   7 任务   4 文件"
+		} else if w >= 80 {
 			foot += "   6 任务   4 文件"
+		}
+	}
+	if m.loc.page.isTasks() && m.data.hasTasks && m.title == "" {
+		foot = "f 只看可领  2 问题"
+		if m.loc.page == readyTasks {
+			foot = "f 查看全部  2 问题"
 		}
 	}
 	if m.loc.page == dashboard {

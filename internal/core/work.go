@@ -258,6 +258,12 @@ func (s *Store) CancelWork(id string) error {
 	return err
 }
 func saveQuestion(tx *sql.Tx, q Question) error {
+	if q.TaskID != "" && q.State != "open" {
+		if err := resolveTaskQuestion(tx, q, time.Now().UTC()); err != nil {
+			return err
+		}
+	}
+
 	if q.ScriptEvent != "" && q.State != "open" {
 		e, err := get[Entry](tx, "event", q.ScriptEvent)
 		if err != nil {
@@ -318,8 +324,13 @@ func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner strin
 		}
 		return put(tx, "work", w.ID, w)
 	}
-	if out.Point == nil || strings.TrimSpace(out.Point.Summary) == "" {
-		return invalid("work requires a checkpoint or ask_user")
+	// Legacy work can also exit normally. Only a verified output produced
+	// by this run can finish implicitly. Explicit progress still means continue.
+	implicit := out.Point == nil
+	if implicit {
+		out.Point = &Checkpoint{Summary: "本轮已退出，按交付物验收"}
+	} else if strings.TrimSpace(out.Point.Summary) == "" {
+		return invalid("empty progress")
 	}
 	w.Version++
 	prev := w.Evidence
@@ -343,7 +354,7 @@ func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner strin
 		w.Repeated = 0
 	}
 	switch {
-	case out.Point.Done && verified:
+	case verified && (out.Point.Done || implicit && d.Source == owner):
 		w.State = "completed"
 	case w.Version >= w.MaxSteps:
 		w.State = "budget_exhausted"

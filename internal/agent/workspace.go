@@ -26,7 +26,7 @@ const bootstrap = `你是 Baton（接力）项目本次事件的执行者。本�
 普通回复直接输出最终文本。如果需要以下控制动作，将一份 JSON 写入 .alwayson/result.json，或直接输出该 JSON 作为完整最终回复。
 - 缺业务信息时用 {"alwayson":"ask_user","question":"具体问题","options":["选项一","选项二"]}，自由文本省略 options。完整多题用 {"alwayson":"ask_user","request":{...}}，见 .alwayson/ask.schema.json。将进度写入 work/。不要用终端交互式提问，不可自行采用推荐项。收到 question.answered 时按实际 answers 接续。
 - 不需通知用 {"alwayson":"silent"}。跟进示例 {"alwayson":"send","message":"已安排","timers":[{"key":"follow","due_at":"未来的 RFC3339 时间","instruction":"需要检查的内容"}]}。取消用 cancel_timers 数组，每项带 key 和 version。
-- 有 work 时每次只做一个可验证步骤，先读已有交付物，写入 work.output。提交检查点优先把一句非空的纯文本进度写入 .alwayson/progress.txt，全部达标时改用 .alwayson/done.txt。也支持 JSON {"alwayson":"checkpoint","summary":"本步进度","done":false}。三种控制文件只能选一种。提问只用 ask_user。分段工作只能用 checkpoint 或 ask_user 结束。`
+- 有 work 时每次只做一个可验证步骤，先读已有交付物，写入 work.output。提交检查点优先把一句非空的纯文本进度写入 .alwayson/progress.txt，全部达标时改用 .alwayson/done.txt。也支持 JSON {"alwayson":"checkpoint","summary":"本步进度","done":false}。三种控制文件只能选一种。提问只用 ask_user。也可正常退出，由宿主核验本轮交付文件。`
 
 var materialDirs = []string{"memory", "work", "inputs", "artifacts"}
 
@@ -147,9 +147,6 @@ func decodeProposal(text string, fromFile bool) (proposal, error) {
 }
 func (p proposal) output(in core.Turn) (core.Output, error) {
 	var out core.Output
-	if in.Work != nil && p.Action != "checkpoint" && p.Action != "ask_user" {
-		return out, errors.New("work requires checkpoint or ask_user")
-	}
 	switch p.Action {
 	case "send":
 		if strings.TrimSpace(p.Message) == "" {
