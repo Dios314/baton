@@ -35,7 +35,16 @@ func nextTaskEvent(tx *sql.Tx, c Control, now time.Time) (Entry, error) {
 		}
 		t := ready[0]
 		payloadData := map[string]any{"task_id": t.ID, "attempt": t.Attempts + 1}
-		if t.QuestionID != "" {
+		if t.ResumeReceiptID != "" {
+			receipt, err := taskResumeReceipt(tx, t)
+			if err != nil {
+				return Entry{}, err
+			}
+			// A follow-up attempt receives the original trigger evidence. Delivery
+			// metadata on the durable receipt can refer to a different attempt.
+			receipt.EventID, receipt.RunID, receipt.State, receipt.ProcessedAt = "", "", "pending", nil
+			payloadData["wakeup"] = payload(receipt)
+		} else if t.QuestionID != "" {
 			q, err := get[Question](tx, "question", t.QuestionID)
 			if err != nil {
 				return Entry{}, err
@@ -130,11 +139,15 @@ func (s *Store) ActTask(id, action string, in TaskAction) (Task, error) {
 	if in.Version != 0 || action != "complete" && action != "release" {
 		return Task{}, ErrInvalid
 	}
-	r, err := s.Submit(in.RunID, RunAction{Action: "task." + action, TaskID: id, Summary: in.Result})
+	return s.submitTaskAction(in.RunID, RunAction{Action: "task." + action, TaskID: id, Summary: in.Result})
+}
+
+func (s *Store) submitTaskAction(runID string, a RunAction) (Task, error) {
+	r, err := s.Submit(runID, a)
 	if err != nil {
 		return Task{}, err
 	}
-	if r.TaskReceipt == nil || r.TaskReceipt.ID != id {
+	if r.TaskReceipt == nil || r.TaskReceipt.ID != a.TaskID {
 		return Task{}, ErrConflict
 	}
 	return *r.TaskReceipt, nil
@@ -164,6 +177,7 @@ func deferTask(tx *sql.Tx, t Task, e Entry, reason string, now time.Time, block 
 	t.ReadyMS = now.Add(backoff(t.Misses)).UnixMilli()
 	if block || t.Misses >= taskMissLimit {
 		t.Status = "blocked"
+		t.ResumeReceiptID = ""
 		t.ReadyMS = 0
 		if err := queueMessage(tx, Message{ID: "blocked-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + reason, At: now}); err != nil {
 			return Task{}, err
@@ -206,12 +220,21 @@ func settleTask(tx *sql.Tx, r *Run, e Entry, out Output, q Question, now time.Ti
 			return ErrConflict
 		}
 		q.TaskID = t.ID
-		t.Status, t.QuestionID, t.Misses = "waiting", q.ID, 0
+		t.clearWait()
+		t.Status, t.WaitKind, t.QuestionID, t.Misses = "waiting", "question", q.ID, 0
 		if err = saveQuestion(tx, q); err != nil {
 			return err
 		}
+	case out.taskAction == "task.wait":
+		if out.wait == nil {
+			return ErrInvalid
+		}
+		if err = startTaskWait(tx, &t, *r, *out.wait, now); err != nil {
+			return err
+		}
 	case out.taskAction == "task.complete":
-		t.Status, t.Result, t.QuestionID, t.Misses = "done", strings.TrimSpace(out.taskResult), "", 0
+		t.clearWait()
+		t.Status, t.Result, t.Misses = "done", strings.TrimSpace(out.taskResult), 0
 		if err = queueMessage(tx, Message{ID: "done-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已完成 · " + t.Title, At: now}); err != nil {
 			return err
 		}
@@ -244,9 +267,10 @@ func resolveTaskQuestion(tx *sql.Tx, q Question, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if t.Status != "waiting" || t.QuestionID != q.ID {
+	if t.Status != "waiting" || t.WaitKind != "question" || t.QuestionID != q.ID {
 		return nil
 	}
+	t.WaitKind = ""
 	t.Status, t.Error = "blocked", "问题已关闭 · "+q.State
 	if q.State == "answered" {
 		t.Status, t.Error = "todo", ""
@@ -261,6 +285,9 @@ func validateTaskLinks(q reader) error {
 		return err
 	}
 	for _, t := range tasks {
+		if err := t.validateWait(); err != nil {
+			return err
+		}
 		if t.LastEvent != "" {
 			e, err := get[Entry](q, "event", t.LastEvent)
 			if err != nil || e.TaskID != t.ID || e.Thread != t.Thread {
@@ -272,8 +299,29 @@ func validateTaskLinks(q reader) error {
 			if err != nil || card.TaskID != t.ID || card.Thread != t.Thread || t.Status == "waiting" && card.State != "open" || t.Status == "todo" && card.State != "answered" {
 				return ErrInvalid
 			}
-		} else if t.Status == "waiting" {
-			return ErrInvalid
+		}
+		if t.WakeupID != "" {
+			w, err := taskWakeup(q, t)
+			if err != nil {
+				return err
+			}
+			source, err := get[Run](q, "run", w.SourceRunID)
+			if err != nil || source.ID != w.SourceRunID || source.TaskID != t.ID || source.Thread != t.Thread ||
+				source.EventID != t.LastEvent || source.State != "completed" || source.TaskReceipt == nil ||
+				source.TaskReceipt.ID != t.ID || source.TaskReceipt.WakeupID != w.Key {
+				return ErrInvalid
+			}
+		}
+		if t.ResumeReceiptID != "" {
+			receipt, err := taskResumeReceipt(q, t)
+			if err != nil {
+				return err
+			}
+			w, err := get[Wakeup](q, "wakeup", receipt.Key)
+			if err != nil || w.Key != receipt.Key || w.State != "fired" || w.Mode != "once" || w.ReceiptID != receipt.ID ||
+				w.Revision != receipt.Revision || w.Thread != t.Thread || w.Target.Kind != "task" || w.Target.TaskID != t.ID {
+				return ErrInvalid
+			}
 		}
 		if t.DraftRun != "" {
 			r, err := get[Run](q, "run", t.DraftRun)

@@ -331,3 +331,7 @@ curl -sS "$p/work"
 | `profile.clear` | 无 |
 
 `project status` 会标出 `active_profile` 和显式配置的 `profile_agent`。Agent 运行记录的 `runtime` 只含键名、绑定和版本信息。见[会话配置](RUNTIME.md)。
+
+## Wakeup 规则与回执
+
+见[一次性唤醒 API、回执与等待语义](WAKEUP.md)。

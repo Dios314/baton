@@ -198,7 +198,7 @@ func (s *Store) UpdateTask(id string, patch TaskPatch) (Task, error) {
 				return err
 			}
 			graph[id] = task
-			return graph.validate()
+			return graph.validate(tx)
 		}
 		return nil
 	})
@@ -227,7 +227,7 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 				return ErrConflict
 			}
 			task.Status, task.Result, task.Error = "done", in.Result, ""
-			task.Misses, task.ReadyMS, task.QuestionID, task.DraftRun = 0, 0, "", ""
+			task.Misses, task.ReadyMS, task.DraftRun = 0, 0, ""
 		case "block":
 			if task.Status != "todo" {
 				return ErrConflict
@@ -242,7 +242,7 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 				return err
 			}
 			task.Status, task.Result = "cancelled", in.Result
-			task.ReadyMS, task.QuestionID, task.DraftRun = 0, "", ""
+			task.ReadyMS, task.DraftRun = 0, ""
 		case "reopen":
 			if task.Status != "done" && task.Status != "blocked" && task.Status != "cancelled" {
 				return ErrConflict
@@ -256,10 +256,14 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 				return err
 			}
 			task.Status, task.Misses, task.ReadyMS = "todo", 0, 0
-			task.Result, task.Error, task.QuestionID = "", "", ""
+			task.Result, task.Error = "", ""
 		default:
 			return invalid("unknown manual task action %q", action)
 		}
+		if err := withdrawPendingResume(tx, *task, s.clock()); err != nil {
+			return err
+		}
+		task.clearWait()
 		return nil
 	})
 }
@@ -308,7 +312,7 @@ func loadTaskGraph(q reader) (taskGraph, error) {
 	return graph, rows.Err()
 }
 
-func (graph taskGraph) validate() error {
+func (graph taskGraph) validate(q reader) error {
 	const (
 		visiting = 1
 		visited  = 2
@@ -335,6 +339,22 @@ func (graph taskGraph) validate() error {
 				return err
 			}
 		}
+		// A wait also prevents progress, but unlike a prerequisite it can
+		// explicitly observe a cancellation or a blocked task.
+		if task.WakeupID != "" {
+			w, err := taskWakeup(q, *task)
+			if err != nil {
+				return err
+			}
+			for _, id := range taskWaitIDs(w.Trigger) {
+				if graph[id] == nil {
+					return invalid("missing wait target %q", id)
+				}
+				if err := visit(graph[id]); err != nil {
+					return err
+				}
+			}
+		}
 		state[task.ID] = visited
 		return nil
 	}
@@ -342,6 +362,25 @@ func (graph taskGraph) validate() error {
 		if err := visit(task); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (t Task) validateWait() error {
+	if t.Status == "waiting" {
+		question := t.WaitKind == "question" && t.QuestionID != "" && t.WakeupID == ""
+		wakeup := t.WaitKind == "wakeup" && identifier.MatchString(t.WakeupID) && t.QuestionID == ""
+		if (!question && !wakeup) || t.ResumeReceiptID != "" || t.ReadyMS != 0 {
+			return invalid("invalid wait for task %q", t.ID)
+		}
+	} else if t.WaitKind != "" || t.WakeupID != "" {
+		return invalid("unexpected wait for task %q", t.ID)
+	}
+	if t.ResumeReceiptID != "" && (t.Status != "todo" || t.QuestionID != "" || !identifier.MatchString(t.ResumeReceiptID)) {
+		return invalid("invalid resume for task %q", t.ID)
+	}
+	if t.QuestionID != "" && (t.Status == "done" || t.Status == "cancelled") {
+		return invalid("unexpected question for task %q", t.ID)
 	}
 	return nil
 }
@@ -360,13 +399,17 @@ func validateTasks(q reader) error {
 			return invalid("invalid task version, counters or lease for %q", task.ID)
 		}
 		switch task.Status {
-		case "todo", "blocked", "done", "cancelled":
-		case "waiting":
-			if task.QuestionID == "" {
-				return invalid("missing question for task %q", task.ID)
-			}
+		case "todo", "blocked", "done", "cancelled", "waiting":
 		default:
 			return invalid("invalid task status %q", task.Status)
+		}
+		if err := task.validateWait(); err != nil {
+			return err
+		}
+		if task.ResumeReceiptID != "" {
+			if _, err := taskResumeReceipt(q, *task); err != nil {
+				return err
+			}
 		}
 		if task.QuestionID != "" {
 			question, err := get[Question](q, "question", task.QuestionID)
@@ -376,5 +419,5 @@ func validateTasks(q reader) error {
 			}
 		}
 	}
-	return graph.validate()
+	return graph.validate(q)
 }

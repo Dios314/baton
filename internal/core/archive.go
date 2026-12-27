@@ -58,7 +58,9 @@ func (s *Store) Export() ([]byte, error) {
 		}
 		p = c.Project
 		snap = snapshot{ID: p.ID, Revision: p.Revision, Format: 1}
-		rows, err := tx.Query("SELECT kind,id,data FROM records ORDER BY seq")
+		// Wakeup lookup rows are derived locally from the rules and receipts.
+		rows, err := tx.Query(`SELECT kind,id,data FROM records
+			WHERE kind NOT GLOB 'wakeup_*' OR kind='wakeup_receipt' ORDER BY seq`)
 		if err != nil {
 			return err
 		}
@@ -261,9 +263,30 @@ func Import(root string, b []byte) (*Store, error) {
 	imageFiles := map[string]bool{}
 	err = s.transaction(func(tx *sql.Tx) error {
 		_, hasRuntimeView := files[".baton/runtime.json"]
+		events := make(map[string]Entry)
+		rules := make(map[string]Wakeup)
+		receipts := make(map[string]WakeupReceipt)
 		for _, r := range snap.Records {
 			switch r.Kind {
-			case "event", "question", "timer", "meta", "message", "operation", "run", "work", "task":
+			case "question", "timer", "meta", "message", "operation", "run", "work", "task":
+			case "event":
+				var e Entry
+				if decodeRecord(r.Data, &e) != nil || e.ID != r.ID || !identifier.MatchString(e.ID) || e.ProjectID != snap.ID {
+					return invalid("event record")
+				}
+				events[r.ID] = e
+			case "wakeup":
+				var w Wakeup
+				if decodeRecord(r.Data, &w) != nil || w.Key != r.ID || !identifier.MatchString(w.Key) {
+					return invalid("wakeup record")
+				}
+				rules[r.ID] = w
+			case "wakeup_receipt":
+				var receipt WakeupReceipt
+				if decodeRecord(r.Data, &receipt) != nil || receipt.ID != r.ID || !identifier.MatchString(receipt.ID) {
+					return invalid("wakeup receipt record")
+				}
+				receipts[r.ID] = receipt
 			case "runtime":
 				hasRuntimeView = false
 				var cfg RuntimeConfig
@@ -334,14 +357,10 @@ func Import(root string, b []byte) (*Store, error) {
 				return invalid("unexpected image file")
 			}
 		}
-		events, err := list[Entry](tx, "event", "")
-		if err != nil {
-			return invalid("event")
-		}
-		if err = validateTasks(tx); err != nil {
+		if err := validateTasks(tx); err != nil {
 			return invalid("task graph")
 		}
-		if err = validateTaskLinks(tx); err != nil {
+		if err := validateTaskLinks(tx); err != nil {
 			return invalid("task links")
 		}
 		for _, ev := range events {
@@ -382,6 +401,9 @@ func Import(root string, b []byte) (*Store, error) {
 			} else if err != nil || v != d {
 				return invalid("script version mismatch")
 			}
+		}
+		if err = validateWakeupArchive(tx, snap.ID, events, rules, receipts); err != nil {
+			return err
 		}
 		var dangling bool
 		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records s WHERE s.kind='script_version'

@@ -275,6 +275,9 @@ func planScript(tx *sql.Tx, e Entry, run *Run) error {
 	if err != nil {
 		return err
 	}
+	if expected, ok := e.Payload["wait_script_sha256"]; ok && e.Type == "script.run" && e.Source == "runtime" && (expected != d.SHA || fmt.Sprint(e.Payload["wait_script_version"]) != fmt.Sprint(d.Version) || d.AutoRepair || d.SHA == "") {
+		return invalid("waiting script was replaced")
+	}
 	if d.SHA != "" {
 		doc, err := get[Document](tx, "doc", d.Path)
 		if err != nil {

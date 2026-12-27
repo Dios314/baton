@@ -159,7 +159,7 @@ func TestTasksDetailHelpAndLayout(t *testing.T) {
 		if ansi.StringWidth(m.nav(w-4)) > w-4 {
 			t.Fatalf("nav too wide at %d: %s", w, m.nav(w-4))
 		}
-		for _, want := range []string{"状态", "优先级", "依赖", "标题", "等待中", "87", "dep", "验收", "问题页"} {
+		for _, want := range []string{"状态", "优先级", "依赖", "标题", "等答复", "87", "dep", "验收", "问题页"} {
 			if !strings.Contains(ansi.Strip(view), want) {
 				t.Fatalf("missing %q at %d:\n%s", want, w, view)
 			}

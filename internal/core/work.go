@@ -204,6 +204,9 @@ func eligible(tx *sql.Tx, e Entry) (bool, error) {
 			return false, nil
 		}
 	}
+	if ok, err := wakeupDeliveryValid(tx, e); !ok || err != nil {
+		return ok, err
+	}
 	return current(tx, e.Event)
 }
 func (s *Store) CancelWork(id string) error {

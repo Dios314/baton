@@ -112,6 +112,8 @@ type snapshot struct {
 	names       []string
 	questions   []core.Question
 	timers      []core.Timer
+	hasWakeups  bool
+	wakeups     []core.Wakeup
 	docs        []core.Document
 	runs        []core.Run
 	works       []core.Work
@@ -135,6 +137,7 @@ func (c client) read(loc location) (snapshot, error) {
 		Agents            []core.AgentInfo
 		LongWork          *bool `json:"long_work"`
 		Tasks             bool  `json:"tasks"`
+		Wakeups           bool  `json:"wakeups"`
 		Images            bool
 		Chat              bool `json:"chat"`
 	}
@@ -149,6 +152,7 @@ func (c client) read(loc location) (snapshot, error) {
 	s.tunable = health.ExecutionSettings
 	s.images = health.Images
 	s.hasTasks = health.Tasks
+	s.hasWakeups = health.Wakeups
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
@@ -283,6 +287,16 @@ func (c client) read(loc location) (snapshot, error) {
 		sort.SliceStable(s.questions, func(i, j int) bool { return s.questions[i].State == "open" && s.questions[j].State != "open" })
 	case timers:
 		err = get("timers", &s.timers)
+		if err == nil && s.hasWakeups {
+			err = get("wakeups", &s.wakeups)
+			sort.SliceStable(s.wakeups, func(i, j int) bool {
+				a, b := s.wakeups[i], s.wakeups[j]
+				if (a.State == "armed") != (b.State == "armed") {
+					return a.State == "armed"
+				}
+				return a.DueMS < b.DueMS
+			})
+		}
 		sort.SliceStable(s.timers, func(i, j int) bool {
 			a, b := s.timers[i], s.timers[j]
 			if (a.State == "armed") != (b.State == "armed") {

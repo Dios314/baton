@@ -128,6 +128,9 @@ func openStore(dir string) (*Store, error) {
 	if err == nil && version == 0 {
 		_, err = db.Exec(schema)
 	}
+	if err == nil {
+		_, err = db.Exec(wakeSchema)
+	}
 	if err != nil {
 		s.Close()
 		return nil, err
@@ -196,6 +199,9 @@ func put(tx *sql.Tx, kind, id string, v any) error {
 	if err != nil {
 		return err
 	}
+	if err = wakeChange(tx, kind, id, v); err != nil {
+		return err
+	}
 	_, err = tx.Exec("INSERT INTO records(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data", kind, id, string(b))
 	return err
 }
@@ -206,6 +212,9 @@ func (s *Store) transaction(fn func(*sql.Tx) error) error {
 	}
 	defer tx.Rollback()
 	if err = fn(tx); err != nil {
+		return err
+	}
+	if err = flushWakeChanges(tx, s.clock()); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -219,17 +219,32 @@ func (m *model) body(w, h int) string {
 				return "\n暂无任务。按 n 新建。"
 			}
 		}
+		if m.loc.page == timers && m.data.hasWakeups {
+			return "\n" + ansi.Hardwrap("还没有跟进安排。按 w 新建任务跟进，按 n 新建定时。", w, true)
+		}
 		if m.loc.page == work && m.data.longWork {
 			return "\n暂无长程任务。按 n 新建。"
 		}
 		empty := map[page]string{questions: "没有待答问题或历史答复。", timers: "还没有跟进安排。按 n 新建。", files: "暂无项目文件。", runs: "还没有执行记录。", work: "暂无长程任务。后端启用 -long-work 后，按 n 新建。"}
 		return "\n" + ansi.Wrap(empty[m.loc.page], w, "")
 	}
+	if m.loc.page == timers && m.data.hasWakeups && w < 72 {
+		i := m.grid.Cursor()
+		var route, condition string
+		if i < len(m.data.wakeups) {
+			r := m.data.wakeups[i]
+			route, condition = wakeupSource(r)+" → "+wakeupTarget(r), wakeupCondition(r.Trigger)
+		} else {
+			t := m.data.timers[i-len(m.data.wakeups)]
+			route, condition = "定时 #"+t.Thread+" "+t.ScriptID, t.Instruction
+		}
+		return m.grid.View() + "\n" + subtle.Render(ansi.Truncate(fieldRow("来源去向", one(route)), w, "…")) + "\n" + ansi.Truncate(fieldRow("条件", one(condition)), w, "…")
+	}
 	return m.grid.View()
 }
 func (m *model) nav(w int) string {
 	if m.title != "" {
-		return violet.Render(one(m.title))
+		return violet.Render(ansi.Truncate(one(m.title), w, "…"))
 	}
 	if m.form != nil {
 		if m.loc.page.isTasks() {
@@ -269,6 +284,9 @@ func (m *model) nav(w int) string {
 			}
 		}
 		label := tab.label
+		if tab.pg == timers && m.data.hasWakeups {
+			label = "唤醒"
+		}
 		if tab.pg == questions && m.data.status.Waiting > 0 && w >= 80 {
 			label += fmt.Sprintf(" %d", min(999, m.data.status.Waiting))
 		}
@@ -319,6 +337,9 @@ func (m *model) hint() string {
 		}
 		return "Enter 确认   Shift+Tab 上一步"
 	case m.title == taskDetailTitle:
+		if m.selectedTaskWaitsForWakeup() {
+			return "↑↓ 滚动   3 唤醒页   Esc 返回"
+		}
 		return "↑↓ 滚动   2 问题页   Esc 返回"
 	case m.title != "":
 		return "↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"
@@ -400,6 +421,23 @@ func (m *model) hint() string {
 	case questions:
 		return "a 或 Enter 回答或查看   x 关闭问题"
 	case timers:
+		if m.data.hasWakeups {
+			if i := m.grid.Cursor(); i >= 0 && i < len(m.data.wakeups) {
+				r := m.data.wakeups[i]
+				hint := "Enter 解释  v 历史"
+				if r.State == "armed" || r.State == "fired" {
+					hint += "  x 取消"
+				}
+				if r.State == "armed" {
+					hint += "  ! 复核"
+					if r.Trigger.Kind != "at" || wakeupDeadline(r) != nil {
+						hint += "  e 截止时间"
+					}
+				}
+				return hint
+			}
+			return "n 定时  w 任务跟进  Enter 详情  x 取消跟进"
+		}
 		return "n 添加跟进   Enter 详情   x 取消跟进"
 	case files:
 		return "↑↓ 选择   Enter 预览文件"
@@ -480,11 +518,31 @@ func (m *model) View() tea.View {
 			foot += "   6 任务   4 文件"
 		}
 	}
+	if m.data.hasWakeups && m.title == "" {
+		switch m.loc.page {
+		case chatView:
+			foot = "w 本线程唤醒   " + foot
+		case timers:
+			foot = "n 定时  w 跟进"
+			if m.width < 56 {
+				help = "? 帮助"
+				if i := m.grid.Cursor(); i >= 0 && i < len(m.data.wakeups) && m.data.wakeups[i].State == "armed" {
+					help = "! 复核 e 截止 ?"
+				}
+			}
+			if m.wakeThread != "" {
+				foot = "f 全部  #" + one(m.wakeThread) + "   " + foot
+			}
+		}
+	}
 	if m.loc.page.isTasks() && m.data.hasTasks && m.title == "" {
 		foot = "f 只看可领  2 问题"
 		if m.loc.page == readyTasks {
 			foot = "f 查看全部  2 问题"
 		}
+	}
+	if m.loc.page.isTasks() && m.selectedTaskWaitsForWakeup() {
+		foot = "3 唤醒  f 筛选"
 	}
 	if m.loc.page == dashboard {
 		foot = "2 待答   5 运行   6 长程   r 刷新"

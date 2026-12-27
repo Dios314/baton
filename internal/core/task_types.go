@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // TaskSpec is a project-local task definition. The runtime owns status and leases.
 type TaskSpec struct {
@@ -14,20 +17,41 @@ type TaskSpec struct {
 }
 type Task struct {
 	TaskSpec
-	Status     string    `json:"status"`
-	Version    int       `json:"version"`
-	LastEvent  string    `json:"last_event_id,omitempty"`
-	DraftRun   string    `json:"draft_run_id,omitempty"`
-	RunID      string    `json:"run_id,omitempty"`
-	Attempts   int       `json:"attempts"`
-	Misses     int       `json:"misses,omitempty"`
-	QuestionID string    `json:"question_id,omitempty"`
-	Result     string    `json:"result,omitempty"`
-	Error      string    `json:"error,omitempty"`
-	ReadyMS    int64     `json:"ready_ms,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Status          string    `json:"status"`
+	Version         int       `json:"version"`
+	LastEvent       string    `json:"last_event_id,omitempty"`
+	DraftRun        string    `json:"draft_run_id,omitempty"`
+	RunID           string    `json:"run_id,omitempty"`
+	Attempts        int       `json:"attempts"`
+	Misses          int       `json:"misses,omitempty"`
+	QuestionID      string    `json:"question_id,omitempty"`
+	WaitKind        string    `json:"wait_kind,omitempty"`
+	WakeupID        string    `json:"wakeup_id,omitempty"`
+	ResumeReceiptID string    `json:"resume_receipt_id,omitempty"`
+	Result          string    `json:"result,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	ReadyMS         int64     `json:"ready_ms,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
+
+// Before wakeups, a waiting task always referred to a question. An answered
+// question can also be present during a retry, when the task is no longer waiting.
+func (t *Task) UnmarshalJSON(data []byte) error {
+	type record Task
+	if err := json.Unmarshal(data, (*record)(t)); err != nil {
+		return err
+	}
+	if t.Status == "waiting" && t.WaitKind == "" && t.QuestionID != "" && t.WakeupID == "" {
+		t.WaitKind = "question"
+	}
+	return nil
+}
+
+func (t *Task) clearWait() {
+	t.WaitKind, t.QuestionID, t.WakeupID, t.ResumeReceiptID = "", "", "", ""
+}
+
 type TaskPatch struct {
 	Version     int       `json:"version"`
 	Title       *string   `json:"title,omitempty"`

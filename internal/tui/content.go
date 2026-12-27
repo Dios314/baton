@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -140,12 +141,22 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 			id, _ := e.Payload["question_id"].(string)
 			replied[id] = e.At
 			continue
+		case "wakeup.fired":
+			var receipt core.WakeupReceipt
+			data, _ := json.Marshal(e.Payload["wakeup"])
+			if json.Unmarshal(data, &receipt) != nil || receipt.Key == "" {
+				continue
+			}
+			text = fieldBlock("规则", receipt.Key, width-2) + "\n" + fieldBlock("触发原因", receipt.Reason, width-2) + "\n" + fieldBlock("指令", receipt.Instruction, width-2)
 		case "timer.due":
 			text = fmt.Sprint(e.Payload["instruction"])
 		default:
 			continue
 		}
 		who, style := "你", aqua
+		if e.Type == "wakeup.fired" {
+			who, style = "Baton · 唤醒", gold
+		}
 		if e.Type == "timer.due" {
 			who, style = "定时触发", gold
 		}
@@ -507,6 +518,29 @@ func (m *model) buildTable(w, h int, reset bool) {
 			add(q.ID, q.Request.Items[0].Title, state(q.State), "# "+q.Thread)
 		}
 	case timers:
+		if s.hasWakeups {
+			cols = wakeupColumns(w)
+			if w < 72 && len(s.wakeups)+len(s.timers) > 0 {
+				h -= 2
+			}
+			if m.ready && m.wakeFocus != "" {
+				selected = m.wakeFocus
+				m.wakeFocus = ""
+			}
+			for _, r := range s.wakeups {
+				m.keys = append(m.keys, wakeupRowKey(r.Key))
+				rows = append(rows, wakeupRow(w, r.Key, wakeupSource(r), wakeupCondition(r.Trigger), wakeupTarget(r), r.State, wakeupTime(r)))
+			}
+			for _, t := range s.timers {
+				target := "#" + t.Thread
+				if t.ScriptID != "" {
+					target = "脚本 " + t.ScriptID
+				}
+				m.keys = append(m.keys, t.ID)
+				rows = append(rows, wakeupRow(w, t.ID, "定时 #"+t.Thread, t.Instruction, target, t.State, stamp(t.Due)))
+			}
+			break
+		}
 		titles = [3]string{"跟进内容", "状态", "本地时间"}
 		for _, t := range s.timers {
 			add(t.ID, t.Instruction, state(t.State), stamp(t.Due))
@@ -538,7 +572,7 @@ func (m *model) buildTable(w, h int, reset bool) {
 		cols = taskColumns(w)
 		for _, t := range s.tasks {
 			m.keys = append(m.keys, t.ID)
-			rows = append(rows, table.Row{state(t.Status), fmt.Sprint(t.Priority), one(taskDependencies(t)), one(t.ID), one(t.Title)})
+			rows = append(rows, table.Row{taskState(t), fmt.Sprint(t.Priority), one(taskDependencies(t)), one(t.ID), one(t.Title)})
 		}
 	}
 	if cols == nil {

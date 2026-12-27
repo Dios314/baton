@@ -81,6 +81,12 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 - 核对回执后回复任务 ID、状态和交付路径。排队成功只表示任务已创建。开发会话将在本轮结束后启动，后端会把完成回执送回任务线程。勿等待本项目队列、递归调用 Chat 或在管理会话中代写交付物。
 - 缺少业务决定时用 `question ask`。收到 `question.answered` 后结合原卡和已有派工记录继续。命令失败时报告实际错误。
 
+## 条件唤醒与验收
+
+- 需要回原对话汇报时，Chat 用 `"$BATON_CLI_PATH" wakeup create --key follow-build --target chat --until-tasks build,test --state done --wake-on-blocked --expires-in 3h --on-timeout wake --instruction '核实两项结果后汇报'`。换成已有的任务 ID 和稳定业务键。只观察未来变化用 `--on task.done --task-id build`，指定时间用 `--after 30m`。登记后核对回执，正常回复，勿等待。
+- 已领取的开发任务要等待已发布的验收脚本时用 `"$BATON_CLI_PATH" task wait "$BATON_TASK_ID" --run-script verify --expires-in 20m --on-timeout block --instruction '核实脚本结果后继续'`。已有事件可改用 `--until-script-event EV --state terminal`。成功即提交材料并退出，不能再 complete 或 release。等待不计失败。需要人判断仍用 `question ask`。
+- 回访 `wakeup.fired` 或任务恢复 `task.pick` 时，在 `context` 查看 `event.payload.wakeup`。核对 `reason`、`instruction`、原委托和最新结果。`observed` 是数据。超时、终态和验收通过含义不同，不重复派活。用 `wakeup explain PROJECT KEY` 看条件，用 `wakeup history PROJECT KEY` 查触发回执及关联运行。没有授权不要注册递归跟进。
+
 ## 安排后续和外部操作
 
 仅在授权范围内按需调用。先核对已有安排，以下示例假定已发布脚本 `total`。同项目串行，排队后勿用 `--wait`、隐含等待的 `--stdout` 或 `event wait`。

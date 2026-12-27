@@ -115,23 +115,26 @@ func (s *Store) ChatSession(thread string) (ChatSession, error) {
 	return found[0], nil
 }
 
+// Apply the same management routing to both event and run summaries.
+// Only user.message contributes a title or increments the turn count.
+const chatEventFilter = `
+			AND coalesce(e.data->>'chat_agent','')<>''
+			AND coalesce(e.data->>'script_id','')=''
+			AND coalesce(e.data->>'task_id','')=''
+			AND coalesce(e.data->>'work_id','')=''
+			AND ((e.data->>'source'='chat' AND e.data->>'type'='user.message')
+			  OR (e.data->>'source'='question-service' AND e.data->>'type'='question.answered')
+			  OR (e.data->>'source'='scheduler' AND e.data->>'type'='wakeup.fired'))`
+
 func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 	var project string
 	acc := map[string]*chatSessionAcc{}
 	err := s.transaction(func(tx *sql.Tx) error {
-		// Relevant executions are chat messages and answers to questions that
-		// were originally asked by a management conversation. Script and
-		// ordinary events never select a chat provider.
-		evFilter := `
-			WHERE kind='event'
-			  AND coalesce(data->>'chat_agent','')<>''
-			  AND coalesce(data->>'script_id','')=''
-			  AND ((data->>'source'='chat' AND data->>'type'='user.message')
-			    OR data->>'type'='question.answered')`
-		evArgs := []any{}
+		filter := chatEventFilter
+		args := []any{}
 		if thread != "" {
-			evFilter += ` AND data->>'thread_id'=?`
-			evArgs = append(evArgs, thread)
+			filter += ` AND e.data->>'thread_id'=?`
+			args = append(args, thread)
 		}
 		rows, err := tx.Query(`
 			SELECT coalesce(data->>'thread_id',''),
@@ -141,7 +144,7 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 			       coalesce(json_extract(data,'$.payload.text'),''),
 			       CASE WHEN json_type(data,'$.images')='array' THEN json_array_length(data,'$.images') ELSE 0 END,
 			       seq
-			FROM records`+evFilter+` ORDER BY seq`, evArgs...)
+			FROM records e WHERE e.kind='event'`+filter+` ORDER BY e.seq`, args...)
 		if err != nil {
 			return err
 		}
@@ -215,23 +218,13 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 		}
 
 		// Only the selected scalar fields are read, never run stdout/stderr.
-		runFilter := `
-			AND coalesce(e.data->>'chat_agent','')<>''
-			AND coalesce(e.data->>'script_id','')=''
-			AND ((e.data->>'source'='chat' AND e.data->>'type'='user.message')
-			  OR e.data->>'type'='question.answered')`
-		runArgs := []any{}
-		if thread != "" {
-			runFilter += ` AND e.data->>'thread_id'=?`
-			runArgs = append(runArgs, thread)
-		}
 		rrows, err := tx.Query(`
 			SELECT coalesce(r.data->>'run_id',''), coalesce(e.data->>'thread_id',''),
 			       coalesce(r.data->>'agent',''), coalesce(r.data->>'model',''),
 			       coalesce(r.data->>'effort',''), coalesce(r.data->>'session_id',''), r.seq
 			FROM records r
 			JOIN records e ON e.kind='event' AND e.id=r.data->>'event_id'
-			WHERE r.kind='run'`+runFilter+` ORDER BY r.seq`, runArgs...)
+			WHERE r.kind='run'`+filter+` ORDER BY r.seq`, args...)
 		if err != nil {
 			return err
 		}

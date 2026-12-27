@@ -118,6 +118,10 @@ func parse(f *flag.FlagSet, args []string) error {
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return errUsage
 	}
+	return checkFlagValues(f)
+}
+
+func checkFlagValues(f *flag.FlagSet) error {
 	var err error
 	f.Visit(func(v *flag.Flag) {
 		if strings.TrimSpace(v.Value.String()) == "" {

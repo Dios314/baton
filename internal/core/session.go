@@ -101,26 +101,38 @@ func (s *Store) Context(thread, run string) (Turn, error) {
 }
 
 type RunAction struct {
-	TaskID  string `json:"task_id,omitempty"`
-	Action  string `json:"action"`
-	Message string `json:"message,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	Request *Ask   `json:"request,omitempty"`
-	Thread  string `json:"thread_id,omitempty"`
+	TaskID  string    `json:"task_id,omitempty"`
+	Action  string    `json:"action"`
+	Message string    `json:"message,omitempty"`
+	Summary string    `json:"summary,omitempty"`
+	Request *Ask      `json:"request,omitempty"`
+	Thread  string    `json:"thread_id,omitempty"`
+	Wait    *TaskWait `json:"wait,omitempty"`
 }
 
 func (a RunAction) output(in Turn) (Output, error) {
 	if a.Thread != "" && a.Thread != in.Event.Thread {
 		return Output{}, ErrConflict
 	}
-	if a.Action == "task.complete" || a.Action == "task.release" {
+	if (a.Action == "task.wait") != (a.Wait != nil) {
+		return Output{}, ErrInvalid
+	}
+	if a.Action == "task.complete" || a.Action == "task.release" || a.Action == "task.wait" {
 		if in.Task == nil || a.TaskID != in.Task.ID || in.Task.Status != "running" {
 			return Output{}, ErrConflict
 		}
-		if a.Message != "" || a.Request != nil || len(a.Summary) > 8192 || a.Action == "task.release" && a.Summary != "" {
+		if a.Message != "" || a.Request != nil || len(a.Summary) > 8192 || a.Action != "task.complete" && a.Summary != "" {
 			return Output{}, ErrInvalid
 		}
-		return Output{Outcome: "silent", taskAction: a.Action, taskResult: a.Summary}, nil
+		if a.Wait != nil {
+			if a.Wait.RunID != in.Task.RunID || a.Wait.RunID != in.RunID {
+				return Output{}, ErrConflict
+			}
+			if err := a.Wait.validate(); err != nil {
+				return Output{}, err
+			}
+		}
+		return Output{Outcome: "silent", taskAction: a.Action, taskResult: a.Summary, wait: a.Wait}, nil
 	}
 	if a.TaskID != "" || in.Task != nil && a.Action != "ask" {
 		return Output{}, ErrInvalid

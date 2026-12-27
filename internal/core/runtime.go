@@ -75,6 +75,7 @@ type Turn struct {
 }
 type Output struct {
 	taskAction, taskResult string
+	wait                   *TaskWait
 	ShellResult
 	Session       string
 	Model         string
@@ -259,6 +260,9 @@ func Open(dir string) (*Store, error) {
 		if _, e = time.LoadLocation(c.Timezone); e != nil {
 			return e
 		}
+		if e = restoreWakeups(tx); e != nil {
+			return e
+		}
 		if e = interrupt(tx, &c, s.clock()); e != nil {
 			return e
 		}
@@ -344,6 +348,9 @@ func (s *Store) Control(action string) error {
 			c.Status = "paused"
 		} else {
 			c.Status = "active"
+			if err = dueWakeups(tx, s.clock(), true); err != nil {
+				return err
+			}
 		}
 		return save(tx, c)
 	})
@@ -380,6 +387,9 @@ func (s *Store) guard(tx *sql.Tx, run Run) (Control, error) {
 
 // Advance both schedules in one transaction. This never acquires a model lease.
 func advanceClock(tx *sql.Tx, c Control, now time.Time) error {
+	if err := dueWakeups(tx, now, false); err != nil {
+		return err
+	}
 	if err := fire(tx, c, now); err != nil {
 		return err
 	}

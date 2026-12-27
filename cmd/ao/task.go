@@ -20,13 +20,16 @@ const taskHelp string = `
   task update [PROJECT] ID [--version N] [--title TEXT] [--description TEXT]
       [--acceptance TEXT] [--priority 0-100] [--depends A,B | --clear-depends]
   task claim [ID] [--run ID]                     领取本轮任务，指定 ID 时必须匹配
+  task wait [PROJECT] ID --instruction TEXT [--run ID]
+      (--run-script NAME | 下方任一唤醒条件) [--expires-in 20m | --expires-at RFC3339]
+      [--on-timeout wake|block]  仅已领取任务的活动运行可用。成功后立即退出本轮。
   task complete [PROJECT] ID [--result TEXT] [--run ID | --version N]
   task release [PROJECT] ID [--run ID]           释放本次运行领取的任务
   task reopen [PROJECT] ID [--version N]         重新打开任务
   task block [PROJECT] ID [--version N]          阻塞任务
   task cancel [PROJECT] ID [--version N]         取消任务
       项目默认取 BATON_PROJECT_ID，所有 task 命令均可在末尾用 --project ID 指定项目。
-      claim、release 和运行中任务的 complete 默认使用同项目 BATON_RUN_ID。
+      claim、wait、release 和运行中任务的 complete 默认使用同项目 BATON_RUN_ID。
       手工完成可指定 --version。手工操作和更新省略版本时先读取当前版本（从 1 起）。
 `
 
@@ -50,11 +53,40 @@ func (c *client) taskCommand(args []string) error {
 		return c.send("GET", path, nil)
 	case "add", "update":
 		return c.taskEdit(verb, args)
+	case "wait":
+		return c.taskWait(args)
 	case "claim", "complete", "release", "reopen", "block", "cancel":
 		return c.taskAction(verb, args)
 	default:
 		return errUsage
 	}
+}
+
+func (c *client) taskWait(args []string) error {
+	f := flags()
+	var in core.TaskWait
+	f.StringVar(&in.RunID, "run", "", "")
+	f.StringVar(&in.RunScript, "run-script", "", "")
+	opts := wakeupFlags(f)
+	project, id, err := taskTarget(f, "wait", args)
+	if err != nil {
+		return err
+	}
+	if err := checkFlagValues(f); err != nil {
+		return err
+	}
+	if !specified(f, "run") {
+		in.RunID = taskSessionRun(project)
+	}
+	if !validToken(in.RunID) {
+		return fmt.Errorf("需要同项目的 BATON_RUN_ID 或 --run ID，%w", errUsage)
+	}
+	if err := opts.validate("task", id, in.RunScript); err != nil {
+		return err
+	}
+	in.Trigger, in.Instruction = opts.Trigger, opts.Instruction
+	in.ExpiresAt, in.ExpiresIn, in.OnTimeout = opts.ExpiresAt, opts.ExpiresIn, opts.OnTimeout
+	return c.send("POST", "/projects/"+project+"/tasks/"+id+"/wait", in)
 }
 
 // Positional arguments precede the flags. A lone argument to claim is always

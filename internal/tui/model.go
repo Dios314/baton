@@ -20,35 +20,36 @@ import (
 )
 
 type model struct {
-	live                 discoveryView
-	history              historyView
-	currentChat          map[string]string
-	projectHome          bool
-	startTyping          bool
-	images               imageDraft
-	thumbs               thumbnails
-	api                  client
-	loc                  location
-	data                 snapshot
-	width, height        int
-	generation           uint64
-	loading, ready, busy bool
-	problem, notice      string
-	input                textinput.Model
-	composing            bool
-	grid                 table.Model
-	keys                 []string
-	scroll               viewport.Model
-	form                 *huh.Form
-	finish               func() tea.Cmd
-	title                string
-	detail               func(int) string
-	file                 *document
-	retry                *action
-	selections           map[string]core.Execution
-	chatBack             location
-	rawChat              bool
-	chatCache            map[chatRenderKey]string
+	live                  discoveryView
+	history               historyView
+	currentChat           map[string]string
+	projectHome           bool
+	startTyping           bool
+	images                imageDraft
+	thumbs                thumbnails
+	api                   client
+	loc                   location
+	data                  snapshot
+	width, height         int
+	generation            uint64
+	loading, ready, busy  bool
+	problem, notice       string
+	input                 textinput.Model
+	composing             bool
+	grid                  table.Model
+	keys                  []string
+	scroll                viewport.Model
+	form                  *huh.Form
+	finish                func() tea.Cmd
+	title                 string
+	detail                func(int) string
+	file                  *document
+	retry                 *action
+	selections            map[string]core.Execution
+	wakeThread, wakeFocus string
+	chatBack              location
+	rawChat               bool
+	chatCache             map[chatRenderKey]string
 }
 
 type poll struct{}
@@ -103,6 +104,9 @@ func (m *model) refresh() tea.Cmd {
 	}
 }
 func (m *model) navigate(where location) tea.Cmd {
+	if where.page != timers || where.project != m.loc.project {
+		m.wakeThread, m.wakeFocus = "", ""
+	}
 	m.ready = false
 	m.keys = nil
 	m.title, m.detail = "", nil
@@ -212,6 +216,12 @@ func (m *model) send(op action) tea.Cmd {
 		return nil
 	}
 	switch op.body.(type) {
+	case core.WakeupSpec, wakeupUpdate, wakeupRevision:
+		if !m.data.hasWakeups {
+			m.retry = nil
+			m.notice = "当前后端未启用唤醒"
+			return nil
+		}
 	case core.TaskSpec, core.TaskPatch, core.TaskAction:
 		if !m.data.hasTasks {
 			m.retry = nil
@@ -325,6 +335,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		first := !m.ready
 		m.data, m.ready, m.problem = v.data, true, ""
+		if !m.data.hasWakeups {
+			m.wakeThread, m.wakeFocus = "", ""
+		}
+		if m.loc.page == timers && m.wakeThread != "" {
+			m.data.wakeups = slices.DeleteFunc(m.data.wakeups, func(r core.Wakeup) bool { return r.Thread != m.wakeThread })
+			m.data.timers = slices.DeleteFunc(m.data.timers, func(t core.Timer) bool { return t.Thread != m.wakeThread })
+		}
 		if first && m.loc.page == chatView {
 			if _, ok := m.selections[m.agentKey()]; !ok {
 				for _, e := range v.data.thread.Events {
@@ -360,10 +377,41 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.retry = &v.op
 			return m, m.refresh()
 		}
+		if v.op.next.page == timers && m.data.hasWakeups {
+			switch body := v.op.body.(type) {
+			case core.WakeupSpec:
+				m.wakeFocus = wakeupRowKey(body.Key)
+				if m.wakeThread != body.Thread {
+					m.wakeThread = ""
+				}
+			case map[string]any:
+				m.wakeFocus, _ = body["key"].(string)
+			default:
+				if i := m.grid.Cursor(); i >= 0 && i < len(m.keys) {
+					m.wakeFocus = m.keys[i]
+				}
+			}
+		}
 		m.notice = v.op.note
 		m.input.Reset()
 		m.input.Placeholder = "输入消息，Enter 发送"
 		return m, tea.Batch(m.navigate(v.op.next), tea.Tick(350*time.Millisecond, func(time.Time) tea.Msg { return settled{v.op.next} }))
+	case wakeupOpened:
+		m.busy = false
+		if v.err != nil {
+			m.notice = one(v.err.Error())
+			return m, m.refresh()
+		}
+		if v.history {
+			m.show("唤醒历史 · "+one(v.key), func(w int) string { return wakeupHistory(v.receipts, w) })
+		} else {
+			// Use the revision just displayed even before the next poll finishes.
+			if i := slices.Index(m.keys, wakeupRowKey(v.key)); i >= 0 && i < len(m.data.wakeups) {
+				m.data.wakeups[i] = v.explanation.Rule
+			}
+			m.show("唤醒详情 · "+one(v.key), func(w int) string { return wakeupDetail(v.explanation, w) })
+		}
+		return m, nil
 	case taskOpened:
 		m.busy = false
 		if v.err != nil {
@@ -435,7 +483,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			done := m.finish
 			m.live.back, m.live.reload = nil, nil
 			m.form, m.finish = nil, nil
-			if m.loc.page.isTasks() {
+			if m.loc.page.isTasks() || m.loc.page == timers {
 				m.layout(false)
 			}
 			return m, done()
@@ -498,6 +546,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.loc.page == runs && m.data.hasTasks && k == "7" {
 			return m, m.goTo(tasks)
 		}
+		if m.title == taskDetailTitle && k == "3" && m.data.hasWakeups {
+			return m, m.openTaskWakeup()
+		}
 		if m.title == taskDetailTitle && k == "2" {
 			return m, m.goTo(questions)
 		}
@@ -506,7 +557,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "esc" || k == "enter" || k == "?" {
 			m.title, m.detail, m.file = "", nil, nil
-			m.layout(!m.loc.page.isTasks())
+			m.layout(!m.loc.page.isTasks() && m.loc.page != timers)
 			return m, m.refresh()
 		}
 		m.scroll, _ = m.scroll.Update(key)
@@ -522,10 +573,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "?":
 		m.show("键盘操作", func(w int) string {
-			if m.data.hasTasks {
-				return m.taskHelp(w) + "\n\n" + helpText
+			help := helpText
+			if m.data.hasWakeups {
+				help = wakeupHelp + "\n\n" + help
 			}
-			return helpText
+			if m.data.hasTasks {
+				help = m.taskHelp(w) + "\n\n" + help
+			}
+			return help
 		})
 		return m, nil
 	case "r":
@@ -555,6 +610,33 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.loc.page == sessionList {
 		return m, m.historyKeys(k, key)
+	}
+	if m.data.hasWakeups {
+		switch m.loc.page {
+		case chatView:
+			if k == "w" {
+				m.wakeThread = m.loc.thread
+				return m, m.goTo(timers)
+			}
+		case timers:
+			switch k {
+			case "w":
+				return m, m.newWakeup()
+			case "esc":
+				if m.wakeThread != "" {
+					return m, m.navigate(location{m.loc.project, m.wakeThread, chatView})
+				}
+			case "f":
+				m.wakeThread = ""
+				return m, m.goTo(timers)
+			case "e", "!", "v":
+				return m, m.wakeupKey(k)
+			}
+		case tasks, readyTasks:
+			if k == "3" {
+				return m, m.openTaskWakeup()
+			}
+		}
 	}
 	if m.loc.page.isTasks() {
 		switch k {
@@ -759,6 +841,12 @@ func (m *model) choose(key string) tea.Cmd {
 	if i < 0 || i >= len(m.keys) {
 		return nil
 	}
+	if m.loc.page == timers {
+		if i < len(m.data.wakeups) {
+			return m.wakeupKey(key)
+		}
+		i -= len(m.data.wakeups)
+	}
 	if key == "x" {
 		switch m.loc.page {
 		case questions:
@@ -835,6 +923,8 @@ func timerDetail(t core.Timer, width int) string {
 	return strings.Join([]string{
 		clean(t.Instruction),
 		"",
+		fieldBlock("定时 ID", t.ID, width),
+		fieldBlock("线程", t.Thread, width),
 		fieldBlock("状态", state(t.State), width),
 		fieldBlock("时间", t.Due.Local().Format(time.DateTime), width),
 	}, "\n")

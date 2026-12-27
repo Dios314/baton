@@ -62,7 +62,7 @@ func (s *Service) Handler(_ string) http.Handler {
 	host, agentHost := s.agent.(core.AgentHost)
 	discover, canDiscover := s.agent.(discoveryHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "tasks": agentHost && s.longWork, "bash": bash, "chat": agentHost, "workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
+		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "tasks": agentHost && s.longWork, "wakeups": agentHost, "bash": bash, "chat": agentHost, "workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	if canDiscover {
@@ -120,8 +120,10 @@ func (s *Service) Handler(_ string) http.Handler {
 		})
 	}
 	if agentHost {
+		wakeupRoutes(route, bash)
 		if s.longWork {
 			taskRoutes(route)
+			route("POST", "tasks/{task}/wait", taskWaitHandler(bash))
 		}
 		s.workspaceRoutes(api)
 		s.imageRoutes(api)

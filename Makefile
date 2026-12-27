@@ -28,6 +28,7 @@ cli-tui: tui
 cli-e2e: server client
 	python3 tests/cli_e2e.py
 	python3 tests/tasks_e2e.py
+	python3 tests/wakeup_e2e.py
 	python3 tests/session_e2e.py
 	python3 tests/chat_e2e.py
 	python3 tests/workspace_e2e.py

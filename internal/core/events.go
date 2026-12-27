@@ -62,7 +62,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	if e.Type == "script.run" && e.ScriptID == "" {
 		return Entry{}, invalid("missing script_id")
 	}
-	if e.ScriptID != "" && e.Type != "timer.due" {
+	if e.ScriptID != "" && e.Type != "timer.due" && e.Type != "wakeup.fired" {
 		if _, err := activeScript(tx, e.ScriptID); err != nil {
 			return Entry{}, err
 		}
@@ -102,7 +102,9 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 }
 
 func (s *Store) Enqueue(e Event) (entry Entry, err error) {
-	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || e.Source == "question-service" || e.Source == "scheduler" || e.Type == "work.continue" || e.Type == "task.pick" || e.Source == "runtime" || e.Source == "chat" || e.ChatAgent != "" || e.Execution != (Execution{}) || len(e.Images) > 0 {
+	if strings.HasPrefix(e.Type, "question.") || strings.HasPrefix(e.Type, "timer.") || strings.HasPrefix(e.Type, "wakeup.") ||
+		e.Source == "question-service" || e.Source == "scheduler" || e.Source == "runtime" || e.Source == "chat" ||
+		e.Type == "work.continue" || e.Type == "task.pick" || e.ChatAgent != "" || e.Execution != (Execution{}) || len(e.Images) > 0 {
 		return entry, invalid("reserved event")
 	}
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -270,20 +272,23 @@ func (s *Store) ChatWithDefault(in ChatInput, choices []AgentInfo, fallback stri
 	return
 }
 
-// chatChoice returns the per-run provider chosen by a chat message or by the
-// answer to a question originally asked in chat. Scripts, work.continue and
-// ordinary events never apply this override.
+// chatChoice carries the management selection across answers and scheduled
+// follow-ups. Keep these source/type pairs in sync with chatEventFilter.
 func chatChoice(e Entry) string {
-	if e.ScriptID != "" {
+	if e.ScriptID != "" || e.TaskID != "" || e.WorkID != "" || e.ChatAgent == "" {
 		return ""
 	}
 	switch e.Type {
 	case "user.message":
-		if e.Source == "chat" && e.ChatAgent != "" {
+		if e.Source == "chat" {
 			return e.ChatAgent
 		}
 	case "question.answered":
-		if e.Source == "question-service" && e.ChatAgent != "" {
+		if e.Source == "question-service" {
+			return e.ChatAgent
+		}
+	case "wakeup.fired":
+		if e.Source == "scheduler" {
 			return e.ChatAgent
 		}
 	}
@@ -305,6 +310,22 @@ func (s *Store) Retry(id string) error {
 		}
 		if e.TaskID != "" || e.State != "failed" {
 			return ErrConflict
+		}
+		if e.Type == "wakeup.fired" {
+			// A failed event outlives its rule revision. Do not let a manual
+			// retry resurrect a replaced, consumed or withdrawn delivery.
+			r, err := get[WakeupReceipt](tx, "wakeup_receipt", strings.TrimPrefix(e.Key, "wakeup/"))
+			if err != nil {
+				return err
+			}
+			w, err := get[Wakeup](tx, "wakeup", r.Key)
+			if err != nil {
+				return err
+			}
+			if e.Source != "scheduler" || r.EventID != e.ID || r.ID != w.ReceiptID ||
+				r.Revision != w.Revision || w.State != "fired" || r.State == "withdrawn" || r.State == "consumed" {
+				return ErrConflict
+			}
 		}
 		if err = checkOperations(tx, e.ID); err != nil {
 			return err

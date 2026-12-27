@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -89,6 +90,10 @@ func (m *model) newThread() tea.Cmd {
 	})
 }
 func (m *model) newTimer() tea.Cmd {
+	thread := m.loc.thread
+	if m.wakeThread != "" {
+		thread = m.wakeThread
+	}
 	delay := "10m"
 	var text string
 	g := huh.NewGroup(field("多久后提醒", &delay).Description("例  30s、15m、2h").Validate(func(s string) error {
@@ -97,10 +102,10 @@ func (m *model) newTimer() tea.Cmd {
 			return errors.New("请填写正数时长，至少 1s")
 		}
 		return nil
-	}), field("跟进内容", &text)).Title("安排跟进 · #" + m.loc.thread)
+	}), field("跟进内容", &text)).Title("安排跟进 · #" + one(thread))
 	return m.dialog([]*huh.Group{g}, func() tea.Cmd {
 		d, _ := time.ParseDuration(delay)
-		body := map[string]any{"key": core.ID("t"), "thread_id": m.loc.thread, "instruction": text, "due_at": time.Now().Add(d)}
+		body := map[string]any{"key": core.ID("t"), "thread_id": thread, "instruction": text, "due_at": time.Now().Add(d)}
 		return m.post("timers", body, m.loc, "已安排跟进")
 	})
 }
@@ -307,5 +312,97 @@ func (m *model) selectAgent() tea.Cmd {
 	sel := huh.NewSelect[string]().Title("选择当前项目的 CLI").Description("下一次运行使用新会话，项目材料和待答问题保留。").Options(options...).Value(&name)
 	return m.dialog([]*huh.Group{huh.NewGroup(sel)}, func() tea.Cmd {
 		return m.send(action{"PUT", m.loc.path("agent"), map[string]string{"agent": name}, m.loc, "已切换到 " + name})
+	})
+}
+
+func wakeupTaskIDs(text string) ([]string, error) {
+	ids, err := parseTaskDeps(text, "")
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("请至少填写一个任务 ID")
+	}
+	return ids, nil
+}
+
+func parseWakeupExpiry(text string) (int64, *time.Time, error) {
+	text = strings.TrimSpace(text)
+	if d, err := time.ParseDuration(text); err == nil && d >= time.Second && d%time.Second == 0 {
+		return int64(d / time.Second), nil, nil
+	}
+	if at, err := time.Parse(time.RFC3339, text); err == nil && at.After(time.Now()) {
+		return 0, &at, nil
+	}
+	return 0, nil, errors.New("请填正整数秒时长或未来 RFC3339 时间")
+}
+
+func wakeupExpiryField(value *string) *huh.Input {
+	return field("截止时间（如 24h 或 RFC3339）", value).Validate(func(s string) error {
+		_, _, err := parseWakeupExpiry(s)
+		return err
+	})
+}
+
+func (m *model) newWakeup() tea.Cmd {
+	var key, taskIDs, instruction string
+	thread := m.wakeThread
+	if thread == "" {
+		thread = m.chatLoc().thread
+	}
+	expiry := "24h"
+	var blocked bool
+	timeout := "wake"
+	group := huh.NewGroup(
+		field("规则 key", &key).Validate(validID),
+		field("已有 Chat 线程 ID", &thread).Validate(validID),
+		field("任务 ID（逗号或空格分隔）", &taskIDs).Validate(func(s string) error {
+			_, err := wakeupTaskIDs(s)
+			return err
+		}),
+		field("全部完成后的指令", &instruction),
+		wakeupExpiryField(&expiry),
+		huh.NewConfirm().Title("阻塞或取消时提前唤醒？").Affirmative("是").Negative("否").Value(&blocked),
+		huh.NewSelect[string]().Title("超时处理").Options(huh.NewOption("唤醒并汇报", "wake"), huh.NewOption("结束", "end")).Value(&timeout),
+	).Title("新建任务完成跟进")
+	return m.dialog([]*huh.Group{group}, func() tea.Cmd {
+		ids, err := wakeupTaskIDs(taskIDs)
+		if err != nil {
+			m.notice = err.Error()
+			return nil
+		}
+		seconds, at, err := parseWakeupExpiry(expiry)
+		if err != nil {
+			m.notice = err.Error()
+			return nil
+		}
+		spec := core.WakeupSpec{
+			Key: key, Thread: thread, Target: core.WakeupTarget{Kind: "chat"},
+			Trigger: core.WakeupTrigger{Kind: "until", Match: "current", Condition: &core.WakeupCondition{Type: "tasks", IDs: ids, All: "done", WakeOnBlocked: blocked}},
+			Mode:    "once", Instruction: strings.TrimSpace(instruction), ExpiresIn: seconds, ExpiresAt: at, OnTimeout: timeout,
+		}
+		return m.confirm("创建跟进？可能立即唤醒\n"+one(key)+" → #"+one(thread), func() tea.Cmd {
+			return m.post("wakeups", spec, m.loc, "已登记任务跟进")
+		})
+	})
+}
+
+func (m *model) editWakeup(r core.Wakeup) tea.Cmd {
+	var expiry string
+	g := huh.NewGroup(wakeupExpiryField(&expiry)).Title("调整截止时间 · " + one(r.Key))
+	if d := wakeupDeadline(r); d != nil {
+		g.Description("当前 " + d.Local().Format(time.RFC3339))
+	}
+	return m.dialog([]*huh.Group{g}, func() tea.Cmd {
+		seconds, at, err := parseWakeupExpiry(expiry)
+		if err != nil {
+			m.notice = err.Error()
+			return nil
+		}
+		body := wakeupUpdate{r.WakeupSpec, wakeupRevision{r.Revision}}
+		body.ExpiresIn, body.ExpiresAt = seconds, at
+		return m.confirm(fmt.Sprintf("调整为 %s？\n%s · v%d", one(expiry), one(r.Key), r.Revision), func() tea.Cmd {
+			return m.send(action{"PUT", m.loc.path("wakeups/" + url.PathEscape(r.Key)), body, m.loc, "已调整截止时间"})
+		})
 	})
 }

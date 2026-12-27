@@ -45,6 +45,32 @@ func taskDependencies(t core.Task) string {
 	return strings.Join(t.DependsOn, ", ")
 }
 
+func waitsForWakeup(t core.Task) bool {
+	return t.Status == "waiting" && (t.WaitKind == "wakeup" || t.WakeupID != "")
+}
+
+func taskState(t core.Task) string {
+	if waitsForWakeup(t) {
+		return "等条件"
+	}
+	if t.Status == "waiting" && t.WaitKind == "question" {
+		return "等答复"
+	}
+	return state(t.Status)
+}
+
+func (m *model) selectedTaskWaitsForWakeup() bool {
+	i := m.grid.Cursor()
+	return i >= 0 && i < len(m.data.tasks) && waitsForWakeup(m.data.tasks[i])
+}
+
+func (m *model) openTaskWakeup() tea.Cmd {
+	if m.selectedTaskWaitsForWakeup() {
+		m.wakeFocus = wakeupRowKey(m.data.tasks[m.grid.Cursor()].WakeupID)
+	}
+	return m.goTo(timers)
+}
+
 func taskDetail(t core.Task, width int) string {
 	var lines []string
 	add := func(label, value string) {
@@ -55,7 +81,7 @@ func taskDetail(t core.Task, width int) string {
 	}
 	add("目标", t.Title)
 	add("任务 ID", t.ID)
-	add("状态", state(t.Status))
+	add("状态", taskState(t))
 	add("版本", strconv.Itoa(t.Version))
 	add("优先级", strconv.Itoa(t.Priority))
 	add("依赖", taskDependencies(t))
@@ -65,8 +91,14 @@ func taskDetail(t core.Task, width int) string {
 	if t.ReadyMS > 0 {
 		add("下次重试", time.UnixMilli(t.ReadyMS).Local().Format(time.DateTime))
 	}
-	if t.QuestionID != "" || t.Status == "waiting" {
+	if waitsForWakeup(t) {
+		add("唤醒规则", strings.TrimSpace(t.WakeupID+"  按 3 查看唤醒页"))
+	} else if t.QuestionID != "" || t.Status == "waiting" {
+		add("等待", "等人答复")
 		add("问题", strings.TrimSpace(t.QuestionID+"  按 2 查看问题页"))
+	}
+	if t.ResumeReceiptID != "" {
+		add("恢复回执", t.ResumeReceiptID)
 	}
 	add("描述", t.Description)
 	add("验收", t.Acceptance)
@@ -122,7 +154,7 @@ func taskShortcuts(status string) string {
 	case "running":
 		return "执行中不可抢占"
 	case "waiting":
-		return "按 2 查看问题页"
+		return "等人答复  按 2 查看问题页"
 	}
 	var parts []string
 	for _, a := range taskActions(status) {
@@ -136,7 +168,9 @@ func (m *model) taskHelp(width int) string {
 	statuses := []string{"todo", "blocked", "done", "cancelled", "running", "waiting"}
 	if m.loc.page.isTasks() {
 		statuses = nil
-		if i := m.grid.Cursor(); i >= 0 && i < len(m.data.tasks) {
+		if m.selectedTaskWaitsForWakeup() {
+			lines = append(lines, fieldBlock("等条件", "按 3 查看唤醒页", width))
+		} else if i := m.grid.Cursor(); i >= 0 && i < len(m.data.tasks) {
 			statuses = []string{m.data.tasks[i].Status}
 		}
 	}
@@ -158,6 +192,9 @@ func (m *model) taskHint() string {
 	i := m.grid.Cursor()
 	if i < 0 || i >= len(m.data.tasks) {
 		return "n 新建  f 筛选"
+	}
+	if m.selectedTaskWaitsForWakeup() {
+		return "等条件  3 唤醒页  Enter 详情  n 新建"
 	}
 	status := m.data.tasks[i].Status
 	shortcuts := taskShortcuts(status)
@@ -194,6 +231,9 @@ func (m *model) taskKey(key string) tea.Cmd {
 	}
 	if t.Status == "waiting" {
 		m.notice = "任务等待答复，按 2 查看问题页"
+		if waitsForWakeup(t) {
+			m.notice = "任务等条件，按 3 查看唤醒页"
+		}
 		return nil
 	}
 	if t.Status == "running" || t.RunID != "" {
