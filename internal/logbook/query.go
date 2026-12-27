@@ -156,6 +156,9 @@ func Read(ctx context.Context, db *sql.DB, q Query) (Page, error) {
 	if err := q.validate(); err != nil {
 		return Page{}, err
 	}
+	if err := Prune(ctx, db); err != nil {
+		return Page{}, err
+	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Page{}, err
@@ -164,13 +167,12 @@ func Read(ctx context.Context, db *sql.DB, q Query) (Page, error) {
 	p := Page{Items: []Entry{}}
 	// Separate min/max lookups let SQLite seek to each end of the primary key.
 	const bounds = `SELECT coalesce((SELECT min(seq) FROM baton_logs),0),
-		coalesce((SELECT max(seq) FROM baton_logs),0)`
-	if err = tx.QueryRowContext(ctx, bounds).Scan(&p.Oldest, &p.Latest); err != nil {
+		coalesce((SELECT max(seq) FROM baton_logs),0),
+		coalesce((SELECT seq FROM sqlite_sequence WHERE name='baton_logs'),0),
+		(SELECT last_deleted FROM baton_log_usage)`
+	var high, lastDeleted int64
+	if err = tx.QueryRowContext(ctx, bounds).Scan(&p.Oldest, &p.Latest, &high, &lastDeleted); err != nil {
 		return Page{}, err
-	}
-	if q.After != nil {
-		p.Gap = *q.After < p.Oldest-1
-		p.Next = max(*q.After, p.Latest)
 	}
 	stmt, args := q.selectPage()
 	rows, err := tx.QueryContext(ctx, stmt, args...)
@@ -203,6 +205,25 @@ func Read(ctx context.Context, db *sql.DB, q Query) (Page, error) {
 	}
 	if len(p.Items) > 0 {
 		p.Next = p.Items[len(p.Items)-1].Seq
+	} else if q.After != nil {
+		p.Next = max(*q.After, high)
+	} else if q.Before == 0 {
+		p.Next = high
+	}
+	// Only report holes crossed by this page. A filter can skip retained
+	// rows, and a deleted tail can extend beyond the last surviving seq.
+	if q.After != nil && p.Next-*q.After > int64(len(p.Items)) {
+		p.Gap = *q.After < p.Oldest-1 || p.Next > p.Latest
+		// The common case has no deletions past the cursor. In particular,
+		// a sparse filter must not scan the entire retained log on a miss.
+		if !p.Gap && *q.After < lastDeleted {
+			const span = "SELECT count(*) FROM baton_logs WHERE seq>? AND seq<=?"
+			var kept int64
+			if err = tx.QueryRowContext(ctx, span, *q.After, p.Next).Scan(&kept); err != nil {
+				return Page{}, err
+			}
+			p.Gap = kept != p.Next-*q.After
+		}
 	}
 	return p, nil
 }

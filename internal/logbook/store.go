@@ -25,19 +25,23 @@ CREATE TABLE IF NOT EXISTS baton_logs (
  data TEXT NOT NULL CHECK (json_valid(data))
 );
 CREATE INDEX IF NOT EXISTS baton_logs_at ON baton_logs(data->>'at');
-CREATE TRIGGER IF NOT EXISTS baton_logs_trim AFTER INSERT ON baton_logs
-WHEN NEW.seq > 100000 BEGIN
- DELETE FROM baton_logs WHERE seq <= NEW.seq - 100000;
-END;`
+DROP TRIGGER IF EXISTS baton_logs_trim;`
 
 // Init shares the project's database without changing its schema version.
 func Init(db *sql.DB) error {
+	return initWithLimit(db, maxLogBytes)
+}
+
+func initWithLimit(db *sql.DB, limit int64) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(schema); err != nil {
+	if _, err = tx.Exec(schema + retentionSchema); err != nil {
+		return err
+	}
+	if err = retain(tx, time.Now(), limit); err != nil {
 		return err
 	}
 	for _, f := range (&Query{}).filters() {
@@ -236,8 +240,10 @@ func Append(tx *sql.Tx, e Entry) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec("INSERT INTO baton_logs(data) VALUES(?)", string(data))
-	return err
+	if _, err = tx.Exec("INSERT INTO baton_logs(data) VALUES(?)", string(data)); err != nil {
+		return err
+	}
+	return retain(tx, time.Now(), maxLogBytes)
 }
 
 // Write commits one standalone entry to the system database.

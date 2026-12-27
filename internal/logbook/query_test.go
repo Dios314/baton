@@ -114,7 +114,7 @@ func TestLogPagination(t *testing.T) {
 
 func TestAllLogFilters(t *testing.T) {
 	db := testDB(t)
-	at := time.Date(2026, 7, 17, 1, 2, 3, 100, time.UTC)
+	at := time.Now().UTC().Truncate(time.Second).Add(100 * time.Nanosecond)
 	e := Entry{Level: "warn", Kind: "http", Action: "request", State: "failed", Reason: "rate_limit", EventType: "task.pick", ProjectID: "p", ObjectID: "o", ThreadID: "th", EventID: "e", RunID: "r",
 		TaskID: "t", WakeupID: "wa", ReceiptID: "rc", QuestionID: "q", ScriptID: "s", TimerID: "ti", WorkID: "w", RequestID: "req"}
 	for _, entry := range []Entry{{At: at, Kind: "task", Action: "start"}, e} {
@@ -154,5 +154,57 @@ func TestAllLogFilters(t *testing.T) {
 	q = Query{Kind: "script", Since: at.In(time.FixedZone("offset", 3600))}
 	if p := readPage(t, db, q); len(p.Items) != 2 || p.Items[0].Seq != 4 || p.Next != 5 {
 		t.Fatalf("since %+v", p)
+	}
+}
+
+func TestExpiryFollowCursors(t *testing.T) {
+	db := testDB(t)
+	expired := logJSON(time.Now().Add(-31 * 24 * time.Hour))
+	if _, err := db.Exec("INSERT INTO baton_logs(data) VALUES(?),(?)", expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	if p := readPage(t, db, Query{}); len(p.Items) != 0 || p.Next != 2 || p.Gap || p.Oldest != 0 || p.Latest != 0 {
+		t.Fatalf("empty tail: %+v", p)
+	}
+	checkUsage(t, db, 0)
+	after := int64(0)
+	q := Query{After: &after, Limit: 1}
+	if p := readPage(t, db, q); !p.Gap || p.Next != 2 || p.More {
+		t.Fatalf("all expired: %+v", p)
+	}
+	after = 2
+	if p := readPage(t, db, q); p.Gap || p.Next != after {
+		t.Fatalf("repeated warning: %+v", p)
+	}
+	for _, kind := range []string{"keep", "expired", "other", "keep", "expired"} {
+		e := Entry{Kind: kind}
+		if kind == "expired" {
+			e.At = time.Now().Add(-31 * 24 * time.Hour)
+		}
+		if err := Write(db, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p := readPage(t, db, Query{Kind: "absent"}); p.Next != 7 || p.Gap {
+		t.Fatalf("empty filtered tail: %+v", p)
+	}
+	q.Kind = "keep"
+	for _, tc := range []struct {
+		next      int64
+		gap, more bool
+	}{
+		{3, false, true}, {6, true, false}, {7, true, false}, {7, false, false},
+	} {
+		p := readPage(t, db, q)
+		if p.Next != tc.next || p.Gap != tc.gap || p.More != tc.more {
+			t.Fatalf("after %d: %+v", after, p)
+		}
+		after = p.Next
+	}
+	if err := Write(db, Entry{Kind: "keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := readPage(t, db, q); p.Gap || len(p.Items) != 1 || p.Next != 8 {
+		t.Fatalf("resume: %+v", p)
 	}
 }

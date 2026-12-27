@@ -71,6 +71,7 @@ func NewWithDrain(root string, a core.Agent, conn core.Connector, longWork bool,
 	for _, p := range s.stores {
 		s.start(p)
 	}
+	s.wg.Go(s.pruneLogsLoop)
 	return s, nil
 }
 func (s *Service) start(p *core.Store) {

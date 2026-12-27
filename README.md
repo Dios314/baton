@@ -243,7 +243,7 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 
 ## 运行日志
 
-仪表盘按 `l` 打开日志。用 `baton logs report --task build` 查项目任务，`baton logs --system` 查请求与服务启停。默认返回 JSON，加 `--follow` 逐行输出 JSON。参见[筛选、翻页和留存](docs/CLI.md#查运行日志)。
+仪表盘按 `l` 打开日志。用 `baton logs report --task build` 查项目任务，`baton logs --system` 查请求与服务启停。默认返回 JSON，加 `--follow` 逐行输出 JSON。项目与系统日志各库独立保留最近 30 天，JSON 内容最多 1 GiB，超出任一限制就删除最旧的记录。参见[筛选、翻页和留存](docs/CLI.md#查运行日志)。
 
 ## 数据与恢复
 

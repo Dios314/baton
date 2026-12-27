@@ -15,6 +15,44 @@ import (
 	"alwayson/internal/logbook"
 )
 
+func (s *Service) pruneLogsLoop() {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			s.pruneLogs()
+		}
+	}
+}
+
+func (s *Service) pruneLogs() {
+	// Refresh the snapshot each tick. Close waits for this worker before
+	// closing any database, so no service lock is needed during I/O.
+	s.mu.RLock()
+	db := s.logDB
+	stores := make([]*core.Store, 0, len(s.stores))
+	for _, p := range s.stores {
+		stores = append(stores, p)
+	}
+	s.mu.RUnlock()
+
+	failed := db != nil && logbook.Prune(s.ctx, db) != nil
+	for _, p := range stores {
+		if s.ctx.Err() != nil {
+			return
+		}
+		if p.PruneLogs(s.ctx) != nil {
+			failed = true
+		}
+	}
+	if failed && s.ctx.Err() == nil {
+		log.Print("Baton: log pruning failed")
+	}
+}
+
 // EnableSystemLogs opts a daemon into a timeline independent of all its projects.
 // Logging is best effort, including at startup.
 func (s *Service) EnableSystemLogs() {

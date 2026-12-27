@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -10,10 +11,107 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"alwayson/internal/core"
 	"alwayson/internal/logbook"
 )
+
+func TestLogPruningIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := workspaceAPI(t, t.TempDir())
+		s.gate.SetDraining(true)
+		s.EnableSystemLogs()
+		system := s.systemLogs()
+		if system == nil {
+			t.Fatal("missing system log")
+		}
+
+		// Inspect the stored rows directly so read-time expiry cannot mask a missed tick.
+		check := func(want int, dbs ...*sql.DB) {
+			t.Helper()
+			for _, db := range dbs {
+				var n int
+				if err := db.QueryRow("SELECT count(*) FROM baton_logs WHERE data->>'kind'='idle'").Scan(&n); err != nil || n != want {
+					t.Fatalf("idle logs = %d, want %d: %v", n, want, err)
+				}
+			}
+		}
+		tick := func(dbs ...*sql.DB) {
+			t.Helper()
+			for _, db := range dbs {
+				e := logbook.Entry{Kind: "idle", Action: "test", At: time.Now().Add(-30*24*time.Hour + 30*time.Second)}
+				if err := logbook.Write(db, e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			time.Sleep(59 * time.Second)
+			check(1, dbs...)
+			time.Sleep(time.Second)
+			synctest.Wait()
+			check(0, dbs...)
+		}
+		tick(system) // No project workers exist yet.
+
+		source, err := core.New(t.TempDir(), "imported", "Imported", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer source.Close()
+		data, err := source.Export()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.create(Create{}, data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.create(Create{ID: "new", Title: "New"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		dbs := []*sql.DB{system}
+		for _, id := range []string{"imported", "new"} {
+			db, err := sql.Open("sqlite3", filepath.Join(s.root, id, ".runtime", "state.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			dbs = append(dbs, db)
+		}
+		tick(dbs...)
+	})
+}
+
+func TestLogPruningClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := workspaceAPI(t, t.TempDir())
+		s.EnableSystemLogs()
+		db := s.systemLogs()
+		if db == nil {
+			t.Fatal("missing system log")
+		}
+		db.SetMaxOpenConns(1)
+		conn, err := db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		// Block pruning on the only connection. Close must be able to take
+		// the service lock and cancel the worker before writing the stop log.
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if db.Stats().WaitCount == 0 {
+			t.Fatal("pruner did not request a connection")
+		}
+		go s.Close()
+		synctest.Wait()
+		if s.ctx.Err() == nil || s.systemLogs() != nil {
+			t.Fatal("shutdown did not cancel and join the pruner")
+		}
+		conn.Close()
+		s.Close()
+	})
+}
 
 func logCall(t *testing.T, h http.Handler, method, path, body string, status int) *httptest.ResponseRecorder {
 	t.Helper()
@@ -190,6 +288,10 @@ func TestLogWriteFailureDoesNotChangeResponse(t *testing.T) {
 	old := log.Writer()
 	log.SetOutput(&audit)
 	defer log.SetOutput(old)
+	s.pruneLogs()
+	if !strings.HasSuffix(audit.String(), "Baton: log pruning failed\n") {
+		t.Fatal("expected sanitized pruning warning")
+	}
 	h := s.Handler("")
 	for range 3 {
 		logCall(t, h, "GET", "/api/health", "", 200)

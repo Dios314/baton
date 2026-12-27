@@ -42,7 +42,7 @@ func readPage(t *testing.T, db *sql.DB, q Query) Page {
 func TestEntryRoundTrip(t *testing.T) {
 	db := testDB(t)
 	exit := 0
-	e := Entry{Seq: 99, At: time.Date(2026, 12, 25, 12, 13, 14, 123456789, time.FixedZone("test", 8*3600)),
+	e := Entry{Seq: 99, At: time.Now().Truncate(time.Second).Add(123456789 * time.Nanosecond).In(time.FixedZone("test", 8*3600)),
 		Level: "warn", Kind: "wakeup_receipt", Action: "claim", ProjectID: "project", ObjectID: "object", ThreadID: "main",
 		EventID: "ev-1", RunID: "run-1", TaskID: "task-1", WakeupID: "wait-1", ReceiptID: "wr-1", QuestionID: "q-1",
 		ScriptID: "check", TimerID: "morning", WorkID: "work-1", RequestID: "req-1", EventType: "task.pick",
@@ -122,7 +122,7 @@ func TestRetentionAndRollback(t *testing.T) {
 	if err := Write(db, e); err != nil {
 		t.Fatal(err)
 	}
-	// Exercise the actual trigger at its production limit in one statement.
+	// Reach the former row limit in a single statement.
 	if _, err := db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<99999)
 	INSERT INTO baton_logs (data) SELECT data FROM baton_logs,n WHERE seq=1`); err != nil {
 		t.Fatal(err)
@@ -141,12 +141,14 @@ func TestRetentionAndRollback(t *testing.T) {
 	if p := readPage(t, db, q); p.Oldest != 1 || p.Latest != 100000 || p.Gap || p.Next != 1 {
 		t.Fatalf("rollback %+v", p)
 	}
-	for range 2 {
-		if err = Write(db, e); err != nil {
-			t.Fatal(err)
-		}
+	if err = Write(db, e); err != nil {
+		t.Fatal(err)
 	}
-	if p := readPage(t, db, q); p.Oldest != 3 || p.Latest != 100002 || !p.Gap || !p.More || p.Next != 3 {
+	var count int
+	if err = db.QueryRow("SELECT count(*) FROM baton_logs").Scan(&count); err != nil || count != 100001 {
+		t.Fatalf("retained %d: %v", count, err)
+	}
+	if p := readPage(t, db, q); p.Oldest != 1 || p.Latest != 100001 || p.Gap || !p.More || p.Next != 1 {
 		t.Fatalf("retention %+v", p)
 	}
 	after = 2

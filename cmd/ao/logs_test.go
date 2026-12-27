@@ -66,7 +66,7 @@ func TestLogsUsage(t *testing.T) {
 	}
 	for _, args := range [][]string{{"--help"}, {"logs", "--help"}} {
 		got := invoke("", args...)
-		for _, want := range []string{"logs [PROJECT]", "--system", "--after", "--before", "--follow", "NDJSON", "Ctrl+C"} {
+		for _, want := range []string{"logs [PROJECT]", "--system", "--after", "--before", "--follow", "NDJSON", "Ctrl+C", "30 天", "1 GiB"} {
 			if got.code != 0 || !strings.Contains(got.out, want) {
 				t.Errorf("帮助缺少 %s", want)
 			}
@@ -191,5 +191,16 @@ func TestLogsNoReplayOrErrorEcho(t *testing.T) {
 		if calls != 1 || err == nil || err.Error() != tc.want {
 			t.Fatal(calls, err)
 		}
+	}
+}
+
+func TestLogsFollowExpiredEmptyPage(t *testing.T) {
+	got, calls := exchange(t, "", strings.Fields("logs p --follow --after 8"),
+		`{"items":[],"gap":true,"oldest":0,"latest":0,"next":17}`,
+		`{"items":[{"seq":18}],"gap":false,"oldest":18,"latest":18,"next":18,"more":true}`,
+		`{"items":[{"seq":18}],"next":18}`)
+	if len(calls) != 3 || calls[1].uri != "/cli/api/projects/p/logs?after=17" || calls[2].uri != "/cli/api/projects/p/logs?after=18" ||
+		strings.Count(got.diag, "gap") != 1 || strings.Count(got.out, `"seq":18`) != 1 {
+		t.Fatal(got, calls)
 	}
 }

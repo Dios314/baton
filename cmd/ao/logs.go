@@ -25,6 +25,7 @@ const logsHelp = `  baton logs [PROJECT] [--system] [--follow]     查询本机�
       [--receipt ID] [--timer ID] [--question ID] [--work ID] [--object ID] [--request ID]
       [--after SEQ | --before SEQ] [--limit N]    默认最新 100 条，N 为 1–500
       项目与系统独立编号，均按 seq 升序输出。--after 取序号后一页，--before 取序号前一页。
+      每库独立保留最近 30 天，JSON 内容最多 1 GiB。超出任一限制时清理旧记录。
       游标不含边界，--after 0 从最早保留的记录开始。
       --follow 先输出一页，再按 next 跟随新增记录，每行一条 JSON（NDJSON）。
       日志间断（gap）在标准错误提示，按 Ctrl+C 停止。
@@ -122,7 +123,7 @@ func (c *client) readLogs(ctx context.Context, path string, q url.Values, after 
 			return nil
 		}
 		if page.Gap {
-			if _, err := fmt.Fprintf(c.diag, "警告：日志存在间断（gap），当前最早序号为 %d\n", page.Oldest); err != nil {
+			if _, err := fmt.Fprintln(c.diag, "警告：日志已轮转，游标后存在缺口（gap），将继续读取保留的记录"); err != nil {
 				return errors.New("输出日志间断警告失败")
 			}
 		}

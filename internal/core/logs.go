@@ -9,6 +9,11 @@ import (
 	"alwayson/internal/logbook"
 )
 
+// PruneLogs expires idle project logs independently of the business scheduler.
+func (s *Store) PruneLogs(ctx context.Context) error {
+	return logbook.Prune(ctx, s.db)
+}
+
 // Logs scopes queries to this database. Project IDs are not duplicated on disk.
 func (s *Store) Logs(ctx context.Context, q logbook.Query) (logbook.Page, error) {
 	var project string
