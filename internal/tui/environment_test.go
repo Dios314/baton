@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -374,4 +375,138 @@ func TestEnvironmentMultilineRefusesBulkWithoutLoss(t *testing.T) {
 	if m.env.form != nil || m.env.notice == "" || !strings.Contains(m.env.rows[0].Value, "\n") || m.env.dirty() || len(s.writes) != 0 {
 		t.Fatal("multiline data mutated")
 	}
+}
+
+func TestEnvironmentAssignmentPasteProtectsForm(t *testing.T) {
+	enter, tab := keySpecial(tea.KeyEnter), keySpecial(tea.KeyTab)
+	for _, tc := range []struct {
+		name   string
+		modern bool
+		keys   []tea.KeyPressMsg
+		text   string
+	}{
+		{"edit", true, []tea.KeyPressMsg{enter}, "ONE=private\nTWO=2"},
+		{"cleared edit", true, []tea.KeyPressMsg{enter, envCtrl('u'), tab, envCtrl('u'), tab}, "ONE=private"},
+		{"typed key", true, []tea.KeyPressMsg{keyRune('n'), keyRune('K')}, "ONE=private"},
+		{"typed value", true, []tea.KeyPressMsg{keyRune('n'), tab, keyRune('v'), tab}, "ONE=private\nTWO=2"},
+		{"duplicate", true, []tea.KeyPressMsg{keyRune('n')}, "ONE=private\nA=2"},
+		{"malformed", true, []tea.KeyPressMsg{keyRune('n')}, "ONE=private\ninvalid"},
+		{"legacy typed", false, []tea.KeyPressMsg{keyRune('n'), keyRune('K')}, "ONE=private"},
+		{"legacy multiple", false, []tea.KeyPressMsg{keyRune('n')}, "ONE=private\nTWO=2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, s := envModel(t, tc.modern)
+			taskPress(t, m, keyRune('e'))
+			if tc.modern {
+				taskPress(t, m, enter)
+				pressKey(m, keyRune('n'))
+				pressKey(m, tea.PasteMsg{Content: "STAGED=keep"})
+			}
+			for _, k := range tc.keys {
+				pressKey(m, k)
+			}
+			e, f := m.env, m.env.form
+			before, cursor := slices.Clone(e.rows), e.cursor
+			input := f.entry()
+			pressKey(m, tea.PasteMsg{Content: tc.text})
+			if e.form != f || !f.key.Focused() || f.entry() != input {
+				t.Fatal("paste replaced the form or its input")
+			}
+			if !f.rejected || e.notice == "" || strings.Contains(envFrame(t, m), "private") {
+				t.Fatal("paste failed to warn safely")
+			}
+			pressKey(m, keySpecial(tea.KeyDelete)) // Already at the end of the field.
+			if input.Key == "" {
+				pressKey(m, envCtrl('u'))
+			}
+			pressKey(m, enter)
+			if pressKey(m, enter) != nil || pressKey(m, envCtrl('s')) != nil || len(s.writes) != 0 {
+				t.Fatal("rejected paste enabled a save")
+			}
+			if e.form != f || e.cursor != cursor || !slices.Equal(e.rows, before) {
+				t.Fatal("rejected paste changed the draft")
+			}
+			pressKey(m, keyRune('x'))
+			if f.rejected || e.notice != "" || f.area.Value() != input.Value+"x" {
+				t.Fatal("could not resume editing after rejection")
+			}
+		})
+	}
+}
+
+func TestEnvironmentLegacyPasteAndLiteralValue(t *testing.T) {
+	m, s := envModel(t, false)
+	taskPress(t, m, keyRune('e'))
+	pressKey(m, keyRune('n'))
+	pressKey(m, tea.PasteMsg{Content: "ONE=1"})
+	if f := m.env.form; f == nil || !f.area.Focused() || f.key.Value() != "ONE" || f.area.Value() != "1" || len(s.writes) != 0 {
+		t.Fatal("legacy paste should only populate the form")
+	}
+	const text = "A=x\nB=y"
+	pressKey(m, tea.PasteMsg{Content: text})
+	taskPress(t, m, envCtrl('s'))
+	if len(s.writes) != 1 || s.writes[0]["op"] != "env.set" || s.writes[0]["value"] != "1"+text {
+		t.Fatal("assignment text in value changed")
+	}
+}
+
+func TestEnvironmentNarrowExit(t *testing.T) {
+	m, s := envModel(t, true)
+	taskPress(t, m, keyRune('e'))
+	taskPress(t, m, keySpecial(tea.KeyEnter))
+	pressKey(m, keyRune('d'))
+	m.Update(tea.WindowSizeMsg{Width: 35, Height: 12})
+	pressKey(m, keyRune('y'))
+	if m.env.dirty() || m.env.confirm != envDelete {
+		t.Fatal("confirmed hidden delete")
+	}
+	pressKey(m, keySpecial(tea.KeyEscape))
+	pressKey(m, keySpecial(tea.KeyEscape))
+	if m.env != nil || len(s.writes) != 0 {
+		t.Fatal("cannot leave clean editor")
+	}
+}
+
+func TestEnvironmentNarrowDraft(t *testing.T) {
+	m, s := envModel(t, true)
+	taskPress(t, m, keyRune('e'))
+	taskPress(t, m, keySpecial(tea.KeyEnter))
+	pressKey(m, keyRune('n'))
+	pressKey(m, keyRune('K'))
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 11})
+	pressKey(m, keyRune('q'))
+	pressKey(m, tea.PasteMsg{Content: "X"})
+	if pressKey(m, envCtrl('s')) != nil || pressKey(m, envCtrl('c')) != nil {
+		t.Fatal("hidden draft saved or discarded")
+	}
+	pressKey(m, keyRune('y'))
+	m.Update(tea.WindowSizeMsg{Width: 36, Height: 12})
+	if m.env == nil || m.env.form == nil || m.env.form.key.Value() != "K" || len(s.writes) != 0 {
+		t.Fatal("hidden input modified the draft")
+	}
+}
+
+func TestEnvironmentBulkBlur(t *testing.T) {
+	m, s := envModel(t, true)
+	s.reveal = `{"project_id":"p","revision":11,"items":{"A":"private"}}`
+	taskPress(t, m, keyRune('e'))
+	taskPress(t, m, keySpecial(tea.KeyEnter))
+	pressKey(m, keyRune('b'))
+	pressKey(m, keyRune('y'))
+	pressKey(m, keyRune('X'))
+	f := m.env.form
+	before := f.area.Value()
+	if !m.View().ReportFocus {
+		t.Error("bulk editor cannot receive blur")
+	}
+	m.Update(tea.BlurMsg{})
+	if strings.Contains(envFrame(t, m), "private") || pressKey(m, envCtrl('s')) != nil {
+		t.Fatal("bulk editor exposed or saved hidden content")
+	}
+	pressKey(m, tea.PasteMsg{Content: "Y"})
+	m.Update(tea.FocusMsg{})
+	if m.env.form != f || f.area.Value() != before || len(s.writes) != 0 {
+		t.Fatal("bulk draft changed while hidden")
+	}
+	envFrame(t, m, "private")
 }

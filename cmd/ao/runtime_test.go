@@ -65,6 +65,43 @@ func TestRuntimeWrites(t *testing.T) {
 	}
 }
 
+func TestRuntimeRejectsDuplicateOptionsAndInvalidEnvKeys(t *testing.T) {
+	dir := writeSkill(t, map[string]string{"SKILL.md": "test"})
+	for _, args := range [][]string{
+		{"env", "set", "p", "--revision", "2", "K", "v", "-revision=3"},
+		{"env", "replace", "p", "{}", "-revision=4", "--revision", "4"},
+		{"profile", "clear", "p", "--revision=2", "--revision=3"},
+		{"skill", "install", "p", "--name", "first", dir, "-name=second"},
+		{"skill", "install", "p", dir, "-version=1", "--version", "2"},
+		{"env", "set", "p", "9KEY", "v"},
+		{"env", "unset", "p", "BAD.KEY"},
+		{"env", "set", "p", "BAD-KEY", "v"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			got, _ := exchange(t, "", args)
+			if got.code != 2 || got.out != "" || got.diag == "" {
+				t.Fatalf("无效参数应在请求前被拒绝，结果 %+v", got)
+			}
+		})
+	}
+}
+
+func TestEnvSetLiteralValues(t *testing.T) {
+	for _, value := range []string{"", "--revision=9", "-h", "--help"} {
+		t.Run(value, func(t *testing.T) {
+			args := []string{"env", "set", "demo", "_KEY", "-revision=4"}
+			if value != "" {
+				args = append(args, "--")
+			}
+			got, calls := exchange(t, "", append(args, value), "{}")
+			if got != (output{0, "{}", ""}) {
+				t.Fatalf("环境变量写入失败，退出码 %d", got.code)
+			}
+			equalJSON(t, calls[0].body, `{"op":"env.set","name":"_KEY","revision":4,"value":"`+value+`"}`)
+		})
+	}
+}
+
 func writeSkill(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "my-skill")

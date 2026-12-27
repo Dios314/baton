@@ -24,6 +24,16 @@ func saveTask(tx *sql.Tx, t Task, now time.Time) (Task, error) {
 	return t, put(tx, "task", t.ID, t)
 }
 
+func queueTaskBlocked(tx *sql.Tx, t Task, now time.Time) error {
+	key := t.LastEvent
+	if key == "" {
+		// Older question records may have no associated pick event.
+		key = t.QuestionID
+	}
+	return queueMessage(tx, Message{ID: "blocked-" + key, Thread: t.Thread, EventID: t.LastEvent,
+		Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + t.Error, At: now})
+}
+
 // Materialize a single delivery only when the inbox is idle. Unlike submitted
 // user events, task deliveries are disposable. A new run re-reads SQLite.
 func nextTaskEvent(tx *sql.Tx, c Control, now time.Time) (Entry, error) {
@@ -55,6 +65,9 @@ func nextTaskEvent(tx *sql.Tx, c Control, now time.Time) (Entry, error) {
 			}
 			if !valid || q.TaskID != t.ID || q.State != "answered" || q.Reply == nil {
 				t.Status, t.Error = "blocked", "答复所依赖的材料已更新，需重新核对"
+				if err = queueTaskBlocked(tx, t, now); err != nil {
+					return Entry{}, err
+				}
 				if _, err = saveTask(tx, t, now); err != nil {
 					return Entry{}, err
 				}
@@ -171,7 +184,7 @@ func deferTask(tx *sql.Tx, t Task, e Entry, reason string, now time.Time, failur
 	t.RunID, t.Error, t.DraftRun, t.Status = "", reason, e.DraftRun, "todo"
 	t.retryAfter(failure, now)
 	if t.Status == "blocked" {
-		if err := queueMessage(tx, Message{ID: "blocked-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + t.Error, At: now}); err != nil {
+		if err := queueTaskBlocked(tx, t, now); err != nil {
 			return Task{}, err
 		}
 	}
@@ -214,7 +227,7 @@ func settleTask(tx *sql.Tx, r *Run, e Entry, out Output, q Question, now time.Ti
 		q.TaskID = t.ID
 		t.clearWait()
 		t.Status, t.WaitKind, t.QuestionID, t.Misses = "waiting", "question", q.ID, 0
-		if err = saveQuestion(tx, q); err != nil {
+		if err = saveQuestion(tx, q, now); err != nil {
 			return err
 		}
 	case out.taskAction == "task.wait":
@@ -272,6 +285,8 @@ func resolveTaskQuestion(tx *sql.Tx, q Question, now time.Time) error {
 	t.Status, t.Error = "blocked", "问题已关闭 · "+q.State
 	if q.State == "answered" {
 		t.Status, t.Error = "todo", ""
+	} else if err := queueTaskBlocked(tx, t, now); err != nil {
+		return err
 	}
 	_, err = saveTask(tx, t, now)
 	return err

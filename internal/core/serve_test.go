@@ -157,7 +157,7 @@ func TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry(t *testing.T) {
 	s.EnableWork(true)
 	_, err := s.StartWork(spec("order"))
 	check(t, err)
-	_, e, run, err := s.claim("before-crash")
+	_, e, run, err := s.claimFor("before-crash", Lease, nil)
 	check(t, err)
 	op := Operation{ID: "lost-receipt", Thread: e.Thread, Key: "place-order", RunID: run.ID, State: "started"}
 	check(t, s.transaction(func(tx *sql.Tx) error { return put(tx, "operation", op.ID, op) }))
@@ -200,7 +200,7 @@ func TestCrashQuarantinesUnconfirmedWriteBeforeModelRetry(t *testing.T) {
 func TestInterruptedExternalRunRequiresExplicitRetry(t *testing.T) {
 	s, _ := testStore(t)
 	entry := push(t, s, "main", "native-tools")
-	_, _, run, err := s.claim("codex")
+	_, _, run, err := s.claimFor("codex", Lease, nil)
 	check(t, err)
 	check(t, (&Tools{s: s, token: run}).BeginExternal())
 	// Simulate a process crash after launch, before storing any output.

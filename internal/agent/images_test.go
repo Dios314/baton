@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,20 +220,20 @@ func TestAppendCLIArgsCodexImagesAndCompatibility(t *testing.T) {
 	if len(base) == 0 || base[len(base)-1] != "-" {
 		t.Fatalf("codex base args must end with stdin marker: %v", base)
 	}
-	noImages := appendCLIArgs("codex", append([]string{}, base...), nil, nil)
-	if !slicesEqual(noImages, base) {
+	noImages := appendCLIArgs("codex", slices.Clone(base), nil, nil, "")
+	if !slices.Equal(noImages, base) {
 		t.Fatalf("no-image args changed:\n got %v\nwant %v", noImages, base)
 	}
 	flags := []string{"--mcp-config", "/tmp/mcp.json"}
-	withFlags := appendCLIArgs("codex", append([]string{}, base...), flags, nil)
-	want := append(append([]string{}, base[:len(base)-1]...), "--mcp-config", "/tmp/mcp.json", "-")
-	if !slicesEqual(withFlags, want) {
+	withFlags := appendCLIArgs("codex", slices.Clone(base), flags, nil, "")
+	want := append(slices.Clone(base[:len(base)-1]), "--mcp-config", "/tmp/mcp.json", "-")
+	if !slices.Equal(withFlags, want) {
 		t.Fatalf("flagged args changed:\n got %v\nwant %v", withFlags, want)
 	}
 	data := []byte("codex-image")
 	id := imageHash(data)
 	rel := "images/" + id + ".png"
-	got := appendCLIArgs("codex", append([]string{}, base...), flags, []string{rel, "images/../bad.png"})
+	got := appendCLIArgs("codex", slices.Clone(base), flags, []string{rel, "images/../bad.png"}, "")
 	if got[len(got)-1] != "-" {
 		t.Fatalf("stdin marker not last: %v", got)
 	}
@@ -245,27 +246,17 @@ func TestAppendCLIArgsCodexImagesAndCompatibility(t *testing.T) {
 	}
 	// Multiple images each get their own native -i pair before the final marker.
 	rel2 := "images/" + imageHash([]byte("second")) + ".jpg"
-	got = appendCLIArgs("codex", append([]string{}, base...), nil, []string{rel, rel2})
-	if strings.Count(strings.Join(got, " "), "-i ") != 2 || got[len(got)-1] != "-" {
+	root := t.TempDir()
+	got = appendCLIArgs("codex", slices.Clone(base), nil, []string{rel, rel2}, root)
+	want = append(slices.Clone(base[:len(base)-1]), "-i", filepath.Join(root, rel), "-i", filepath.Join(root, rel2), "-")
+	if !slices.Equal(got, want) {
 		t.Fatalf("multiple codex images wrong: %v", got)
 	}
 	claudeBase, _ := arguments("claude", "fixture-model", "prompt", 10*time.Second)
-	claudeArgs := appendCLIArgs("claude", append([]string{}, claudeBase...), flags, []string{rel})
-	if strings.Contains(strings.Join(claudeArgs, " "), "-i ") || !slicesEqual(claudeArgs, append(append([]string{}, claudeBase...), flags...)) {
+	claudeArgs := appendCLIArgs("claude", slices.Clone(claudeBase), flags, []string{rel}, "")
+	if strings.Contains(strings.Join(claudeArgs, " "), "-i ") || !slices.Equal(claudeArgs, append(slices.Clone(claudeBase), flags...)) {
 		t.Fatalf("non-codex args changed: %v", claudeArgs)
 	}
-}
-
-func slicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func TestRunCodexGetsImagesInArgsAndPrompt(t *testing.T) {

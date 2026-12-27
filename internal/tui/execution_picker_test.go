@@ -94,11 +94,6 @@ func pickerSend(t *testing.T, form *huh.Form, msg tea.Msg) {
 	pumpPickerCmd(t, form, cmd, 0)
 }
 
-func pickerSendRune(t *testing.T, form *huh.Form, r rune) {
-	t.Helper()
-	pickerSend(t, form, keyRune(r))
-}
-
 func pickerView(form *huh.Form) string {
 	return ansi.Strip(form.View())
 }

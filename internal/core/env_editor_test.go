@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -120,7 +121,7 @@ func TestEnvReplaceWriterExclusion(t *testing.T) {
 		}
 	}
 	push(t, s, "test", "start")
-	_, _, _, err = s.claim("writer")
+	_, _, _, err = s.claimFor("writer", Lease, nil)
 	check(t, err)
 	info, err = s.Info()
 	check(t, err)
@@ -160,5 +161,44 @@ func TestEnvReplaceCommitBoundary(t *testing.T) {
 	check(t, err)
 	if next != rev+1 || view.Revision != next || view.Items["K"] != "new" {
 		t.Fatal("committed revision not acknowledged")
+	}
+}
+
+func TestRuntimeRenderFailureAfterCommit(t *testing.T) {
+	s, _ := testStore(t)
+	check(t, os.WriteFile(filepath.Join(s.dir, ".baton"), nil, 0600))
+	var audit strings.Builder
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&audit)
+	for i, change := range []RuntimeChange{
+		{Op: "env.set", Name: "PRIVATE_FLAG", Value: json.RawMessage(`"private-value"`)},
+		{Op: "env.unset", Name: "PRIVATE_FLAG"},
+		{Op: "profile.put", Name: "dev", Value: json.RawMessage("{}")},
+	} {
+		rev, err := s.ChangeRuntime(change)
+		info, readErr := s.Info()
+		check(t, readErr)
+		if err != nil || rev != int64(i+2) || rev != info.Revision {
+			t.Errorf("%s returned revision %d, error %v, stored revision %d", change.Op, rev, err, info.Revision)
+		}
+	}
+	logs := audit.String()
+	if strings.Count(logs, "ERROR") != 3 || strings.Contains(logs, "private-value") || strings.Contains(logs, "PRIVATE_FLAG") {
+		t.Error("expected a metadata-only error for each failed refresh")
+	}
+}
+
+func TestRuntimeInvalidValueIsAtomic(t *testing.T) {
+	s, _ := testStore(t)
+	for _, raw := range []string{`"x" "y"`, `"x"!`, "\"\xff\""} {
+		_, err := s.ChangeRuntime(RuntimeChange{Op: "env.set", Name: "K", Value: json.RawMessage(raw)})
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("accepted malformed value %q: %v", raw, err)
+		}
+	}
+	view, err := s.RevealEnvironment()
+	check(t, err)
+	if view.Revision != 1 || len(view.Items) != 0 {
+		t.Fatal("invalid value changed data or revision")
 	}
 }

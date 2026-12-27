@@ -71,7 +71,7 @@ func (s *Store) Script(id string) (Script, error) { return get[Script](s.db, "sc
 func (s *Store) Scripts() ([]Script, error)       { return list[Script](s.db, "script", "ORDER BY id") }
 
 func versionKey(d Script) string { return fmt.Sprintf("%s/%d", d.ID, d.Version) }
-func publish(tx *sql.Tx, d Script) error {
+func publish(tx *sql.Tx, d Script, now time.Time) error {
 	// Reconfiguring or disabling an entry supersedes open questions from its
 	// previous developer. Never route that answer into a different definition.
 	waiting, err := list[Entry](tx, "event", "AND data->>'script_id'=? AND data->>'state'='waiting_human'", d.ID)
@@ -84,7 +84,7 @@ func publish(tx *sql.Tx, d Script) error {
 			return err
 		}
 		q.State, q.Reason = "superseded", "script definition changed"
-		if err = saveQuestion(tx, q); err != nil {
+		if err = saveQuestion(tx, q, now); err != nil {
 			return err
 		}
 	}
@@ -234,7 +234,7 @@ func (s *Store) installScript(tx *sql.Tx, c *Control, d Script, doc Document, in
 		if err = s.install(tx, doc, c.Revision); err != nil {
 			return err
 		}
-		if err = invalidateQuestions(tx); err != nil {
+		if err = invalidateQuestions(tx, s.clock()); err != nil {
 			return err
 		}
 	} else if d.SHA != "" {
@@ -242,7 +242,7 @@ func (s *Store) installScript(tx *sql.Tx, c *Control, d Script, doc Document, in
 			return err
 		}
 	}
-	if err = publish(tx, d); err != nil {
+	if err = publish(tx, d, s.clock()); err != nil {
 		return err
 	}
 	return save(tx, *c)
@@ -294,7 +294,7 @@ func (s *Store) DisableScript(id string, version int64) (Script, error) {
 		d.Disabled = true
 		d.Version++
 		c.Revision++
-		if err = publish(tx, d); err != nil {
+		if err = publish(tx, d, s.clock()); err != nil {
 			return err
 		}
 		return save(tx, c)
@@ -372,7 +372,7 @@ func (s *Store) scriptTurn(e Entry, r Run) (*ScriptTurn, error) {
 	return turn, nil
 }
 
-func finishScript(tx *sql.Tx, run *Run, docs map[string]Document, e *Entry, q Question) error {
+func finishScript(tx *sql.Tx, run *Run, docs map[string]Document, e *Entry, q Question, now time.Time) error {
 	d, err := activeScript(tx, e.ScriptID)
 	if err != nil {
 		return err
@@ -399,7 +399,7 @@ func finishScript(tx *sql.Tx, run *Run, docs map[string]Document, e *Entry, q Qu
 		q.ScriptVersion = d.Version
 		e.ScriptQuestion = q.ID
 		e.State = "waiting_human"
-		return saveQuestion(tx, q)
+		return saveQuestion(tx, q, now)
 	}
 	doc, ok := docs[d.Path]
 	if !ok || doc.SHA == d.SHA {
@@ -408,7 +408,7 @@ func finishScript(tx *sql.Tx, run *Run, docs map[string]Document, e *Entry, q Qu
 	d.Version++
 	d.SHA = doc.SHA
 	run.ScriptSHA, run.ScriptVersion = d.SHA, d.Version
-	if err = publish(tx, d); err != nil {
+	if err = publish(tx, d, now); err != nil {
 		return err
 	}
 	e.ScriptQuestion = ""

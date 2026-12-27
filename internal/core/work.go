@@ -260,46 +260,6 @@ func (s *Store) CancelWork(id string) error {
 	}
 	return err
 }
-func saveQuestion(tx *sql.Tx, q Question) error {
-	if q.TaskID != "" && q.State != "open" {
-		if err := resolveTaskQuestion(tx, q, time.Now().UTC()); err != nil {
-			return err
-		}
-	}
-
-	if q.ScriptEvent != "" && q.State != "open" {
-		e, err := get[Entry](tx, "event", q.ScriptEvent)
-		if err != nil {
-			return err
-		}
-		if e.State == "waiting_human" && e.ScriptQuestion == q.ID {
-			e.State, e.Error = "failed", "script question "+q.State
-			if q.State == "answered" {
-				e.State, e.Error, e.Ready = "pending", "", 0
-			}
-			if err = put(tx, "event", e.ID, e); err != nil {
-				return err
-			}
-		}
-	}
-	if q.WorkID != "" && q.State != "open" {
-		w, err := get[Work](tx, "work", q.WorkID)
-		if err != nil {
-			return err
-		}
-		if w.State == "waiting_human" && w.Question == q.ID {
-			w.State = "blocked"
-			if q.State == "answered" {
-				w.State = "ready"
-			}
-			if err = put(tx, "work", w.ID, w); err != nil {
-				return err
-			}
-		}
-	}
-	return put(tx, "question", q.ID, q)
-}
-
 func (out Output) plainWorkExit() bool {
 	return out.Point == nil && (out.Outcome == "send" || out.Outcome == "silent")
 }
@@ -326,7 +286,7 @@ func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner strin
 		w.State = "waiting_human"
 		w.Question = q.ID
 		q.WorkID = w.ID
-		if err = saveQuestion(tx, q); err != nil {
+		if err = saveQuestion(tx, q, now); err != nil {
 			return err
 		}
 		return put(tx, "work", w.ID, w)

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -191,6 +192,57 @@ func TestTaskAnswerSnapshotAndDismiss(t *testing.T) {
 	check(t, s.Dismiss(card.ID, "manual"))
 	currentTask(t, s, "blocked")
 }
+
+func TestTaskStaleAnswerNotifiesAndWakesOnce(t *testing.T) {
+	s, _, rule := wakeFixture(t)
+	rule.Trigger = WakeupTrigger{Kind: "on", Event: "task.blocked", TaskID: "one"}
+	_, err := s.SaveWakeup(rule, 0)
+	check(t, err)
+	r, end := leaseTask(t, s)
+	card, err := s.PostQuestion(QuestionInput{Ask: askCard(), RunID: r.ID})
+	end()
+	check(t, err)
+	answer := reply(card, "goods")
+	_, err = s.Answer(card.ID, answer)
+	check(t, err)
+	info, err := s.Info()
+	check(t, err)
+	changed := "updated quote"
+	check(t, s.Edit(card.Request.Resume.Work, &changed, info.Revision))
+
+	_, _, run, err := s.claimFor("codex", time.Minute, taskHost{}.Agents())
+	check(t, err)
+	blocked := currentTask(t, s, "blocked")
+	if run.ID != "" || blocked.Attempts != 1 || blocked.QuestionID != card.ID || blocked.Error == "" {
+		t.Fatal(run, blocked)
+	}
+	for {
+		ok, err := s.Deliver(t.Context(), nil)
+		check(t, err)
+		if !ok {
+			break
+		}
+	}
+	// Replaying the answer must not requeue an already delivered notification.
+	_, err = s.Answer(card.ID, answer)
+	check(t, err)
+	oneWakeReceipt(t, s, rule.Key, "pending")
+	messages, err := s.Messages()
+	check(t, err)
+	count := 0
+	for _, m := range messages {
+		if m.Thread == blocked.Thread && m.Kind == "message" {
+			count++
+			if m.EventID != r.EventID || m.State != "delivered" || !strings.Contains(m.Text, blocked.Error) {
+				t.Fatal(m)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one blocked notification, got %d: %+v", count, messages)
+	}
+}
+
 func TestImplicitLegacyWorkProgress(t *testing.T) {
 	s, _ := testStore(t)
 	s.EnableWork(true)
@@ -205,5 +257,47 @@ func TestImplicitLegacyWorkProgress(t *testing.T) {
 	})
 	if workExecGet(t, s, "legacy").State != "completed" {
 		t.Fatal("missing implicit acceptance")
+	}
+}
+
+func TestTaskClosedQuestionQueuesOneBlockedMessage(t *testing.T) {
+	for _, state := range []string{"expired", "superseded", "dismissed"} {
+		t.Run(state, func(t *testing.T) {
+			s, now := taskFixture(t)
+			r, end := leaseTask(t, s)
+			a := askCard()
+			deadline := now.Add(time.Minute)
+			a.Expires = &deadline
+			q, err := s.PostQuestion(QuestionInput{Ask: a, RunID: r.ID})
+			end()
+			check(t, err)
+			*now = deadline
+			switch state {
+			case "expired":
+				_, _, _, err = s.claimFor("codex", time.Minute, taskHost{}.Agents())
+			case "superseded":
+				info, e := s.Info()
+				check(t, e)
+				content := "new material"
+				err = s.Edit(a.Resume.Work, &content, info.Revision)
+			case "dismissed":
+				check(t, s.Dismiss(q.ID, "manual"))
+				err = s.Dismiss(q.ID, "manual")
+			}
+			check(t, err)
+			task := currentTask(t, s, "blocked")
+			messages, err := s.Messages()
+			check(t, err)
+			var blocked []Message
+			for _, m := range messages {
+				if m.Kind == "message" {
+					blocked = append(blocked, m)
+				}
+			}
+			if len(blocked) != 1 || blocked[0].EventID != r.EventID || !strings.Contains(blocked[0].Text, state) ||
+				!blocked[0].At.Equal(*now) || !task.UpdatedAt.Equal(*now) {
+				t.Fatalf("expected one notification at project time for %s, got %v at %v", state, blocked, task.UpdatedAt)
+			}
+		})
 	}
 }

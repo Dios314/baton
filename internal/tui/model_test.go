@@ -17,7 +17,7 @@ func TestReconnectAndIgnoreOldRead(t *testing.T) {
 	offline := true
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if offline {
-			http.Error(w, "unavailable", 503)
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		switch r.URL.Path {

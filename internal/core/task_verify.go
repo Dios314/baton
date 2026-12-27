@@ -61,8 +61,7 @@ func markTaskDone(tx *sql.Tx, t *Task, now time.Time) error {
 
 func blockVerification(tx *sql.Tx, t *Task, reason string, now time.Time) error {
 	t.Status, t.Error = "blocked", reason
-	return queueMessage(tx, Message{ID: "blocked-" + t.LastEvent, Thread: t.Thread, EventID: t.LastEvent,
-		Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + reason, At: now})
+	return queueTaskBlocked(tx, *t, now)
 }
 
 func unavailableVerifier(t Task) string {

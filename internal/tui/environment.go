@@ -117,6 +117,9 @@ func (m *model) updateEnvironment(msg tea.Msg) tea.Cmd {
 		m.width, m.height = v.Width, v.Height
 		m.input.SetWidth(max(12, m.width-10))
 		m.layout(false)
+		if m.width < 36 || m.height < 12 {
+			e.visible = false
+		}
 		m.resizeEnvironment()
 		return nil
 	case envResult:
@@ -124,21 +127,31 @@ func (m *model) updateEnvironment(msg tea.Msg) tea.Cmd {
 		return nil
 	case tea.BlurMsg:
 		e.visible, e.preview = false, nil
+		if e.form != nil && e.form.mode == envBulk {
+			e.form.blurred = true
+		}
+		return nil
+	case tea.FocusMsg:
+		if e.form != nil {
+			e.form.blurred = false
+		}
 		return nil
 	case tea.KeyPressMsg:
-		if m.width < 36 || m.height < 12 {
-			return nil // Never accept a hidden confirmation or save.
-		}
 		k = v.String()
 	case tea.PasteMsg:
-		if m.width >= 36 && m.height >= 12 && e.form != nil && e.confirm == "" && e.pending == "" {
-			return m.editEnvForm(msg, "")
+		if e.form == nil || e.confirm != "" || e.pending != "" {
+			return nil
 		}
-		return nil
 	default:
 		return nil
 	}
 	if e.pending == envSaving {
+		return nil
+	}
+	// Allow backing out, but never edit, confirm or save a hidden draft.
+	hidden := m.width < 36 || m.height < 12 || e.form != nil && e.form.blurred
+	back := k == "esc" || k == "ctrl+c" || k == "q" && e.form == nil
+	if hidden && !back {
 		return nil
 	}
 	if e.confirm != "" {

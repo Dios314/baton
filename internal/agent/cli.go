@@ -119,11 +119,7 @@ func arguments(name, model, prompt string, timeout time.Duration) ([]string, io.
 
 // appendCLIArgs preserves provider arguments. Codex additionally receives
 // repeated native -i image flags, with the stdin prompt marker "-" last.
-func appendCLIArgs(name string, args, flags, images []string) []string {
-	return appendCLIArgsAt(name, args, flags, images, "")
-}
-
-func appendCLIArgsAt(name string, args, flags, images []string, imageRoot string) []string {
+func appendCLIArgs(name string, args, flags, images []string, imageRoot string) []string {
 	if name != "codex" {
 		return append(args, flags...)
 	}
@@ -235,7 +231,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		}
 		launch.flags = append(launch.flags, flag, launch.effort)
 	}
-	args = appendCLIArgsAt(name, args, launch.flags, prepared.event, imageRoot)
+	args = appendCLIArgs(name, args, launch.flags, prepared.event, imageRoot)
 	cmd := exec.CommandContext(ctx, p.path, args...)
 	cmd.Dir = cwd
 	cmd.Env = launch.env

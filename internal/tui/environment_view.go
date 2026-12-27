@@ -56,7 +56,7 @@ func environmentHelp(mode envCapability) string {
 	if mode == envLegacy {
 		return text + envUpgrade + "\n↑↓ 选择，Enter 替换（不读旧值）\nn 新增，d 确认删除\nr 刷新，Esc 返回"
 	}
-	return text + "Enter 解锁，↑↓ 选择，v 单项显隐\nn 新增，Enter 编辑，d 删除\n键框可粘贴 .env，b 批量明文编辑\ns 或 Ctrl+S 保存项目草稿\nr 刷新，Esc 返回"
+	return text + "Enter 解锁，↑↓ 选择，v 单项显隐\nn 新增，Enter 编辑，d 删除\n新增空表粘贴 .env，b 批量明文\ns 或 Ctrl+S 保存项目草稿\nr 刷新，Esc 返回"
 }
 
 func (m *model) environmentView(w, h int) tea.View {
@@ -118,7 +118,7 @@ func (m *model) environmentView(w, h int) tea.View {
 	all = append(all, foot...)
 	v := tea.NewView(lipgloss.NewStyle().Padding(0, 2).Render(strings.Join(all, "\n")))
 	v.AltScreen = true
-	v.ReportFocus = e.visible
+	v.ReportFocus = e.visible || e.form != nil && e.form.mode == envBulk
 	return v
 }
 
@@ -209,14 +209,17 @@ func (e *environment) envTable(w, h int) string {
 }
 
 func (f *envForm) view(e *environment, w int) string {
+	if f.blurred {
+		return subtle.Render("批量内容已隐藏")
+	}
 	if f.mode == envBulk {
 		return gold.Render("明文 .env · 留空将清空项目变量") + "\n" + f.area.View()
 	}
 	title := f.mode
 	if e.legacy && f.mode == envEdit {
 		title = "替换单个值 · 未读取旧值"
-	} else if !e.legacy {
-		title += " · 键框可粘贴 .env"
+	} else if f.mode == envNew && !e.legacy {
+		title += " · 空表键框可粘贴 .env"
 	}
 	label := func(name string, focused bool) string {
 		if focused {

@@ -103,7 +103,7 @@ func TestA03A04ThreadOrderLeaseFencingAndPause(t *testing.T) {
 	push(t, s, "a", "first")
 	push(t, s, "a", "second")
 	push(t, s, "b", "last")
-	_, entry, old, e := s.claim("stale")
+	_, entry, old, e := s.claimFor("stale", Lease, nil)
 	check(t, e)
 	ok, e := s.Step(t.Context(), agentFunc(send), nil)
 	check(t, e)
@@ -140,7 +140,7 @@ func TestA05A06Timers(t *testing.T) {
 		check(t, e)
 	}
 	*now = now.Add(5 * time.Hour)
-	_, _, _, e := s.claim("crash")
+	_, _, _, e := s.claimFor("crash", Lease, nil)
 	check(t, e)
 	check(t, s.Close())
 	s, e = Open(s.dir)

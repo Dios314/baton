@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,17 +59,19 @@ func env(name string) string {
 }
 
 func run(args []string, in io.Reader, out, diag io.Writer) int {
-	if len(args) > 0 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
-		fmt.Fprint(out, help, drainHelp)
-		return 0
-	}
 	base := env("API")
 	if base == "" {
 		base = defaultAPI
 	}
 	f := flags()
 	f.StringVar(&base, "api", base, "")
-	if f.Parse(args) != nil {
+	parseErr := f.Parse(args)
+	// After an explicit end of options, even --help is literal input.
+	if n := len(args); n > 0 && (args[n-1] == "--help" || args[n-1] == "-h") && !slices.Contains(f.Args(), "--") {
+		fmt.Fprint(out, help, drainHelp)
+		return 0
+	}
+	if parseErr != nil {
 		fmt.Fprintln(diag, "请用 baton --help 查看用法")
 		return 2
 	}

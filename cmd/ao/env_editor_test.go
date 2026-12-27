@@ -38,16 +38,16 @@ func TestEnvRevealRequiresOptIn(t *testing.T) {
 
 func TestEnvReplace(t *testing.T) {
 	const values = `{"STAGE":"  开发\n环境  ","API_KEY":"${secret.DOCS}","EMPTY":""}`
-	const reply = `{"ok":true,"revision":9}` + "\n"
 	for _, tc := range []struct {
-		name, stdin, value, revision string
-		args                         []string
+		name, stdin, value, revision, receipt string
+		args                                  []string
 	}{
-		{"参数", "", values, "8", []string{values, "--revision", "8"}},
-		{"标准输入", "  " + values + "\n", values, "9007199254740993", []string{"--revision=9007199254740993", "-"}},
-		{"清空", "", "{}", "1", []string{"--revision", "1", "--", "{}"}},
+		{"参数", "", values, "8", "9", []string{values, "--revision", "8"}},
+		{"标准输入", "  " + values + "\n", values, "9007199254740993", "9007199254740994", []string{"--revision=9007199254740993", "-"}},
+		{"清空", "", "{}", "1", "9", []string{"--revision", "1", "--", "{}"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			reply := `{"ok":true,"revision":` + tc.receipt + "}\n"
 			got, calls := exchange(t, tc.stdin, append([]string{"env", "replace", "demo"}, tc.args...), reply)
 			r := calls[0]
 			if got != (output{0, reply, ""}) || r.method != "POST" || r.uri != "/cli/api/projects/demo/runtime" || r.mime != "application/json" {
@@ -73,6 +73,7 @@ func TestEnvReplaceRejectsInvalidInput(t *testing.T) {
 	for _, input := range []string{
 		"", "null", "[]", `"private"`, `{"K":"private"`, `{} {}`,
 		`{"private":null}`, `{"private":1}`, `{"private":false}`,
+		`{"BAD.KEY":"private"}`,
 		`{"K":["private"]}`, `{"K":{"A":"private"}}`, `{"K":"private","K":"other"}`,
 	} {
 		got, _ := exchange(t, input, []string{"env", "replace", "demo", "-", "--revision", "2"})
@@ -91,6 +92,8 @@ func TestEnvEditorNoEcho(t *testing.T) {
 	defer s.Close()
 	t.Setenv("BATON_API", s.URL)
 	for _, args := range [][]string{
+		{"env", "set", "demo", "K", "private"},
+		{"env", "unset", "demo", "K"},
 		{"env", "reveal", "demo", "--show-values"},
 		{"env", "replace", "demo", values, "--revision", "1"},
 	} {
@@ -108,7 +111,7 @@ func TestEnvReplaceReceipt(t *testing.T) {
 		t.Fatal("替换成功时应仅输出回执")
 	}
 	equalJSON(t, got.out, `{"ok":true,"revision":4}`)
-	for _, reply := range []string{`{"error":"private"}`, `{"ok":false,"revision":4}`, `{"ok":true,"revision":"private"}`, "private"} {
+	for _, reply := range []string{`{"error":"private"}`, `{"ok":false,"revision":4}`, `{"ok":true,"revision":3}`, `{"ok":true,"revision":"private"}`, "private"} {
 		got, _ := exchange(t, "", args, reply)
 		if got.code != 1 || got.out != "" || got.diag == "" || strings.Contains(got.diag, "private") {
 			t.Fatal("异常回执不得回显或重试")
@@ -117,6 +120,12 @@ func TestEnvReplaceReceipt(t *testing.T) {
 }
 
 func TestEnvEditorHelp(t *testing.T) {
+	for _, flag := range []string{"--help", "-h"} {
+		got, _ := exchange(t, "", []string{"env", "set", "demo", "KEY", flag})
+		if got.code != 0 || got.diag != "" || !strings.Contains(got.out, "env set PROJECT KEY VALUE") {
+			t.Errorf("未使用 -- 时 %s 应显示帮助", flag)
+		}
+	}
 	got, _ := exchange(t, "", []string{"env", "--help"})
 	for _, want := range []string{"env reveal PROJECT --show-values", "env replace PROJECT JSON|- --revision N", "明文", "{} 清空", "标准输入"} {
 		if got.code != 0 || got.diag != "" || !strings.Contains(got.out, want) {

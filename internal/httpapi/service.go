@@ -20,6 +20,7 @@ type Service struct {
 	connector core.Connector
 	ctx       context.Context
 	stop      context.CancelFunc
+	closeOnce sync.Once
 	wg        sync.WaitGroup
 	mu        sync.RWMutex
 	stores    map[string]*core.Store
@@ -75,11 +76,18 @@ func (s *Service) start(p *core.Store) {
 	s.wg.Go(func() { p.Serve(s.ctx, s.agent, s.connector, nil) })
 }
 func (s *Service) Close() {
-	s.stop()
-	s.wg.Wait()
-	for _, p := range s.stores {
-		p.Close()
-	}
+	s.closeOnce.Do(func() {
+		// Creators hold mu from the context check through start. After
+		// cancellation no more stores or workers can be added.
+		s.mu.Lock()
+		s.stop()
+		s.mu.Unlock()
+
+		s.wg.Wait()
+		for _, p := range s.stores {
+			p.Close()
+		}
+	})
 }
 func (s *Service) get(id string) (*core.Store, error) {
 	s.mu.RLock()
@@ -139,6 +147,9 @@ func (s *Service) create(in Create, data []byte) (core.Control, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return core.Control{}, core.ErrUnavailable
+	}
 	var p *core.Store
 	var err error
 	if data != nil {

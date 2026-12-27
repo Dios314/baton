@@ -253,3 +253,13 @@ func TestWorkspaceConcurrentCreate(t *testing.T) {
 		t.Fatal(projects, err)
 	}
 }
+
+func TestWorkspaceCreateAfterClose(t *testing.T) {
+	root := t.TempDir()
+	s, api := workspaceAPI(t, root)
+	s.Close()
+	workspaceCall(t, api, "POST", "/workspace", map[string]string{"path": t.TempDir()}, http.StatusServiceUnavailable)
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected workspace data: %v, %v", entries, err)
+	}
+}

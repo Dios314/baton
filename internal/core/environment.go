@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // RuntimeConfig contains declarations only. Resolved values never enter a
@@ -219,7 +221,10 @@ func loadRuntime(q reader) (RuntimeConfig, error) {
 func decodeRuntimeValue(raw json.RawMessage, dest any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || d.Decode(dest) != nil {
+	if !utf8.Valid(raw) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || d.Decode(dest) != nil {
+		return invalid("invalid runtime value")
+	}
+	if _, err := d.Token(); err != io.EOF {
 		return invalid("invalid runtime value")
 	}
 	return nil
@@ -389,11 +394,10 @@ func (s *Store) ChangeRuntime(a RuntimeChange) (int64, error) {
 		err = s.renderRuntime()
 	}
 	s.renderMu.Unlock()
-	if err != nil && a.Op == "env.replace" {
+	if err != nil {
 		// As in Submit, a stale file view must not invite a retry of a
 		// committed edit. The next render rebuilds it from SQLite.
-		slog.Error("env.replace metadata refresh failed", "project_id", projectID, "revision", rev)
-		return rev, nil
+		slog.Error(a.Op+" metadata refresh failed", "project_id", projectID, "revision", rev)
 	}
-	return rev, err
+	return rev, nil
 }

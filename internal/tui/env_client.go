@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 
+	"alwayson/internal/core"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -72,10 +73,10 @@ func (m *model) readEnvironment(unlock bool) tea.Cmd {
 			return r
 		}
 		r.ProfileKeys = slices.DeleteFunc(r.ProfileKeys, func(key string) bool {
-			return !overviewEnvKey.MatchString(key)
+			return !core.IsEnvKey(key)
 		})
 		for i, key := range keys {
-			if !overviewEnvKey.MatchString(key) || i > 0 && key == keys[i-1] {
+			if !core.IsEnvKey(key) || i > 0 && key == keys[i-1] {
 				return r
 			}
 			row := envEntry{Key: key}

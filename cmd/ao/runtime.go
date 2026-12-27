@@ -44,11 +44,8 @@ func runtimeArgs(args []string, allowName, allowVersion, allowRevision bool) ([]
 			positional = append(positional, a)
 			continue
 		}
-		key := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
-		val, hasValue := key, false
-		if k, v, ok := strings.Cut(key, "="); ok {
-			key, val, hasValue = k, v, true
-		}
+		option := strings.TrimPrefix(a[1:], "-")
+		key, val, hasValue := strings.Cut(option, "=")
 		takeValue := func() (string, error) {
 			if hasValue {
 				return val, nil
@@ -61,7 +58,7 @@ func runtimeArgs(args []string, allowName, allowVersion, allowRevision bool) ([]
 		}
 		switch key {
 		case "name":
-			if !allowName {
+			if !allowName || rf.hasName {
 				return nil, rf, errUsage
 			}
 			v, err := takeValue()
@@ -70,7 +67,7 @@ func runtimeArgs(args []string, allowName, allowVersion, allowRevision bool) ([]
 			}
 			rf.name, rf.hasName = v, true
 		case "version":
-			if !allowVersion {
+			if !allowVersion || rf.hasVersion {
 				return nil, rf, errUsage
 			}
 			v, err := takeValue()
@@ -79,7 +76,7 @@ func runtimeArgs(args []string, allowName, allowVersion, allowRevision bool) ([]
 			}
 			rf.version, rf.hasVersion = v, true
 		case "revision":
-			if !allowRevision {
+			if !allowRevision || rf.hasRevision {
 				return nil, rf, errUsage
 			}
 			v, err := takeValue()
@@ -104,7 +101,7 @@ func (rf runtimeFlags) apply(body object) {
 	}
 }
 
-func (c *client) runtimeRequest(project string, body object) error {
+func (c *client) runtimeRequest(project string, body any) error {
 	return c.send("POST", "/projects/"+project+"/runtime", body)
 }
 
@@ -128,6 +125,11 @@ func (c *client) envValuesArg(arg string) (map[string]string, error) {
 	values, err := core.DecodeEnvironment(raw)
 	if err != nil {
 		return nil, fmt.Errorf("请提供无重复键的环境变量对象，值必须是字符串，%w", errUsage)
+	}
+	for key := range values {
+		if !core.IsEnvKey(key) {
+			return nil, fmt.Errorf("环境变量名无效，%w", errUsage)
+		}
 	}
 	return values, nil
 }
@@ -153,7 +155,7 @@ func (c *client) replaceEnv(project string, args []string) error {
 	if _, err := c.readJSON(context.Background(), "POST", "/projects/"+project+"/runtime", body, &receipt); err != nil {
 		return err
 	}
-	if !receipt.OK || receipt.Revision < 1 {
+	if !receipt.OK || receipt.Revision < rf.revision {
 		return errors.New("未收到有效的替换回执，请先核对项目版本")
 	}
 	if err := json.NewEncoder(c.out).Encode(receipt); err != nil {
@@ -198,21 +200,21 @@ func (c *client) runtimeCommand(project, cmd string, args []string) (bool, error
 
 	case "env set":
 		pos, rf, err := runtimeArgs(args, false, false, true)
-		if err != nil || len(pos) != 2 || !idPattern.MatchString(pos[0]) {
+		if err != nil || len(pos) != 2 || !core.IsEnvKey(pos[0]) {
 			return true, usageErr(err)
 		}
 		body := object{"op": "env.set", "name": pos[0], "value": pos[1]}
 		rf.apply(body)
-		return true, c.runtimeRequest(project, body)
+		return true, c.runtimeRequest(project, privateRequest(body))
 
 	case "env unset":
 		pos, rf, err := runtimeArgs(args, false, false, true)
-		if err != nil || len(pos) != 1 || !idPattern.MatchString(pos[0]) {
+		if err != nil || len(pos) != 1 || !core.IsEnvKey(pos[0]) {
 			return true, usageErr(err)
 		}
 		body := object{"op": "env.unset", "name": pos[0]}
 		rf.apply(body)
-		return true, c.runtimeRequest(project, body)
+		return true, c.runtimeRequest(project, privateRequest(body))
 
 	case "skill remove", "mcp remove", "profile use", "profile remove":
 		pos, rf, err := runtimeArgs(args, false, false, true)

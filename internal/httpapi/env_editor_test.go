@@ -178,4 +178,5 @@ func TestEnvironmentEditorBadRequests(t *testing.T) {
 	} {
 		bad("", `{"op":"env.replace",`+fields+`}`)
 	}
+	bad("", `{"op":"env.set","name":"K","value":"private-value","revision":null}`)
 }

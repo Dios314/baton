@@ -59,6 +59,9 @@ func decodeRuntimeChange(r *http.Request) (core.RuntimeChange, error) {
 		if err != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
 			return in, core.ErrInvalid
 		}
+		if key == "revision" && in.Revision == nil {
+			return in, core.ErrInvalid
+		}
 		delete(fields, key)
 	}
 	if t, err := d.Token(); err != nil || t != json.Delim('}') || d.Decode(new(any)) != io.EOF {

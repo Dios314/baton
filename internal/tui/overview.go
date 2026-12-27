@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
+	"alwayson/internal/core"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -76,8 +76,6 @@ func (m *model) openOverview() tea.Cmd {
 	}
 }
 
-var overviewEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
-
 func (o projectOverview) detail(width int) string {
 	var rows []string
 	add := func(label, value string) {
@@ -111,7 +109,7 @@ func (o projectOverview) detail(width int) string {
 	add("配置档案", o.ActiveProfile)
 	var keys []string
 	for _, k := range o.EnvKeys {
-		if overviewEnvKey.MatchString(k) {
+		if core.IsEnvKey(k) {
 			keys = append(keys, k)
 		}
 	}

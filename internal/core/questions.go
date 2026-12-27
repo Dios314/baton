@@ -174,7 +174,50 @@ func (q Question) validRefs(tx *sql.Tx) (bool, error) {
 	}
 	return true, nil
 }
-func invalidateQuestions(tx *sql.Tx) error {
+func saveQuestion(tx *sql.Tx, q Question, now time.Time) error {
+	if q.State == "open" {
+		return put(tx, "question", q.ID, q)
+	}
+	if q.TaskID != "" {
+		if err := resolveTaskQuestion(tx, q, now); err != nil {
+			return err
+		}
+	}
+
+	if q.ScriptEvent != "" {
+		e, err := get[Entry](tx, "event", q.ScriptEvent)
+		if err != nil {
+			return err
+		}
+		if e.State == "waiting_human" && e.ScriptQuestion == q.ID {
+			e.State, e.Error = "failed", "script question "+q.State
+			if q.State == "answered" {
+				e.State, e.Error, e.Ready = "pending", "", 0
+			}
+			if err = put(tx, "event", e.ID, e); err != nil {
+				return err
+			}
+		}
+	}
+	if q.WorkID != "" {
+		w, err := get[Work](tx, "work", q.WorkID)
+		if err != nil {
+			return err
+		}
+		if w.State == "waiting_human" && w.Question == q.ID {
+			w.State = "blocked"
+			if q.State == "answered" {
+				w.State = "ready"
+			}
+			if err = put(tx, "work", w.ID, w); err != nil {
+				return err
+			}
+		}
+	}
+	return put(tx, "question", q.ID, q)
+}
+
+func invalidateQuestions(tx *sql.Tx, now time.Time) error {
 	open, err := list[Question](tx, "question", "AND data->>'state'='open'")
 	if err != nil {
 		return err
@@ -186,7 +229,7 @@ func invalidateQuestions(tx *sql.Tx) error {
 		}
 		if !ok {
 			q.State = "superseded"
-			if err = saveQuestion(tx, q); err != nil {
+			if err = saveQuestion(tx, q, now); err != nil {
 				return err
 			}
 		}
@@ -224,7 +267,7 @@ func createQuestion(tx *sql.Tx, thread string, a Ask, now time.Time, chatAgent s
 		}
 		q.Refs[path] = d.Revision
 	}
-	if err := saveQuestion(tx, q); err != nil {
+	if err := saveQuestion(tx, q, now); err != nil {
 		return q, err
 	}
 	return q, queueMessage(tx, Message{ID: q.ID, Thread: thread, Kind: "question", QuestionID: q.ID, Text: a.Context, At: now})
@@ -246,7 +289,7 @@ func maintainQuestions(tx *sql.Tx, now time.Time) error {
 		default:
 			continue
 		}
-		if err = saveQuestion(tx, q); err != nil {
+		if err = saveQuestion(tx, q, now); err != nil {
 			return err
 		}
 	}
@@ -288,7 +331,7 @@ func (s *Store) Answer(id string, a Answer) (reply Receipt, err error) {
 		reply = Receipt{Answer: a, ID: ID("ans")}
 		q.Reply = &reply
 		q.State = "answered"
-		if e = saveQuestion(tx, q); e != nil {
+		if e = saveQuestion(tx, q, now); e != nil {
 			return e
 		}
 		entry, e := enqueue(tx, Event{ProjectID: c.ID, Thread: q.Thread, Type: "question.answered", Source: "question-service", ChatAgent: q.ChatAgent, Execution: q.Execution, Key: fmt.Sprintf("%s/v%d/answered", q.ID, q.Rev), Payload: payload(reply)}, now)
@@ -329,7 +372,7 @@ func (s *Store) Dismiss(id, reason string) error {
 		}
 		q.State = "dismissed"
 		q.Reason = reason
-		return saveQuestion(tx, q)
+		return saveQuestion(tx, q, s.clock())
 	})
 }
 func (s *Store) Questions() ([]Question, error) {

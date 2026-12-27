@@ -38,7 +38,7 @@ func TestImageChatUploadRetryAndPreview(t *testing.T) {
 			}
 			msgs <- chat
 			if len(msgs) == 1 {
-				http.Error(w, "try again", 503)
+				http.Error(w, "try again", http.StatusServiceUnavailable)
 				return
 			}
 			w.Write([]byte("{}"))
@@ -141,12 +141,54 @@ func TestImageMarkdownOnlyProject(t *testing.T) {
 	if got, _ := imageMarkdown("示例\n\n"+pic, nil); got != "示例" {
 		t.Fatal(got)
 	}
+	inline := "参见 " + pic + " 的说明"
+	if got, _ := imageMarkdown(inline, nil); got != inline {
+		t.Fatalf("inline image changed surrounding text: %q", got)
+	}
 	if got, _ := imageMarkdown("\x60\x60\x60\n"+pic+"\n\x60\x60\x60\n\n"+pic, nil); strings.Count(got, id) != 1 {
 		t.Fatal("damaged code or raw hash", got)
 	}
 	th := receiptThread(core.Message{Agent: "codebuddy", Text: pic})
 	if images := chatImages(th); len(images) != 1 || images[0].ID != id {
 		t.Fatal(images)
+	}
+}
+
+func TestImageMarkdownAlt(t *testing.T) {
+	id := strings.Repeat("b", 64)
+	path := "images/" + id + ".png"
+	for _, tc := range []struct{ alt, want string }{
+		{"开头**加粗**中间`代码`和[链接](https://example.com)结尾", "开头加粗中间代码和链接结尾"},
+		{"文档 <https://example.com>", "文档 https://example.com"},
+		{"  第一行\n第二行  ", "第一行 第二行"},
+		{"第一行  \n第二行", "第一行 第二行"},
+		{"", "图片"},
+		{"   ", "图片"},
+	} {
+		src := "![" + tc.alt + "](" + path + ")"
+		body, refs := imageMarkdown(src, nil)
+		if len(refs) != 1 || refs[0].ID != id || refs[0].Path != path || refs[0].Name != tc.want {
+			t.Errorf("alt %q: got %+v, want one image named %q", tc.alt, refs, tc.want)
+		}
+		if body != "" {
+			t.Errorf("standalone image left in preview: %q", body)
+		}
+	}
+}
+
+func TestImageMarkdownMultilinePreview(t *testing.T) {
+	path := "images/" + strings.Repeat("a", 64) + ".png"
+	src := "前文\n\n![第一行\n第二行](" + path + ")\n\n后文"
+	m := New("http://localhost").(*model)
+	m.data = snapshot{chat: true, images: true, thread: receiptThread(core.Message{Text: src})}
+	preview := ansi.Strip(m.chatContent(120))
+	if strings.Contains(preview, path) || strings.Count(preview, "第一行") != 1 ||
+		!strings.Contains(preview, "第一行 第二行") || !strings.Contains(preview, "前文") || !strings.Contains(preview, "后文") {
+		t.Fatalf("unexpected image preview:\n%s", preview)
+	}
+	m.rawChat = true
+	if raw := ansi.Strip(m.chatContent(120)); !strings.Contains(raw, path) {
+		t.Fatalf("missing image path in source mode:\n%s", raw)
 	}
 }
 

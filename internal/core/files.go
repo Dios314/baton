@@ -151,7 +151,7 @@ func (s *Store) Edit(path string, text *string, expected int64) error {
 		if err = s.install(tx, doc, c.Revision); err != nil {
 			return err
 		}
-		if err = invalidateQuestions(tx); err != nil {
+		if err = invalidateQuestions(tx, s.clock()); err != nil {
 			return err
 		}
 		return save(tx, c)

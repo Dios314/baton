@@ -155,6 +155,9 @@ func (s *Service) createWorkspace(in workspaceRequest) (workspaceBinding, error)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return workspaceBinding{}, core.ErrUnavailable
+	}
 	match, err := s.matchWorkspaceLocked(path)
 	if err != nil {
 		return workspaceBinding{}, err

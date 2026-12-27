@@ -26,11 +26,14 @@ type envForm struct {
 	key      textinput.Model
 	area     textarea.Model
 	rejected bool
+	blurred  bool
 }
 
-func (f *envForm) changed() bool {
-	return f.key.Value() != f.initial.Key || f.area.Value() != f.initial.Value
+func (f *envForm) entry() envEntry {
+	return envEntry{Key: f.key.Value(), Value: f.area.Value()}
 }
+
+func (f *envForm) changed() bool { return f.entry() != f.initial }
 
 func (m *model) startEnvForm(mode string) {
 	e := m.env
@@ -92,15 +95,6 @@ func (m *model) editEnvForm(msg tea.Msg, k string) tea.Cmd {
 		e.notice = "请使用终端的粘贴操作"
 		return nil
 	}
-	if k == "ctrl+u" {
-		if key {
-			f.key.Reset()
-		} else {
-			f.area.Reset()
-		}
-		f.rejected, e.notice = false, ""
-		return nil
-	}
 	if k == "ctrl+o" && f.mode != envBulk {
 		e.visible = !e.visible
 		return nil
@@ -148,23 +142,38 @@ func (m *model) editEnvForm(msg tea.Msg, k string) tea.Cmd {
 		e.notice = "输入无法原样保留，已拒绝，请重新输入"
 		return nil
 	}
-	if text != "" || k == "backspace" || k == "delete" {
-		e.notice, f.rejected = "", false
+	// Only an actual edit clears a rejection, even for Delete or Ctrl+U.
+	checkChange := f.rejected || e.notice != ""
+	var before envEntry
+	if checkChange {
+		before = f.entry()
 	}
-	if key {
+	switch {
+	case k == "ctrl+u" && key:
+		f.key.Reset()
+	case k == "ctrl+u":
+		f.area.Reset()
+	case key:
 		f.key, _ = f.key.Update(msg)
-	} else {
+	default:
 		f.area, _ = f.area.Update(msg)
+	}
+	if checkChange && before != f.entry() {
+		e.notice, f.rejected = "", false
 	}
 	return nil
 }
 
-// Only the key field interprets pasted assignments. The value field always
-// inserts the literal text, including '=' and newlines.
+// Only a blank new form can import assignments from the key field. The value
+// field always inserts literal text, including '=' and newlines.
 func (m *model) pasteEnvRows(text string) {
 	e, f := m.env, m.env.form
-	rows, err := parseEnvFile(text)
 	f.rejected = true
+	if f.mode != envNew || f.changed() {
+		e.notice = "请在空白新增表单中粘贴赋值"
+		return
+	}
+	rows, err := parseEnvFile(text)
 	switch {
 	case err != nil:
 		e.notice = err.Error()
@@ -187,7 +196,7 @@ func (m *model) pasteEnvRows(text string) {
 
 func (m *model) applyEnvForm(save bool) tea.Cmd {
 	e, f := m.env, m.env.form
-	row := envEntry{Key: f.key.Value(), Value: f.area.Value()}
+	row := f.entry()
 	rows := []envEntry{row}
 	switch {
 	case f.mode == envBulk:

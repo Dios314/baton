@@ -319,7 +319,7 @@ curl -sS "$p/work"
 
 仅真实执行器入口提供。`GET /projects/{id}/runtime/{env|skill|mcp|profile}` 返回 `revision`、`active` 和 `items`。`GET /projects/{id}/runtime/inspect?profile=dev` 查看选定配置的 `agent`、`env_keys`、`skills`、`mcp`、`instructions` 及预检结果。省略查询参数时使用当前配置。
 
-`POST /projects/{id}/runtime` 接受一项变更。所有变更可带项目的 `revision`，成功返回 `ok` 和新的 `revision`。运行中、冻结或版本冲突返回 409，参数不合法返回 400。单项操作中的名称使用 `name` 字段。
+`POST /projects/{id}/runtime` 接受一项变更。传入项目版本 `revision` 可防止覆盖并发修改，显式传入 `null` 会被拒绝。写入以 SQLite 提交为准，成功返回 `ok` 和 `revision`。若提交后本地文件刷新失败，服务记录错误，客户端无需重复提交。运行中、冻结或版本冲突返回 409，参数不合法返回 400。单项操作中的名称使用 `name` 字段。
 
 | op | 其他字段 |
 |---|---|

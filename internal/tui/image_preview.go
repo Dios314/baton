@@ -24,6 +24,34 @@ func imageRefs(src string, attachments []core.Image) []core.Image {
 	return refs
 }
 
+// Collect text inside formatting and link labels without their Markdown syntax.
+func imageAlt(im *ast.Image, raw []byte) string {
+	var b strings.Builder
+	_ = ast.Walk(im, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch v := n.(type) {
+		case *ast.Text:
+			b.Write(v.Value(raw))
+			if v.SoftLineBreak() || v.HardLineBreak() {
+				b.WriteByte(' ')
+			}
+		case *ast.String:
+			b.Write(v.Value)
+		case *ast.AutoLink:
+			b.Write(v.Label(raw))
+		case *ast.RawHTML:
+			b.Write(v.Segments.Value(raw))
+		}
+		return ast.WalkContinue, nil
+	})
+	if name := one(b.String()); name != "" {
+		return name
+	}
+	return "图片"
+}
+
 // Omit standalone project image links from the styled text. Display their
 // descriptions and previews below the message. Source mode stays verbatim.
 func imageMarkdown(src string, attachments []core.Image) (string, []core.Image) {
@@ -45,24 +73,29 @@ func imageMarkdown(src string, attachments []core.Image) (string, []core.Image) 
 	var preview []byte
 	doc := goldmark.DefaultParser().Parse(text.NewReader(raw))
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if im, ok := n.(*ast.Image); ok && entering {
-			if match := projectImagePath.FindSubmatch(im.Destination); match != nil {
-				name := one(string(im.Text(raw)))
-				if name == "" {
-					name = "图片"
-				}
-				id := string(match[1])
-				add(core.Image{ID: id, Name: name, Path: string(im.Destination)})
-				if p, ok := im.Parent().(*ast.Paragraph); ok && p.Parent() == doc && seen[id] && p.FirstChild() == im && p.LastChild() == im && p.Lines().Len() == 1 {
-					seg := p.Lines().At(0)
-					if preview == nil {
-						preview = []byte(src)
-					}
-					for j := seg.Start; j < seg.Stop; j++ {
-						if preview[j] != '\n' {
-							preview[j] = ' '
-						}
-					}
+		im, ok := n.(*ast.Image)
+		if !ok || !entering {
+			return ast.WalkContinue, nil
+		}
+		match := projectImagePath.FindSubmatch(im.Destination)
+		if match == nil {
+			return ast.WalkContinue, nil
+		}
+		id := string(match[1])
+		add(core.Image{ID: id, Name: imageAlt(im, raw), Path: string(im.Destination)})
+
+		p, ok := im.Parent().(*ast.Paragraph)
+		if !ok || p.Parent() != doc || p.ChildCount() != 1 || !seen[id] {
+			return ast.WalkContinue, nil
+		}
+		if preview == nil {
+			preview = []byte(src)
+		}
+		for i := range p.Lines().Len() {
+			seg := p.Lines().At(i)
+			for j := seg.Start; j < seg.Stop; j++ {
+				if preview[j] != '\n' {
+					preview[j] = ' '
 				}
 			}
 		}

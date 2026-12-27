@@ -396,9 +396,6 @@ func advanceClock(tx *sql.Tx, c Control, now time.Time) error {
 	return maintainQuestions(tx, now)
 }
 
-func (s *Store) claim(model string) (p Project, entry Entry, run Run, err error) {
-	return s.claimFor(model, Lease, nil)
-}
 func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentInfo) (p Project, entry Entry, run Run, err error) {
 	err = s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
@@ -560,7 +557,7 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 			}
 		}
 		if len(t.docs) > 0 {
-			if err = invalidateQuestions(tx); err != nil {
+			if err = invalidateQuestions(tx, now); err != nil {
 				return err
 			}
 		}
@@ -613,7 +610,7 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 			}
 			if chatAgent != "" && e.Execution != (Execution{}) {
 				question.Execution = e.Execution
-				if err = saveQuestion(tx, question); err != nil {
+				if err = saveQuestion(tx, question, now); err != nil {
 					return err
 				}
 			}
@@ -639,7 +636,7 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		e.Error = ""
 		e.DraftRun = ""
 		if e.ScriptID != "" {
-			if err = finishScript(tx, &run, t.docs, &e, question); err != nil {
+			if err = finishScript(tx, &run, t.docs, &e, question, now); err != nil {
 				return err
 			}
 		}
