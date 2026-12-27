@@ -273,12 +273,16 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		if ctx.Err() != nil {
 			return meta, fmt.Errorf("%s: %w", name, ctx.Err())
 		}
-		return meta, fmt.Errorf("%s: %s (%v)", name, diagnostic(stderr.buf.String()+"\n"+stdout.buf.String()), execErr)
+		return meta, providerExit(name, execErr, parseErr, stderr.buf.String())
 	}
 	if stdout.truncated {
 		return meta, fmt.Errorf("%s: CLI output exceeds 16 MiB", name)
 	}
 	if parseErr != nil {
+		// Some CLIs exit zero even when their final event reports failure.
+		if failure := classifyProvider("", parseErr); failure.Error() == parseErr.Error() {
+			return meta, fmt.Errorf("%s: %w", name, failure)
+		}
 		return meta, fmt.Errorf("%s: %w", name, parseErr)
 	}
 	if in.Task != nil {
@@ -297,27 +301,6 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 	}
 	out.Tokens, out.Session, out.Model, out.UsageReported = meta.Tokens, meta.Session, meta.Model, meta.UsageReported
 	return out, nil
-}
-
-// Never put raw subprocess output, reasoning, prompt text or credentials into a run error.
-func diagnostic(s string) string {
-	s = strings.ToLower(s)
-	for _, group := range []struct {
-		hint  string
-		words []string
-	}{
-		{"authentication required", []string{"not logged in", "unauthorized", "authentication failed", "not authenticated", "login required", "please log in", "401 unauthorized", "invalid api key"}},
-		{"quota or rate limit", []string{"rate limit", "quota exceeded", "usage limit", "insufficient credits", "too many requests"}},
-		{"unsupported CLI options", []string{"unknown option", "unexpected argument", "unknown flag", "flag provided but not defined"}},
-		{"provider connection failed", []string{"connection refused", "network error", "connection reset", "failed to connect"}},
-	} {
-		for _, word := range group.words {
-			if strings.Contains(s, word) {
-				return group.hint
-			}
-		}
-	}
-	return "CLI execution failed"
 }
 
 func supervise(cmd *exec.Cmd) {

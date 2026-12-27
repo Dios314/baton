@@ -39,6 +39,8 @@ python3 - > "$review/source.json" <<'PY'
 import json, pathlib, subprocess, sys
 files = {}
 for name in subprocess.check_output(["git","ls-files","-z"]).decode().split("\0")[:-1]:
+    if not name.startswith(("internal/", "cmd/", "tests/", "docs/", "scripts/", "skills/")) and name not in {"AGENTS.md", "Makefile", "README.md", "go.mod", "go.sum"}:
+        continue
     path = pathlib.Path(name)
     if path.resolve() != path.absolute():
         raise ValueError(name)
@@ -46,15 +48,22 @@ for name in subprocess.check_output(["git","ls-files","-z"]).decode().split("\0"
         files[name] = path.read_bytes().decode("utf-8")
 sys.stdout.buffer.write(json.dumps(files, ensure_ascii=False).encode("utf-8"))
 PY
-baton file put "$p" inputs/source.json --file "$review/source.json" --revision "$rev"
+python3 - "$review" <<'PY'
+import base64, gzip, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+archive = base64.b64encode(gzip.compress((root / "source.json").read_bytes(), mtime=0))
+assert len(archive) <= 2 << 20
+(root / "source.gz.b64").write_bytes(archive)
+PY
+baton file put "$p" inputs/source.gz.b64 --file "$review/source.gz.b64" --revision "$rev"
 ```
 
 ## 派发与交付
 
-下面的事件会按已启用的 `dev` 配置调用真实 Codex。按需修改任务，每个新事件使用新的来源编号。
+下面的事件会按已启用的 `dev` 配置调用真实 Codex。按需修改任务，每个新事件使用新的来源编号。候选文件的编码与源文件一致。
 
 ```bash
-eid=$(baton event send "$p" '{"source":"dev","source_event_id":"docs-1","thread_id":"main","type":"user.message","payload":{"text":"读取 inputs/source.json 路径映射，只在 README.md 增加指向 docs/SELFHOST.md 的自举链接。保留其他文件，将完整映射写入 artifacts/candidate.json，在 work/notes.md 记录改动，提交后结束。"}}' | field event_id)
+eid=$(baton event send "$p" '{"source":"dev","source_event_id":"docs-1","thread_id":"main","type":"user.message","payload":{"text":"用 Python base64 解码和 gzip 解压 inputs/source.gz.b64 中的 JSON 路径映射，只在 README.md 增加指向 docs/SELFHOST.md 的自举链接。保留其他文件，将完整 JSON 映射用 gzip 压缩并编码为单行 base64，写入 artifacts/candidate.gz.b64，在 work/notes.md 记录改动，提交后结束。"}}' | field event_id)
 baton event wait "$p" "$eid"
 baton file get "$p" work/notes.md
 ```
@@ -66,7 +75,16 @@ read_file() {
   baton file get "$p" "$1" | python3 -c 'import json,sys
 sys.stdout.buffer.write(json.load(sys.stdin)["content"].encode())'
 }
-read_file artifacts/candidate.json > "$review/candidate.json"
+read_file artifacts/candidate.gz.b64 > "$review/candidate.gz.b64"
+python3 - "$review" <<'PY'
+import base64, gzip, io, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+raw = base64.b64decode((root / "candidate.gz.b64").read_bytes().strip(), validate=True)
+with gzip.GzipFile(fileobj=io.BytesIO(raw)) as f:
+    data = f.read((32 << 20) + 1)
+assert len(data) <= 32 << 20
+(root / "candidate.json").write_bytes(data)
+PY
 diff -u <(python3 -m json.tool --sort-keys "$review/source.json") <(python3 -m json.tool --sort-keys "$review/candidate.json")
 ```
 
@@ -82,13 +100,13 @@ python3 - "$review" <<'PY'
 import hashlib, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 r = json.loads((root / "selfhost.json").read_bytes())
-assert r["ok"] and r["source"] == "artifacts/candidate.json"
+assert r["ok"] and r["source"] == "artifacts/candidate.gz.b64"
 assert r["sha256"] == hashlib.sha256((root / "candidate.json").read_bytes()).hexdigest()
 print(r)
 PY
 ```
 
-核对后请清理本地临时目录 `$review`。脚本优先选完整候选，缺失时才用 `inputs/source.json`。它在临时目录离线执行 `make server`，用 `baton` 连接随机回环端口上的 `batond`。子代使用 demo，关闭网页，检查健康状态、内嵌技能、创建项目及提问和读回。摘要应显示 `state` 为 `open`，无需回答。旧版快照会显示 `alwayson` 与 `ao`。子代退出后清理临时数据，验收本身不调用模型。
+核对后请清理本地临时目录 `$review`。脚本优先读取 artifacts/candidate，缺失时才用 inputs/source。支持 .gz.b64 和旧版 .json，同一位置同时提供两种格式会报错，以免选错版本。压缩格式解压上限 32 MiB，摘要基于解压后的原文。它在临时目录离线执行 `make server`，用 `baton` 连接随机回环端口上的 `batond`。子代使用 demo，关闭网页，检查健康状态、内嵌技能、创建项目及提问和读回。摘要应显示 `state` 为 `open`，无需回答。旧版快照会显示 `alwayson` 与 `ao`。子代退出后清理临时数据，验收本身不调用模型。
 
 ## 替换会话
 

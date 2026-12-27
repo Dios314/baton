@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -13,20 +12,23 @@ import (
 	"alwayson/internal/localdaemon"
 )
 
-func daemonCommand(args []string, out, diag io.Writer, explicitAPI bool) int {
+func (c *client) daemonCommand(args []string, explicitAPI bool) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "drain", "drain-status", "resume":
+			return c.daemonDrain(args)
+		}
+	}
 	if len(args) != 1 || !slices.Contains([]string{"start", "stop", "restart", "status", "logs", "install"}, args[0]) {
-		fmt.Fprintln(diag, "用法  baton daemon status|start|stop|restart|logs|install")
-		return 2
+		return fmt.Errorf("daemon status|start|stop|restart|logs|install|drain|drain-status|resume，%w", errUsage)
 	}
 	if explicitAPI {
-		fmt.Fprintln(diag, "daemon 仅管理本机默认服务，请取消 API 覆盖")
-		return 2
+		return fmt.Errorf("daemon 仅管理本机默认服务，请取消 API 覆盖，%w", errUsage)
 	}
-	if err := localdaemon.Command(context.Background(), args[0], out); err != nil {
-		fmt.Fprintln(diag, "baton daemon", err)
-		return 1
+	if err := localdaemon.Command(context.Background(), args[0], c.out); err != nil {
+		return fmt.Errorf("daemon %w", err)
 	}
-	return 0
+	return nil
 }
 func ensureLocal() error {
 	return localdaemon.Ensure(context.Background())

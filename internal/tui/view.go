@@ -323,7 +323,7 @@ func (m *model) hint() string {
 	switch {
 	case m.live.cancel != nil:
 		return "Esc 取消读取"
-	case m.title == quotaTitle:
+	case m.title == quotaTitle || m.title == overviewTitle:
 		return "r 重新读取   ↑↓ 滚动   Esc 返回"
 	case m.busy:
 		return gold.Render("正在提交请求…")
@@ -349,6 +349,9 @@ func (m *model) hint() string {
 	case m.title == taskDetailTitle:
 		if m.selectedTaskWaitsForWakeup() {
 			return "↑↓ 滚动   3 唤醒页   Esc 返回"
+		}
+		if m.selectedTaskWaitsForVerification() {
+			return "↑↓ 滚动   Esc 返回"
 		}
 		return "↑↓ 滚动   2 问题页   Esc 返回"
 	case m.title != "":
@@ -626,6 +629,10 @@ func (m *model) View() tea.View {
 	}
 	if m.title == quotaTitle {
 		foot = "5 小时 / 每周剩余额度"
+		help = "本地时间"
+	}
+	if m.title == overviewTitle {
+		foot = "当前项目"
 		help = "本地时间"
 	}
 	if m.live.cancel != nil {

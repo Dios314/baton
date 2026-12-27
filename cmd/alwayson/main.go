@@ -81,7 +81,8 @@ func run() error {
 			return err
 		}
 	}
-	service, err := httpapi.New(*data, a, tool, *longWork)
+	gate := new(core.DrainGate)
+	service, err := httpapi.NewWithDrain(*data, a, tool, *longWork, gate)
 	if err != nil {
 		return err
 	}
@@ -99,7 +100,7 @@ func run() error {
 		if err := configureClient(host, "http://"+loop.String()+"/cli/api"); err != nil {
 			return err
 		}
-		local, err := httpapi.New(*localData, host, nil, *longWork)
+		local, err := httpapi.NewWithDrain(*localData, host, nil, *longWork, gate)
 		if err != nil {
 			return err
 		}
@@ -186,14 +187,11 @@ func listenNetwork(addr string, demo bool) (string, error) {
 func withLocalAgents(preview, local http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", preview)
+	// Only the privileged CLI entry point controls this shared daemon.
+	mux.Handle("/api/daemon/", http.NotFoundHandler())
 	restricted := http.StripPrefix("/cli", local)
 	mux.HandleFunc("/cli/", func(w http.ResponseWriter, r *http.Request) {
-		peer, _, err := net.SplitHostPort(r.RemoteAddr)
-		host, _, e := net.SplitHostPort(r.Host)
-		if e != nil {
-			host = r.Host
-		}
-		if err != nil || !net.ParseIP(peer).IsLoopback() || (!net.ParseIP(host).IsLoopback() && host != "localhost") {
+		if !httpapi.LocalRequest(r) {
 			http.NotFound(w, r)
 			return
 		}

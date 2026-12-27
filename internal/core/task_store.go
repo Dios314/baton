@@ -41,6 +41,9 @@ func readyTasks(q reader, now time.Time) ([]Task, error) {
 }
 
 func checkTaskSpec(spec TaskSpec) error {
+	if spec.Verify != "" && !identifier.MatchString(spec.Verify) {
+		return invalid("invalid verify script id")
+	}
 	if len(spec.Title) > 1024 || len(spec.Description) > 65536 || len(spec.Acceptance) > 32768 || len(spec.DependsOn) > 512 {
 		return invalid("oversize task definition")
 	}
@@ -103,6 +106,9 @@ func (s *Store) AddTask(spec TaskSpec) (Task, error) {
 		}
 		now := s.clock()
 		task = Task{TaskSpec: spec, Status: "todo", Version: 1, CreatedAt: now, UpdatedAt: now}
+		if err = bindTaskVerify(tx, &task, spec.Verify); err != nil {
+			return err
+		}
 		return put(tx, "task", task.ID, task)
 	})
 	if err != nil {
@@ -171,8 +177,13 @@ func (s *Store) UpdateTask(id string, patch TaskPatch) (Task, error) {
 		if task.Status != "todo" && task.Status != "blocked" {
 			return ErrConflict
 		}
-		if patch.Title == nil && patch.Description == nil && patch.Acceptance == nil && patch.DependsOn == nil && patch.Priority == nil {
+		if patch.Title == nil && patch.Description == nil && patch.Acceptance == nil && patch.DependsOn == nil && patch.Priority == nil && patch.Verify == nil {
 			return invalid("empty task update")
+		}
+		if patch.Verify != nil {
+			if err := bindTaskVerify(tx, task, *patch.Verify); err != nil {
+				return err
+			}
 		}
 		if patch.Title != nil {
 			task.Title = *patch.Title
@@ -216,7 +227,7 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 		}
 		switch action {
 		case "complete":
-			if task.Status != "todo" {
+			if task.Status != "todo" || task.Verify != "" {
 				return ErrConflict
 			}
 			done, err := taskPrerequisites(tx, task.TaskSpec)
@@ -235,7 +246,19 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 			task.Status, task.Error = "blocked", in.Result
 			task.ReadyMS = 0
 		case "cancel":
-			if task.Status != "todo" && task.Status != "blocked" {
+			if task.VerificationPending() {
+				w, err := taskWakeup(tx, *task)
+				if err != nil {
+					return err
+				}
+				if err = withdrawVerifier(tx, w, "任务已取消"); err != nil {
+					return err
+				}
+				w.State = "cancelled"
+				if err = put(tx, "wakeup", w.Key, w); err != nil {
+					return err
+				}
+			} else if task.Status != "todo" && task.Status != "blocked" {
 				return ErrConflict
 			}
 			if err := checkTaskDependents(tx, id, true); err != nil {
@@ -256,6 +279,7 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 				return err
 			}
 			task.Status, task.Misses, task.ReadyMS = "todo", 0, 0
+			task.resetVerification()
 			task.Result, task.Error = "", ""
 		default:
 			return invalid("unknown manual task action %q", action)
@@ -263,6 +287,7 @@ func (s *Store) manualTask(id, action string, in TaskAction) (Task, error) {
 		if err := withdrawPendingResume(tx, *task, s.clock()); err != nil {
 			return err
 		}
+		task.clearFailure()
 		task.clearWait()
 		return nil
 	})
@@ -395,7 +420,7 @@ func validateTasks(q reader) error {
 		if err := checkTaskSpec(task.TaskSpec); err != nil {
 			return err
 		}
-		if task.Version < 1 || task.Attempts < 0 || task.Misses < 0 || task.RunID != "" {
+		if task.Version < 1 || task.Attempts < 0 || task.Misses < 0 || task.TransientFailures < 0 || task.TransientFailures > transientFailureLimit || task.RunID != "" {
 			return invalid("invalid task version, counters or lease for %q", task.ID)
 		}
 		switch task.Status {
@@ -404,6 +429,9 @@ func validateTasks(q reader) error {
 			return invalid("invalid task status %q", task.Status)
 		}
 		if err := task.validateWait(); err != nil {
+			return err
+		}
+		if err := validateTaskVerification(q, *task); err != nil {
 			return err
 		}
 		if task.ResumeReceiptID != "" {

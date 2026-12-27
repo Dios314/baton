@@ -13,17 +13,21 @@ import (
 const taskHelp string = `
   task list [PROJECT]                            列出全部任务
   task ready [PROJECT]                           按优先级从高到低列出可领取任务
-  task show [PROJECT] ID                         查看任务详情
+  task show [PROJECT] ID                         查看任务详情、验收脚本、验收次数和事件 ID
   task add [PROJECT] --title TEXT [--id ID] [--thread ID]
       [--description TEXT] [--acceptance TEXT] [--priority 0-100] [--depends A,B]
+      [--verify SCRIPT]
       创建时省略 --thread 则使用任务 ID 作为线程 ID。
   task update [PROJECT] ID [--version N] [--title TEXT] [--description TEXT]
       [--acceptance TEXT] [--priority 0-100] [--depends A,B | --clear-depends]
+      [--verify SCRIPT | --clear-verify]
+      --verify 绑定已发布且关闭自动修复的脚本版本。--clear-verify 移除验收脚本。
   task claim [ID] [--run ID]                     领取本轮任务，指定 ID 时必须匹配
   task wait [PROJECT] ID --instruction TEXT [--run ID]
       (--run-script NAME | 下方任一唤醒条件，仅一次) [--expires-in 20m | --expires-at RFC3339]
       [--on-timeout wake|block]  仅已领取任务的活动运行可用。成功后立即退出本轮。
   task complete [PROJECT] ID [--result TEXT] [--run ID | --version N]
+      绑定验收脚本的任务提交后进入 waiting，验收通过后自动完成。手工操作不能跳过验收。
   task release [PROJECT] ID [--run ID]           释放本次运行领取的任务
   task reopen [PROJECT] ID [--version N]         重新打开任务
   task block [PROJECT] ID [--version N]          阻塞任务
@@ -138,15 +142,17 @@ func (c *client) taskEdit(verb string, args []string) error {
 	f.StringVar(&spec.Title, "title", "", "")
 	f.StringVar(&spec.Description, "description", "", "")
 	f.StringVar(&spec.Acceptance, "acceptance", "", "")
+	f.StringVar(&spec.Verify, "verify", "", "")
 	f.IntVar(&spec.Priority, "priority", 0, "")
 	depends := f.String("depends", "", "")
-	var clear bool
+	var clearDepends, clearVerify bool
 	var version int
 	if verb == "add" {
 		f.StringVar(&spec.ID, "id", "", "")
 		f.StringVar(&spec.Thread, "thread", "", "")
 	} else {
-		f.BoolVar(&clear, "clear-depends", false, "")
+		f.BoolVar(&clearDepends, "clear-depends", false, "")
+		f.BoolVar(&clearVerify, "clear-verify", false, "")
 		f.IntVar(&version, "version", 0, "")
 	}
 	project, id, err := taskTarget(f, verb, args)
@@ -159,6 +165,15 @@ func (c *client) taskEdit(verb string, args []string) error {
 	if spec.Priority < 0 || spec.Priority > 100 {
 		return fmt.Errorf("--priority 范围为 0 至 100，%w", errUsage)
 	}
+	setVerify := specified(f, "verify")
+	if setVerify {
+		if clearVerify {
+			return fmt.Errorf("--verify 和 --clear-verify 不能同时使用，%w", errUsage)
+		}
+		if !validToken(spec.Verify) {
+			return fmt.Errorf("--verify 需要有效的脚本 ID，%w", errUsage)
+		}
+	}
 	if verb == "add" {
 		if specified(f, "id") && !validToken(spec.ID) || specified(f, "thread") && !validToken(spec.Thread) {
 			return errUsage
@@ -166,7 +181,7 @@ func (c *client) taskEdit(verb string, args []string) error {
 		id = spec.ID
 	}
 	if specified(f, "depends") {
-		if clear {
+		if clearDepends {
 			return fmt.Errorf("--depends 和 --clear-depends 不能同时使用，%w", errUsage)
 		}
 		seen := make(map[string]bool)
@@ -178,7 +193,7 @@ func (c *client) taskEdit(verb string, args []string) error {
 			seen[dep] = true
 			spec.DependsOn = append(spec.DependsOn, dep)
 		}
-	} else if clear {
+	} else if clearDepends {
 		spec.DependsOn = []string{}
 	}
 	path := "/projects/" + project + "/tasks"
@@ -196,6 +211,9 @@ func (c *client) taskEdit(verb string, args []string) error {
 	}
 	if specified(f, "acceptance") {
 		patch.Acceptance = &spec.Acceptance
+	}
+	if clearVerify || setVerify {
+		patch.Verify = &spec.Verify
 	}
 	if specified(f, "priority") {
 		patch.Priority = &spec.Priority

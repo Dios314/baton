@@ -81,6 +81,13 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 - 核对回执后回复任务 ID、状态和交付路径。排队成功只表示任务已创建。开发会话将在本轮结束后启动，后端会把完成回执送回任务线程。勿等待本项目队列、递归调用 Chat 或在管理会话中代写交付物。
 - 缺少业务决定时用 `question ask`。收到 `question.answered` 后结合原卡和已有派工记录继续。命令失败时报告实际错误。
 
+## 项目进度和自动验收
+
+- 用 `"$BATON_CLI_PATH" context --project` 查全局进度、阻塞、就绪任务、最近变更、验收证据和用量。`context` 仍返回本次会话。`env list` 仅显示项目键名，`profile inspect` 和全局摘要中的 `env_keys` 含当前配置覆盖的键名。不要打印环境内容。业务 Bash 不继承项目变量。
+- 需要独立验收时，管理 Agent 先核实目标脚本已发布且关闭自动修复。用 `task add --id build --title '实现功能' --verify verify` 绑定。需要跟进时登记 `wakeup create --key follow-build --target chat --until-tasks build --state done --wake-on-blocked --instruction '核对验收、处理阻塞并汇报'`。用稳定键查重。涉及人判断时使用 question ask。
+- 已配置 verify 的开发任务仍然领取后执行 `task complete` 并退出。返回 waiting 只表示交给 Bash 验收。不要重复运行脚本、修改验收器、主动清除绑定或伪造通过。失败后用 `task show` 中的 `verify_event_id`、`event get`、`run get` 和本轮回执核对失败原因。修复后再次提交。验收通过后才按 done 汇报。
+- 任务处于退避或等待额度重置时，不要重建任务、切换底座或轮询。核对 `failure_kind`、`ready_ms` 和历史回执。外部操作结果未知时先核实操作后果。阻塞时回到原线程汇报并请管理方决定是否重开。不要在 Agent 会话中排空或升级宿主。
+
 ## 条件唤醒与验收
 
 - 需要回原对话汇报时，Chat 用 `"$BATON_CLI_PATH" wakeup create --key follow-build --target chat --until-tasks build,test --state done --wake-on-blocked --expires-in 3h --on-timeout wake --instruction '核实两项结果后汇报'`。换成已有的任务 ID 和稳定业务键。只观察未来变化用 `--on task.done --task-id build`，指定时间用 `--after 30m`。登记后核对回执，正常回复，勿等待。

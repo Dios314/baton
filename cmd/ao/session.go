@@ -47,7 +47,25 @@ func target(args []string) (project, thread, run string, rest []string, err erro
 	return project, thread, run, args, err
 }
 
+// 项目摘要不携带当前线程和运行，两个入口只接受可选的项目 ID。
+func (c *client) projectOverview(args []string) error {
+	project := env("PROJECT_ID")
+	if len(args) > 1 {
+		return errUsage
+	}
+	if len(args) == 1 {
+		project = args[0]
+	}
+	if !validToken(project) {
+		return fmt.Errorf("需要项目 ID 或有效的会话环境，%w", errUsage)
+	}
+	return c.send("GET", "/projects/"+project+"/overview", nil)
+}
+
 func (c *client) showContext(args []string) error {
+	if len(args) > 0 && args[0] == "--project" {
+		return c.projectOverview(args[1:])
+	}
 	project, thread, run, rest, err := target(args)
 	if err != nil {
 		return err

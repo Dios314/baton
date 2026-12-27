@@ -2,10 +2,15 @@ package httpapi
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 
 	"alwayson/internal/core"
 )
+
+// The store checks publication and binds the script version atomically with
+// the task edit. An empty verify value in a patch explicitly clears the binding.
+var taskVerifyID = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`)
 
 // Handler registers these routes only when health.tasks is true (AgentHost
 // with long work enabled). The store checks versions and leases atomically.
@@ -29,7 +34,8 @@ func taskRoutes(route func(string, string, handler)) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(spec.Title) == "" || spec.Priority < 0 || spec.Priority > 100 {
+		if strings.TrimSpace(spec.Title) == "" || spec.Priority < 0 || spec.Priority > 100 ||
+			spec.Verify != "" && !taskVerifyID.MatchString(spec.Verify) {
 			return nil, core.ErrInvalid
 		}
 		if spec.Thread == "" {
@@ -43,7 +49,8 @@ func taskRoutes(route func(string, string, handler)) {
 			return nil, err
 		}
 		if patch.Version < 1 || patch.Priority != nil && (*patch.Priority < 0 || *patch.Priority > 100) ||
-			patch.Title != nil && strings.TrimSpace(*patch.Title) == "" {
+			patch.Title != nil && strings.TrimSpace(*patch.Title) == "" ||
+			patch.Verify != nil && *patch.Verify != "" && !taskVerifyID.MatchString(*patch.Verify) {
 			return nil, core.ErrInvalid
 		}
 		return p.UpdateTask(r.PathValue("task"), patch)

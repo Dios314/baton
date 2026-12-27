@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 exec python3 -I - "$@" <<'PY'
+import base64
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -38,7 +41,47 @@ def unpack(root, raw):
             f.write(content.encode("utf-8"))
 
 
+def decoded(source):
+    raw = source.read_bytes()
+    if source.suffix == ".json":
+        return raw
+    compressed = base64.b64decode(raw.strip(), validate=True)
+    limit = 32 << 20
+    with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as reader:
+        data = reader.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("source map exceeds 32 MiB")
+    return data
+
+
+def source_map(root):
+    for prefix in ("artifacts/candidate", "inputs/source"):
+        choices = [safe(root, prefix + ext) for ext in (".json", ".gz.b64")]
+        found = [p for p in choices if p.is_file()]
+        if len(found) > 1:
+            raise ValueError("ambiguous source map: " + prefix)
+        if found:
+            return found[0], decoded(found[0])
+    raise FileNotFoundError("missing source map")
+
+
 def self_test(root):
+    original = b'{"src/a":"ok"}'
+    source = root / "inputs/source.json"
+    source.parent.mkdir()
+    source.write_bytes(original)
+    assert source_map(root) == (source, original)
+    packed = root / "artifacts/candidate.gz.b64"
+    packed.parent.mkdir()
+    packed.write_bytes(base64.b64encode(gzip.compress(original, mtime=0)))
+    assert source_map(root) == (packed, original)
+    (root / "artifacts/candidate.json").write_bytes(original)
+    try:
+        source_map(root)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ambiguous candidates accepted")
     unpack(root, b'{"src/a":"ok"}')
     assert (root / "src/a").read_bytes() == b"ok"
     (root / "link").symlink_to(root / "src")
@@ -110,10 +153,7 @@ with tempfile.TemporaryDirectory(prefix="baton-selfhost-") as folder:
     if sys.argv[1:] == ["--self-test"]:
         self_test(tmp)
         sys.exit(0)
-    source = safe(Path(), "artifacts/candidate.json")
-    if not source.exists():
-        source = safe(Path(), "inputs/source.json")
-    raw = source.read_bytes()
+    source, raw = source_map(Path())
     repo = tmp / "repo"
     unpack(repo, raw)
     report = verify(tmp, repo)

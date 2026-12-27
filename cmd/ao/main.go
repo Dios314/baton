@@ -56,7 +56,7 @@ func env(name string) string {
 
 func run(args []string, in io.Reader, out, diag io.Writer) int {
 	if len(args) > 0 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
-		fmt.Fprint(out, help)
+		fmt.Fprint(out, help, drainHelp)
 		return 0
 	}
 	base := env("API")
@@ -69,15 +69,14 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 		fmt.Fprintln(diag, "请用 baton --help 查看用法")
 		return 2
 	}
-	u, err := url.Parse(base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+	u, ok := parseAPI(base)
+	if !ok {
 		fmt.Fprintln(diag, "baton 需要完整的 HTTP(S) API 地址，不含凭据、查询或片段")
 		return 2
 	}
 	auto := env("API") == "" && !specified(f, "api")
-	if f.Arg(0) == "daemon" {
-		return daemonCommand(f.Args()[1:], out, diag, specified(f, "api") || base != defaultAPI)
+	if f.Arg(0) == "daemon" && f.Arg(1) == "upgrade" {
+		return upgradeCLI(f.Args()[2:], out, diag, !auto)
 	}
 	// 每个请求独占一个 HTTP/1 连接，避免复用连接或 HTTP/2 流重试导致写入重放。
 	if f.NArg() == 0 || f.Arg(0) == "resume" {
@@ -95,7 +94,13 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	if err := c.dispatch(f.Args(), auto); err != nil {
+	var err error
+	if f.Arg(0) == "daemon" {
+		err = c.daemonCommand(f.Args()[1:], specified(f, "api") || base != defaultAPI)
+	} else {
+		err = c.dispatch(f.Args(), auto)
+	}
+	if err != nil {
 		fmt.Fprintln(diag, "baton", err)
 		if errors.Is(err, errUsage) {
 			return 2
@@ -103,6 +108,12 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func parseAPI(base string) (*url.URL, bool) {
+	u, err := url.Parse(base)
+	return u, err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		u.User == nil && !u.ForceQuery && u.RawQuery == "" && u.Fragment == ""
 }
 
 var errUsage = errors.New("参数有误，请查看 baton --help")

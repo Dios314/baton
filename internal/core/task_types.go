@@ -12,6 +12,7 @@ type TaskSpec struct {
 	Title       string   `json:"title"`
 	Description string   `json:"description,omitempty"`
 	Acceptance  string   `json:"acceptance,omitempty"`
+	Verify      string   `json:"verify,omitempty"`
 	Priority    int      `json:"priority"`
 	DependsOn   []string `json:"depends_on,omitempty"`
 }
@@ -23,6 +24,11 @@ type Task struct {
 	DraftRun        string    `json:"draft_run_id,omitempty"`
 	RunID           string    `json:"run_id,omitempty"`
 	Attempts        int       `json:"attempts"`
+	VerifyVersion   int64     `json:"verify_version,omitempty"`
+	VerifySHA       string    `json:"verify_sha256,omitempty"`
+	VerifyAttempts  int       `json:"verify_attempts,omitempty"`
+	VerifyEventID   string    `json:"verify_event_id,omitempty"`
+	VerifyReceiptID string    `json:"verify_receipt_id,omitempty"`
 	Misses          int       `json:"misses,omitempty"`
 	QuestionID      string    `json:"question_id,omitempty"`
 	WaitKind        string    `json:"wait_kind,omitempty"`
@@ -33,6 +39,9 @@ type Task struct {
 	ReadyMS         int64     `json:"ready_ms,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
+
+	FailureKind       string `json:"failure_kind,omitempty"`
+	TransientFailures int    `json:"transient_failures,omitempty"`
 }
 
 // Before wakeups, a waiting task always referred to a question. An answered
@@ -57,6 +66,7 @@ type TaskPatch struct {
 	Title       *string   `json:"title,omitempty"`
 	Description *string   `json:"description,omitempty"`
 	Acceptance  *string   `json:"acceptance,omitempty"`
+	Verify      *string   `json:"verify,omitempty"`
 	Priority    *int      `json:"priority,omitempty"`
 	DependsOn   *[]string `json:"depends_on,omitempty"`
 }

@@ -93,6 +93,7 @@ func (s *Service) Handler(_ string) http.Handler {
 			"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(),
 			"mode": "privileged", "long_work": s.longWork, "tasks": agentHost && s.longWork,
 			"wakeups": agentHost, "wakeup_subscriptions": agentHost, "signals": agentHost,
+			"project_overview": agentHost, "task_verification": agentHost && s.longWork && bash, "daemon_drain": agentHost,
 			"wake_checks": agentHost && bash, "bash": bash, "chat": agentHost,
 			"workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost,
 			"chat_sessions": agentHost, "images": agentHost,
@@ -154,6 +155,8 @@ func (s *Service) Handler(_ string) http.Handler {
 		})
 	}
 	if agentHost {
+		s.drainRoutes(api)
+		route("GET", "overview", func(_ *http.Request, p *core.Store) (any, error) { return p.Overview() })
 		wakeupRoutes(route, bash)
 		signalRoutes(route)
 		if s.longWork {

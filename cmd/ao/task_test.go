@@ -52,12 +52,16 @@ func TestTaskRequests(t *testing.T) {
 		{"show x t", "GET", other + "/t", ""},
 		{"show t --project=x", "GET", other + "/t", ""},
 		{"add --title 新建", "POST", p, `{"title":"新建","task_id":"","priority":0}`},
+		{"add --title 新建 --verify check.v1", "POST", p, `{"title":"新建","task_id":"","priority":0,"verify":"check.v1"}`},
 		{"add x --title 新建 --id t --thread dev --description 内容 --acceptance 验收 --priority 100 --depends a,b",
 			"POST", other, `{"title":"新建","task_id":"t","thread_id":"dev","description":"内容","acceptance":"验收","priority":100,"depends_on":["a","b"]}`},
 		{"update t --version 1 --priority 0 --clear-depends --project x", "PATCH", other + "/t",
 			`{"version":1,"priority":0,"depends_on":[]}`},
 		{"update p t --title 改名 --description= --acceptance= --depends a,b --version 3", "PATCH", p + "/t",
 			`{"version":3,"title":"改名","description":"","acceptance":"","depends_on":["a","b"]}`},
+		{"update t --version 3 --verify check", "PATCH", p + "/t", `{"version":3,"verify":"check"}`},
+		{"update x t --version 3 --clear-verify --acceptance 完成", "PATCH", other + "/t",
+			`{"version":3,"verify":"","acceptance":"完成"}`},
 		{"claim", "POST", p + "/claim", `{"run_id":"r"}`},
 		{"claim t --project p", "POST", p + "/claim", `{"run_id":"r","task_id":"t"}`},
 		{"claim t --run rx --project x", "POST", other + "/claim", `{"run_id":"rx","task_id":"t"}`},
@@ -97,6 +101,14 @@ func TestTaskRequests(t *testing.T) {
 	}
 }
 
+func TestTaskShowVerification(t *testing.T) {
+	const reply = `{"task_id":"t","verify":"check","verify_attempts":2,"verify_event_id":"ev-1","status":"waiting"}`
+	got, calls := exchange(t, "", []string{"task", "show", "p", "t"}, reply)
+	if got != (output{0, reply, ""}) || calls[0] != (request{"GET", "/cli/api/projects/p/tasks/t", "", ""}) {
+		t.Fatal(got, calls)
+	}
+}
+
 func TestTaskSessionAliases(t *testing.T) {
 	t.Setenv("AO_PROJECT_ID", "old-project")
 	t.Setenv("AO_RUN_ID", "old-run")
@@ -118,6 +130,8 @@ func TestTaskVersionLookup(t *testing.T) {
 	const reply = `{"task_id":"t","version":5}`
 	for _, tc := range []struct{ args, run, project, method, suffix, body string }{
 		{"update t --priority 50", "r", "p", "PATCH", "", `{"version":4,"priority":50}`},
+		{"update t --verify check", "r", "p", "PATCH", "", `{"version":4,"verify":"check"}`},
+		{"update t --clear-verify", "r", "p", "PATCH", "", `{"version":4,"verify":""}`},
 		{"complete t --result 通过", "", "p", "POST", "/complete", `{"version":4,"result":"通过"}`},
 		{"complete x t", "r", "x", "POST", "/complete", `{"version":4}`},
 		{"complete t --project x", "r", "x", "POST", "/complete", `{"version":4}`},
@@ -157,9 +171,13 @@ func TestTaskUsageBeforeRequest(t *testing.T) {
 		"", "unknown", "list", "ready --project bad/id", "show p t extra", "show p ../t", "show t",
 		"add p", "add p --title=", "add p --title x --priority 101", "add p --title x --priority -1",
 		"add p --title x --id ../t", "add p --title x --thread bad/id", "add p --title x --clear-depends",
+		"add p --title x --verify=", "add p --title x --verify ../check", "add p --title x --clear-verify",
+		"add p --title x --verify " + strings.Repeat("x", 65), "show p t --verify check",
 		"add p --title x --depends a,,b", "add p --title x --id t --depends t", "add p --title x --depends a,a",
 		"update p t", "update p t --version 1", "update p t --priority 0 --version 0", "update p t --title=",
 		"update p t --id bad", "update p t --depends a --clear-depends", "update p t --depends ../bad",
+		"update p t --verify check --clear-verify", "update p t --verify=", "update p t --verify --title",
+		"update p t --verify x/y", "update p t --clear-verify=false", "update p t --verify check --version 0",
 		"claim --project p", "claim p t --run r", "claim --project p --run ../bad", "release p t",
 		"block p t --run r", "reopen p t --version -1", "cancel p t --version x", "cancel p t --result no",
 		"complete p t --run r --version 1", "complete p t --run=", "release p t --version 1",

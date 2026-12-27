@@ -112,7 +112,7 @@ func (s *Store) ClaimTask(in TaskClaim) (Task, error) {
 			return ErrConflict
 		}
 		t.RunID, t.Status = r.ID, "running"
-		t.ReadyMS, t.Error = 0, ""
+		t.ReadyMS, t.Error, t.FailureKind = 0, "", ""
 		task, err = saveTask(tx, t, s.clock())
 		return err
 	})
@@ -158,7 +158,7 @@ const taskMissLimit = 3
 // The counter is bounded even if a provider exits without claiming. The next
 // run inspects the project before doing work. Unknown connector writes must
 // be reconciled first, irrespective of the remaining number of attempts.
-func deferTask(tx *sql.Tx, t Task, e Entry, reason string, now time.Time, block bool) (Task, error) {
+func deferTask(tx *sql.Tx, t Task, e Entry, reason string, now time.Time, failure taskFailure) (Task, error) {
 	if t.LastEvent != e.ID || t.Status != "todo" && t.Status != "running" {
 		return Task{}, ErrFenced
 	}
@@ -166,35 +166,27 @@ func deferTask(tx *sql.Tx, t Task, e Entry, reason string, now time.Time, block 
 		if !errors.Is(err, ErrConflict) {
 			return Task{}, err
 		}
-		block = true
-		reason = "存在未核实的外部操作，请核实后重新打开"
+		failure = taskFailure{kind: failureOperation}
 	}
-	t.RunID = ""
-	t.Misses++
-	t.Error = reason
-	t.DraftRun = e.DraftRun
-	t.Status = "todo"
-	t.ReadyMS = now.Add(backoff(t.Misses)).UnixMilli()
-	if block || t.Misses >= taskMissLimit {
-		t.Status = "blocked"
-		t.ResumeReceiptID = ""
-		t.ReadyMS = 0
-		if err := queueMessage(tx, Message{ID: "blocked-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + reason, At: now}); err != nil {
+	t.RunID, t.Error, t.DraftRun, t.Status = "", reason, e.DraftRun, "todo"
+	t.retryAfter(failure, now)
+	if t.Status == "blocked" {
+		if err := queueMessage(tx, Message{ID: "blocked-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已阻塞 · " + t.Error, At: now}); err != nil {
 			return Task{}, err
 		}
 	}
 	return saveTask(tx, t, now)
 }
 
-func abandonTask(tx *sql.Tx, e Entry, reason string, now time.Time, block bool) error {
+func abandonTask(tx *sql.Tx, e Entry, reason string, now time.Time, failure taskFailure) error {
 	t, err := get[Task](tx, "task", e.TaskID)
 	if err != nil {
 		return err
 	}
-	if _, err = deferTask(tx, t, e, reason, now, block); err != nil {
+	if t, err = deferTask(tx, t, e, reason, now, failure); err != nil {
 		return err
 	}
-	e.State, e.Error = "suppressed", reason
+	e.State, e.Error = "suppressed", t.Error
 	return put(tx, "event", e.ID, e)
 }
 
@@ -229,13 +221,18 @@ func settleTask(tx *sql.Tx, r *Run, e Entry, out Output, q Question, now time.Ti
 		if out.wait == nil {
 			return ErrInvalid
 		}
-		if err = startTaskWait(tx, &t, *r, *out.wait, now); err != nil {
+		if err = startTaskWait(tx, &t, *r, *out.wait, now, false); err != nil {
 			return err
 		}
 	case out.taskAction == "task.complete":
 		t.clearWait()
-		t.Status, t.Result, t.Misses = "done", strings.TrimSpace(out.taskResult), 0
-		if err = queueMessage(tx, Message{ID: "done-" + e.ID, Thread: t.Thread, EventID: e.ID, Kind: "message", Text: "任务 " + t.ID + " 已完成 · " + t.Title, At: now}); err != nil {
+		t.Result, t.Misses = strings.TrimSpace(out.taskResult), 0
+		if t.Verify != "" {
+			err = startTaskVerification(tx, &t, *r, now)
+		} else {
+			err = markTaskDone(tx, &t, now)
+		}
+		if err != nil {
 			return err
 		}
 	default:
@@ -249,12 +246,13 @@ func settleTask(tx *sql.Tx, r *Run, e Entry, out Output, q Question, now time.Ti
 		if claimed {
 			e.DraftRun = ""
 		}
-		saved, err := deferTask(tx, t, e, reason, now, false)
+		saved, err := deferTask(tx, t, e, reason, now, taskFailure{})
 		if err == nil {
 			r.TaskReceipt = &saved
 		}
 		return err
 	}
+	t.clearFailure()
 	saved, err := saveTask(tx, t, now)
 	if err == nil {
 		r.TaskReceipt = &saved

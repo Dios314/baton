@@ -20,6 +20,7 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
 以下 PROJECT 是项目 ID。JSON 可写原文、-（标准输入）或 @文件。FILE 可用 -。
 
   baton                                         进入项目仪表盘，c 新对话，h 历史会话
+  daemon upgrade --from DIR [--timeout 20m]     排空后切换本机用户服务的程序
   daemon status|start|stop|restart|logs|install   管理本机用户共享的后台服务
   init [PROJECT] [--title NAME] [--path DIR]     创建项目并绑定目录，默认当前目录
   here [DIR]                                    查找所在项目，优先最近一级绑定
@@ -33,6 +34,7 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   models [PROVIDER]                             实时读取可用模型和推理强度
   quota [PROVIDER]                              读取 Codex、agy 的 5 小时及周额度
   context [PROJECT] [--thread NAME] [--run ID]   本轮输入或项目上下文
+  context --project [PROJECT]                    查看项目全局摘要（同 project overview）
   skill show                                    查看宿主分发给会话的 Skill
   env list PROJECT                              列出项目环境变量名
   env set PROJECT KEY VALUE [--revision N]      设置环境变量
@@ -68,6 +70,7 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
       会话动作读取 BATON_PROJECT_ID 和 BATON_RUN_ID，也可传 --project ID --run ID。
       回复和进度支持 --file FILE 代替文本。提问、回复、静默和检查点成功后结束本轮。
   project list                                  列出项目
+  project overview [PROJECT]                    查看项目全局摘要，默认使用当前项目
   project create PROJECT --title TITLE --goal GOAL [--agent NAME] [--timezone ZONE]
   project status|pause|resume PROJECT            状态、暂停、恢复
   project agent PROJECT NAME                    切换执行器
@@ -190,6 +193,8 @@ func (c *client) command(args []string) error {
 	}
 	if len(args) >= 2 {
 		switch cmd := args[0] + " " + args[1]; cmd {
+		case "project overview":
+			return c.projectOverview(args[2:])
 		case "skill show":
 			if len(args) != 2 {
 				return errUsage

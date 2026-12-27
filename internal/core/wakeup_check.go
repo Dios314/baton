@@ -275,3 +275,11 @@ func (a *wakeCheckAttempt) record(tx *sql.Tx, result wakeCheckResult, now time.T
 	w.CheckDueMS = now.Add(time.Duration(seconds) * time.Second).UnixMilli()
 	return &w, put(tx, "wakeup", w.Key, w)
 }
+
+func (s *Store) scheduleProbe(ctx context.Context, agent Agent) (bool, error) {
+	worked, err := s.stepWakeCheck(ctx, agent)
+	if worked {
+		s.preferWork.Store(true)
+	}
+	return worked, err
+}

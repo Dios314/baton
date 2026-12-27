@@ -413,3 +413,7 @@ baton work tune report review-1 --config-version 1 --inherit
 ## Agent 自主管理订阅
 
 [持续规则、文件变化、Signal 与 Webhook、检查脚本及回执](SUBSCRIPTIONS.md)。
+
+## 项目摘要、故障恢复与可选验收
+
+使用 `baton project overview PROJECT` 或会话内的 `baton context --project` 查看进度。`task add` 和 `task update` 可指定 `--verify SCRIPT`。排空命令和安全升级的限制见[稳定运行指南](STABILITY.md)。

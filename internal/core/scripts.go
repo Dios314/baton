@@ -428,7 +428,7 @@ func finishScript(tx *sql.Tx, run *Run, docs map[string]Document, e *Entry, q Qu
 // Only a known non-zero exit can hand off to repair. Timeout, interruption
 // and ambiguous post-execution errors require a deliberate human retry.
 func scheduleRepair(tx *sql.Tx, e Entry, run Run, now time.Time) (bool, error) {
-	if run.Phase != ExecuteScript || e.Repaired || run.ExitCode == nil || *run.ExitCode <= 0 {
+	if isVerificationEvent(e) || run.Phase != ExecuteScript || e.Repaired || run.ExitCode == nil || *run.ExitCode <= 0 {
 		return false, nil
 	}
 	d, err := activeScript(tx, e.ScriptID)

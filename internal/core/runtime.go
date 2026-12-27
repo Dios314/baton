@@ -299,7 +299,7 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	e.Ready = 0
 	if e.TaskID != "" {
 		run.Error = "task session interrupted"
-		err = abandonTask(tx, e, run.Error, now, false)
+		err = abandonTask(tx, e, run.Error, now, taskFailure{})
 	} else if run.External {
 		run.Error = "CLI interrupted; verify native side effects before retry"
 		if run.Phase == ExecuteScript {
@@ -493,7 +493,7 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 			if err = next.selectRuntime(tx, choices, e); err != nil {
 				if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrMissing) {
 					if e.TaskID != "" {
-						return abandonTask(tx, e, err.Error(), now, true)
+						return abandonTask(tx, e, err.Error(), now, taskFailure{kind: FailureConfig})
 					}
 
 					if err = quarantine(tx, e, err.Error()); err != nil {
@@ -660,8 +660,9 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		return save(tx, c)
 	})
 }
-func (s *Store) fail(t *Tools, e Entry, cause error) error {
+func (s *Store) fail(ctx context.Context, agent Agent, t *Tools, e Entry, cause error) error {
 	run := t.token
+	failure := s.taskFailure(ctx, agent, run, cause)
 	fenced := false
 	err := s.transaction(func(tx *sql.Tx) error {
 		c, err := control(tx)
@@ -685,7 +686,7 @@ func (s *Store) fail(t *Tools, e Entry, cause error) error {
 		now := s.clock()
 		run.State = "failed"
 		run.End = &now
-		run.Error = cause.Error()
+		run.Error = failure.message(cause.Error())
 		e.State = "pending"
 		e.Error = run.Error
 		e.Ready = now.Add(backoff(e.Attempts)).UnixMilli()
@@ -704,7 +705,7 @@ func (s *Store) fail(t *Tools, e Entry, cause error) error {
 					return err
 				}
 			}
-			err = abandonTask(tx, e, run.Error, now, errors.Is(cause, ErrUnknown) || errors.Is(cause, ErrUnavailable))
+			err = abandonTask(tx, e, run.Error, now, failure)
 		} else if !repairing && (run.External || errors.Is(cause, ErrUnavailable) || e.Attempts >= 3 || errors.Is(cause, ErrUnknown) || e.ScriptID != "") {
 			if run.External && errors.Is(cause, ErrInvalidResult) && len(t.docs) > 0 {
 				if err := saveDrafts(tx, &run, &e, t.docs); err != nil {
@@ -730,6 +731,12 @@ func (s *Store) fail(t *Tools, e Entry, cause error) error {
 }
 
 func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, error) {
+	// A terminal CLI callback may release the lease before the process exits.
+	// Count the entire step, including wake checks and late accounting.
+	if !s.gate.enter() {
+		return false, nil
+	}
+	defer s.gate.leave()
 	limit := Lease - 5*time.Second
 	host, external := agent.(AgentHost)
 	var choices []AgentInfo
@@ -737,12 +744,24 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		limit = host.Timeout()
 		choices = host.Agents()
 	}
+	// Rotate at session boundaries. Neither a busy inbox nor an endless
+	// stream of due checks may monopolize a project. This is a scheduling
+	// hint only. Due times, ownership and evidence remain transactional.
+	workFirst := s.preferWork.Swap(false)
+	if !workFirst {
+		if worked, err := s.scheduleProbe(ctx, agent); worked || err != nil {
+			return worked, err
+		}
+	}
 	p, e, run, err := s.claimFor(agent.Name(), limit+5*time.Second, choices)
 	if err != nil {
 		return false, err
 	}
 	if run.ID == "" {
-		return s.stepWakeCheck(ctx, agent)
+		if workFirst {
+			return s.scheduleProbe(ctx, agent)
+		}
+		return false, nil
 	}
 	turn, err := s.hydrate(p, e.Event)
 	turn.Agent = run.Agent
@@ -819,7 +838,7 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		err = s.finish(t, e, out)
 	}
 	if err != nil {
-		return true, errors.Join(err, s.fail(t, e, err))
+		return true, errors.Join(err, s.fail(ctx, agent, t, e, err))
 	}
 	if len(t.docs) > 0 {
 		err = s.render()
@@ -866,6 +885,10 @@ func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sin
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		drain(ctx, "delivery", delivery, func() (bool, error) {
+			if !s.gate.enter() {
+				return false, nil
+			}
+			defer s.gate.leave()
 			return s.Deliver(ctx, sink)
 		})
 	})
@@ -886,7 +909,13 @@ func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sin
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.gate.resumeSignal():
+			s.signal()
+			notify()
 		case <-ticker.C:
+			if !s.gate.enter() {
+				continue
+			}
 			// claim advances the clock on idle scans. While a run owns the
 			// lease, the clock must still progress independently of inference.
 			err := s.transaction(func(tx *sql.Tx) error {
@@ -896,6 +925,7 @@ func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sin
 				}
 				return advanceClock(tx, c, s.clock())
 			})
+			s.gate.leave()
 			if err != nil {
 				slog.Error("scheduler", "error", err)
 			}

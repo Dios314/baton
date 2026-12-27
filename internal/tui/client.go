@@ -93,33 +93,35 @@ type document struct {
 	Content string
 }
 type snapshot struct {
-	workspaces       bool
-	workspace        string
-	discovery        bool
-	tunable          bool
-	settings         executionSettings
-	sessions         []core.ChatSession
-	hasSessions      bool
-	status           core.Status
-	projects         []core.Status
-	model            string
-	agents           []core.AgentInfo
-	longWork         bool
-	chat             bool
-	images           bool
-	goal             string
-	thread           core.Thread
-	names            []string
-	questions        []core.Question
-	timers           []core.Timer
-	hasWakeups       bool
-	hasSubscriptions bool
-	wakeups          []core.Wakeup
-	docs             []core.Document
-	runs             []core.Run
-	works            []core.Work
-	hasTasks         bool
-	tasks            []core.Task
+	workspaces          bool
+	workspace           string
+	discovery           bool
+	tunable             bool
+	settings            executionSettings
+	sessions            []core.ChatSession
+	hasSessions         bool
+	status              core.Status
+	projects            []core.Status
+	model               string
+	agents              []core.AgentInfo
+	longWork            bool
+	chat                bool
+	images              bool
+	goal                string
+	thread              core.Thread
+	names               []string
+	questions           []core.Question
+	timers              []core.Timer
+	hasWakeups          bool
+	hasSubscriptions    bool
+	wakeups             []core.Wakeup
+	docs                []core.Document
+	runs                []core.Run
+	works               []core.Work
+	hasOverview         bool
+	hasTasks            bool
+	hasTaskVerification bool
+	tasks               []core.Task
 }
 
 // Fetch only the active screen. A failed read never replaces a good screen
@@ -138,6 +140,8 @@ func (c client) read(loc location) (snapshot, error) {
 		Agents              []core.AgentInfo
 		LongWork            *bool `json:"long_work"`
 		Tasks               bool  `json:"tasks"`
+		ProjectOverview     bool  `json:"project_overview"`
+		TaskVerification    bool  `json:"task_verification"`
 		Wakeups             bool  `json:"wakeups"`
 		WakeupSubscriptions bool  `json:"wakeup_subscriptions"`
 		Images              bool
@@ -154,6 +158,8 @@ func (c client) read(loc location) (snapshot, error) {
 	s.tunable = health.ExecutionSettings
 	s.images = health.Images
 	s.hasTasks = health.Tasks
+	s.hasOverview = health.ProjectOverview
+	s.hasTaskVerification = health.Tasks && health.TaskVerification
 	s.hasSubscriptions = health.WakeupSubscriptions
 	s.hasWakeups = health.Wakeups || s.hasSubscriptions
 	// Older servers expose the capability only by accepting or rejecting POST /work.

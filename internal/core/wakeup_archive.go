@@ -18,6 +18,11 @@ func validateWakeupArchive(q reader, project string, events map[string]Entry, ru
 	chats := map[selection]bool{}
 	delivered := map[string]bool{}
 	for _, e := range events {
+		if isVerificationEvent(e) {
+			if err := validateVerificationEvent(q, e, rules); err != nil {
+				return err
+			}
+		}
 		if e.Type == "user.message" && chatChoice(e) != "" {
 			chats[selection{e.Thread, e.ChatAgent, e.Execution}] = true
 		}
@@ -96,6 +101,17 @@ func validateWakeupArchive(q reader, project string, events map[string]Entry, ru
 			if err != nil || t.ID != w.Target.TaskID || t.Thread != w.Thread ||
 				w.OnTimeout != "" && w.OnTimeout != "wake" && w.OnTimeout != "block" {
 				return invalid("wakeup task")
+			}
+			if w.SourceRunID != "" {
+				run, err := get[Run](q, "run", w.SourceRunID)
+				if err != nil {
+					return invalid("wakeup task source")
+				}
+				if submitted := run.TaskReceipt; submitted != nil && submitted.VerificationPending() &&
+					(!verificationMatches(q, *submitted, w, events[submitted.VerifyEventID]) ||
+						w.State == "armed" && !t.VerificationPending()) {
+					return invalid("unbound verification rule")
+				}
 			}
 		default:
 			return invalid("wakeup target")

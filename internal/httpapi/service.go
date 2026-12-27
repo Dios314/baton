@@ -13,6 +13,7 @@ import (
 )
 
 type Service struct {
+	gate      *core.DrainGate
 	longWork  bool
 	root      string
 	agent     core.Agent
@@ -25,6 +26,14 @@ type Service struct {
 }
 
 func New(root string, a core.Agent, conn core.Connector, longWork bool) (*Service, error) {
+	return NewWithDrain(root, a, conn, longWork, new(core.DrainGate))
+}
+
+// NewWithDrain lets the preview and local API share a single daemon gate.
+func NewWithDrain(root string, a core.Agent, conn core.Connector, longWork bool, gate *core.DrainGate) (*Service, error) {
+	if gate == nil {
+		return nil, core.ErrInvalid
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
@@ -33,7 +42,7 @@ func New(root string, a core.Agent, conn core.Connector, longWork bool) (*Servic
 		return nil, err
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	s := &Service{longWork: longWork, root: root, agent: a, connector: conn, ctx: ctx, stop: stop, stores: map[string]*core.Store{}}
+	s := &Service{gate: gate, longWork: longWork, root: root, agent: a, connector: conn, ctx: ctx, stop: stop, stores: map[string]*core.Store{}}
 	for _, d := range entries {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue
@@ -61,6 +70,7 @@ func New(root string, a core.Agent, conn core.Connector, longWork bool) (*Servic
 	return s, nil
 }
 func (s *Service) start(p *core.Store) {
+	p.UseDrainGate(s.gate)
 	p.EnableWork(s.longWork)
 	s.wg.Go(func() { p.Serve(s.ctx, s.agent, s.connector, nil) })
 }

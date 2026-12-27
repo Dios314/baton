@@ -62,7 +62,7 @@ func observeWakeup(tx *sql.Tx, w Wakeup) (string, map[string]any, string, error)
 			return "", nil, "", invalid("not a script event")
 		}
 		reason := ""
-		if scriptOutcome(e) != "" || e.State == "suppressed" {
+		if e.State == "consumed" || e.State == "failed" || e.State == "suppressed" {
 			reason = "condition_met"
 		}
 		return reason, scriptFact(tx, e), "脚本 " + e.ScriptID + " · " + e.State, nil
@@ -70,25 +70,32 @@ func observeWakeup(tx *sql.Tx, w Wakeup) (string, map[string]any, string, error)
 	return "", nil, "", invalid("unknown condition")
 }
 
-func scriptOutcome(e Entry) string {
+// Consuming an event alone does not establish a successful Bash exit.
+func scriptOutcome(q reader, e Entry) string {
 	switch e.State {
 	case "consumed":
-		return "script.succeeded"
+		run, err := get[Run](q, "run", e.LastRun)
+		if err == nil && successfulScriptRun(e, run) {
+			return "script.succeeded"
+		}
+		return "script.failed"
 	case "failed":
 		return "script.failed"
 	}
 	return ""
 }
 
-func scriptFact(tx *sql.Tx, e Entry) map[string]any {
+func scriptFact(tx reader, e Entry) map[string]any {
 	facts := map[string]any{"event_id": e.ID, "script_id": e.ScriptID, "state": e.State, "run_id": e.LastRun}
 	if e.Error != "" {
 		facts["error"] = e.Error
 	}
 	if e.LastRun != "" {
-		if r, err := get[Run](tx, "run", e.LastRun); err == nil {
+		if r, err := get[Run](tx, "run", e.LastRun); err == nil && r.ID == e.LastRun && r.EventID == e.ID && r.ScriptID == e.ScriptID {
 			facts["script_version"] = r.ScriptVersion
-			if r.ExitCode != nil {
+			// An interrupted run may receive late accounting information.
+			// Its execution outcome remains unknown.
+			if r.ExitCode != nil && r.State != "interrupted" {
 				facts["exit_code"] = *r.ExitCode
 			}
 		}
@@ -191,6 +198,10 @@ func deliverWakeup(tx *sql.Tx, w *Wakeup, reason, key string, observed map[strin
 		rec.TaskID = t.ID
 		if t.Status != "waiting" || t.WakeupID != w.Key {
 			rec.State, rec.ProcessedAt = "withdrawn", &now
+		} else if t.VerificationPending() {
+			if err = finishTaskVerification(tx, &t, *w, &rec, now); err != nil {
+				return err
+			}
 		} else {
 			t.Status, t.WaitKind, t.WakeupID, t.ResumeReceiptID = "todo", "", "", rec.ID
 			t.ReadyMS, t.Error = 0, ""
@@ -295,6 +306,15 @@ func withdrawWakeup(tx *sql.Tx, w Wakeup, now time.Time) error {
 // Only the scheduler may create a wakeup delivery. Check before launch so
 // changes made while queued cannot silently switch the script under a rule.
 func wakeupDeliveryValid(tx *sql.Tx, e Entry) (bool, error) {
+	if isVerificationEvent(e) {
+		id, _ := e.Payload["verify_task_id"].(string)
+		t, err := get[Task](tx, "task", id)
+		if err != nil || !t.VerificationPending() || t.VerifyEventID != e.ID {
+			return false, nil
+		}
+		w, err := taskWakeup(tx, t)
+		return err == nil && verificationMatches(tx, t, w, e), nil
+	}
 	if e.Type != "wakeup.fired" {
 		return true, nil
 	}

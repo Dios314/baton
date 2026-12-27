@@ -22,6 +22,8 @@ baton task list report
 
 绑定的 Git 仓库保存源码、可选的 `plan.md` 和历史。项目快照保留任务、问答、运行记录和受管材料。迁移时另带仓库并重新绑定。详见[任务命令](docs/CLI.md#项目任务)和[API](docs/API.md#项目任务)。
 
+用 `baton project overview report` 查看任务进度、待办、唤醒、有效环境键名、验收和运行用量。会话内可用 `baton context --project`。任务可选 `--verify verify`，绑定已发布且禁用自动修复的 Bash 脚本。详见[任务恢复、验收与平滑升级](docs/STABILITY.md)。
+
 ## 一个用户，一个后台
 
 Linux / WSL2 开启 systemd 用户服务后，构建一次，将 `bin` 的绝对路径加入 PATH，保持二进制位置稳定。默认地址下第一次打开终端界面或执行 `baton init` 时会按需启用用户服务 `batond.service`。后续所有终端复用同一服务。

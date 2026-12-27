@@ -17,12 +17,13 @@ import (
 
 // Exercise the real HTTP client without opening a socket.
 type taskTransport struct {
-	t       *testing.T
-	enabled bool
-	list    []core.Task
-	paths   []string
-	writes  []string
-	bodies  [][]byte
+	t            *testing.T
+	enabled      bool
+	verification bool
+	list         []core.Task
+	paths        []string
+	writes       []string
+	bodies       [][]byte
 }
 
 func (s *taskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -43,6 +44,9 @@ func (s *taskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			health := map[string]bool{"long_work": true}
 			if s.enabled {
 				health["tasks"] = true
+			}
+			if s.verification {
+				health["task_verification"] = true
 			}
 			data = health
 		case "/api/projects":

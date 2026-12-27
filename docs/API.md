@@ -339,3 +339,7 @@ curl -sS "$p/work"
 ## Agent 自主管理订阅
 
 [持续规则、文件变化、Signal 与 Webhook、检查脚本及回执](SUBSCRIPTIONS.md)。
+
+## 项目运行与验收
+
+`GET /projects/{id}/overview` 读取当前项目的进度、调度和已报告用量。以 health 的 `project_overview`、`task_verification`、`daemon_drain` 为准。任务的新字段、完成语义和 `/daemon/drain`、`/daemon/resume` 见[稳定运行指南](STABILITY.md)。

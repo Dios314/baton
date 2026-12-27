@@ -233,6 +233,11 @@ func (m *model) send(op action) tea.Cmd {
 			m.notice = tasksDisabled
 			return nil
 		}
+		if !m.data.hasTaskVerification && verificationWrite(op.body) {
+			m.retry = nil
+			m.notice = "当前后端未启用 Bash 验收，请刷新"
+			return nil
+		}
 	}
 	if m.data.status.Status == "frozen" && op.path != "/projects" {
 		m.notice = "项目已冻结，请先在控制台核实并接管"
@@ -417,6 +422,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.show("唤醒详情 · "+one(v.key), func(w int) string { return wakeupDetail(v.explanation, w) })
 		}
 		return m, nil
+	case overviewOpened:
+		m.busy = false
+		if v.err != nil {
+			m.title, m.detail = "", nil
+			m.notice = one(v.err.Error())
+			return m, m.refresh()
+		}
+		m.show(overviewTitle, v.data.detail)
+		return m, nil
 	case taskOpened:
 		m.busy = false
 		if v.err != nil {
@@ -560,6 +574,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.title == quotaTitle && k == "r" {
 			return m, m.discover("quota", "", nil)
 		}
+		if m.title == overviewTitle && m.loc.page == dashboard && k == "r" {
+			return m, m.openOverview()
+		}
 		if k == "esc" || k == "enter" || k == "?" {
 			m.title, m.detail, m.file = "", nil, nil
 			m.layout(!m.loc.page.isTasks() && m.loc.page != timers)
@@ -587,6 +604,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.data.hasTasks {
 				help = m.taskHelp(w) + "\n\n" + help
+			}
+			if m.data.hasOverview && m.loc.project != "" {
+				help = "仪表盘按 o 查看当前项目摘要，r 刷新，Esc 返回。\n\n" + help
 			}
 			return help
 		})
@@ -665,6 +685,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.loc.page == dashboard {
 		switch k {
+		case "o":
+			return m, m.openOverview()
 		case "b":
 			return m, m.configureWorkspace()
 		case "c":

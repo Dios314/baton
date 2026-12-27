@@ -84,6 +84,25 @@ func wakeChange(tx *sql.Tx, kind, id string, value any) error {
 		if !ok || e.ScriptID == "" && receiptIn(e) == "" {
 			return nil
 		}
+		if e.ScriptID != "" && (e.State == "consumed" || e.State == "failed") {
+			// Rewriting an existing terminal record is not a new Bash exit.
+			var repeat bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records WHERE kind='event' AND id=?
+				AND data->>'state'=? AND COALESCE(data->>'last_run_id','')=?)`, id, e.State, e.LastRun).Scan(&repeat); err != nil || repeat {
+				return err
+			}
+		}
+		// A verifier is single-use. A developer must complete a fresh
+		// task run to obtain another attempt, even after preflight failed.
+		if isVerificationEvent(e) && e.State == "pending" {
+			previous, err := get[Entry](tx, "event", id)
+			if err == nil && previous.State != "claimed" {
+				return ErrConflict
+			}
+			if err != nil && !errors.Is(err, ErrMissing) {
+				return err
+			}
+		}
 		if e.State == "pending" && e.LastRun == "" {
 			// No delivery to track on initial enqueue. A manual retry after
 			// preflight failed can also have no run, but must reset its receipt.
@@ -165,6 +184,12 @@ func flushWakeChanges(tx *sql.Tx, now time.Time) error {
 			topic, subject = "task."+t.Status, id
 			triggerKey = fmt.Sprintf("task/%s/%d", id, t.Version)
 			facts = map[string]any{"task_id": id, "status": t.Status, "version": t.Version}
+			if t.Verify != "" {
+				facts["verify"], facts["verify_event_id"], facts["verify_attempts"] = t.Verify, t.VerifyEventID, t.VerifyAttempts
+				if t.Error != "" {
+					facts["error"] = t.Error
+				}
+			}
 		} else {
 			e, err := get[Entry](tx, kind, id)
 			if err != nil {
@@ -178,7 +203,7 @@ func flushWakeChanges(tx *sql.Tx, now time.Time) error {
 			if e.ScriptID == "" {
 				continue
 			}
-			topic, subject = scriptOutcome(e), e.ScriptID
+			topic, subject = scriptOutcome(tx, e), e.ScriptID
 			triggerKey = fmt.Sprintf("script/%s/%s/%d/%s", id, e.LastRun, e.Attempts, e.State)
 			if topic != "" {
 				facts = scriptFact(tx, e)

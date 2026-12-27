@@ -66,7 +66,9 @@ type Control struct {
 }
 
 type Store struct {
+	gate        *DrainGate
 	workEnabled atomic.Bool
+	preferWork  atomic.Bool // one ordinary turn after a due condition check
 	db          *sql.DB
 	dir         string
 	lock        *os.File
@@ -120,7 +122,7 @@ func openStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, dir: path, lock: lock, now: time.Now, wake: make(chan struct{}, 1)}
+	s := &Store{db: db, dir: path, lock: lock, now: time.Now, wake: make(chan struct{}, 1), gate: new(DrainGate)}
 	var version int
 	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err == nil && version > 1 {
 		err = invalid("unsupported database version %d", version)

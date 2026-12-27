@@ -171,6 +171,12 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 			statusChip = gold.Render("● " + label)
 		}
 	}
+	if hasProject && s.hasOverview {
+		if statusChip != "" {
+			statusChip += "  "
+		}
+		statusChip += badge.Render(" o 项目摘要 ")
+	}
 	heroLine := pair(hero, statusChip, w)
 
 	// Keyboard shortcuts, always included at the bottom of the body.

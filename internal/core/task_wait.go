@@ -35,7 +35,7 @@ func (in TaskWait) validate() error {
 
 // The script and the rule are written by the task's settlement transaction.
 // Follow one concrete invocation, never a later run of the same script.
-func startTaskWait(tx *sql.Tx, t *Task, r Run, in TaskWait, now time.Time) error {
+func startTaskWait(tx *sql.Tx, t *Task, r Run, in TaskWait, now time.Time, verify bool) error {
 	if in.RunID != r.ID {
 		return ErrConflict
 	}
@@ -53,16 +53,24 @@ func startTaskWait(tx *sql.Tx, t *Task, r Run, in TaskWait, now time.Time) error
 		if d.SHA == "" || d.AutoRepair {
 			return fmt.Errorf("%w: task wait requires a published script with auto_repair disabled", ErrConflict)
 		}
+		data := map[string]any{"wait_script_version": d.Version, "wait_script_sha256": d.SHA}
+		if verify {
+			data["verify_task_id"], data["verify_attempt"] = t.ID, t.VerifyAttempts+1
+		}
 		e, err := enqueue(tx, Event{
 			ProjectID: r.ProjectID, Thread: r.Thread, Source: "runtime", Key: "task.wait/" + r.ID,
 			Type: "script.run", ScriptID: d.ID,
-			Payload: map[string]any{"wait_script_version": d.Version, "wait_script_sha256": d.SHA},
+			Payload: data,
 		}, now)
 		if err != nil {
 			return err
 		}
-		if e.State != "pending" || e.Attempts != 0 {
+		if e.State != "pending" || e.Attempts != 0 || e.LastRun != "" {
 			return ErrConflict
+		}
+		if verify {
+			t.VerifyAttempts++
+			t.VerifyEventID, t.VerifyReceiptID = e.ID, ""
 		}
 		spec.Trigger = WakeupTrigger{Kind: "until", Condition: &WakeupCondition{
 			Type: "script_event", EventID: e.ID, All: "terminal",
