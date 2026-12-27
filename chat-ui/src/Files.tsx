@@ -14,7 +14,7 @@ import {
 } from 'antd'
 import { FileCard } from '@ant-design/x'
 import { useQuery } from '@tanstack/react-query'
-import { Copy, Download, FileCode2, FileText, FileSpreadsheet } from 'lucide-react'
+import { Copy, Link2, Download, FileCode2, FileText, FileSpreadsheet } from 'lucide-react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { api, fileURL, projectPath, type Attachment, type Artifact } from './api'
@@ -75,7 +75,15 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   )
 })
 
-export function CopyButton({ text, label = '复制消息' }: { text: string; label?: string }) {
+export function CopyButton({
+  text,
+  label = '复制消息',
+  link,
+}: {
+  text: string
+  label?: string
+  link?: boolean
+}) {
   const { message } = App.useApp()
   return (
     <Tooltip title={label}>
@@ -83,7 +91,7 @@ export function CopyButton({ text, label = '复制消息' }: { text: string; lab
         type="text"
         aria-label={label}
         size="small"
-        icon={<Copy size={15} />}
+        icon={link ? <Link2 size={16} /> : <Copy size={14} />}
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(text)
@@ -98,10 +106,23 @@ export function CopyButton({ text, label = '复制消息' }: { text: string; lab
 }
 
 function icon(name: string) {
-  if (/\.(csv|tsv|xlsx?)$/i.test(name)) return <FileSpreadsheet size={21} />
-  if (/\.(txt|md|pdf|docx?)$/i.test(name)) return <FileText size={21} />
-  return <FileCode2 size={21} />
+  if (/\.(csv|tsv|xlsx?)$/i.test(name)) return <FileSpreadsheet size={18} />
+  if (/\.(txt|md|pdf|docx?)$/i.test(name)) return <FileText size={18} />
+  return <FileCode2 size={18} />
 }
+// Override FileCard's extension palette for pending, received and generated files alike.
+export function ChatFile({ name, bytes }: { name: string; bytes: number }) {
+  return (
+    <FileCard
+      name={name}
+      byte={bytes}
+      type="file"
+      icon={icon(name)}
+      styles={{ icon: { color: 'var(--dim)' } }}
+    />
+  )
+}
+
 export function Uploaded({ file, project }: { file: Attachment; project: string }) {
   return (
     <a
@@ -110,7 +131,7 @@ export function Uploaded({ file, project }: { file: Attachment; project: string 
       href={fileURL(project, file)}
       aria-label={'下载 ' + file.name}
     >
-      <FileCard name={file.name} byte={file.bytes} type="file" icon={icon(file.name)} />
+      <ChatFile name={file.name} bytes={file.bytes} />
       <Download size={16} />
     </a>
   )
@@ -155,7 +176,7 @@ export function ArtifactCard({ project, file }: { project: string; file: Artifac
           type="button"
           onClick={() => setOpen(true)}
         >
-          <FileCard name={name} type="file" byte={file.bytes} icon={icon(name)} />
+          <ChatFile name={name} bytes={file.bytes} />
         </button>
         <Tooltip title="下载">
           <Button

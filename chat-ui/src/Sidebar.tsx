@@ -3,8 +3,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Empty, Flex, Form, Input, Modal, Select, Skeleton, Tooltip } from 'antd'
 import { Conversations } from '@ant-design/x'
 import { ChevronsUpDown, FolderClosed, PanelLeftClose, Plus, Search, SquarePen } from 'lucide-react'
-import { type Project, type Session, agentName, post, timeOf, titleOf } from './api'
+import { type Project, type Session, agentName, busy, post, timeOf, titleOf } from './api'
 import { AgentIcon, Brand } from './Icons'
+import './sidebar.css'
 
 function NewProject({ select, first }: { select: (project: string) => void; first: boolean }) {
   const [open, setOpen] = useState(false)
@@ -26,8 +27,9 @@ function NewProject({ select, first }: { select: (project: string) => void; firs
       <Tooltip title="新建项目">
         <Button
           aria-label="新建项目"
-          type={first ? 'primary' : 'text'}
-          icon={<Plus size={17} />}
+          type={first ? 'default' : 'text'}
+          block={first}
+          icon={<Plus size={16} />}
           onClick={() => {
             create.reset()
             setOpen(true)
@@ -62,9 +64,11 @@ function NewProject({ select, first }: { select: (project: string) => void; firs
             <Input.TextArea rows={3} />
           </Form.Item>
           {create.error && <Alert type="error" title={create.error.message} />}
-          <Button htmlType="submit" type="primary" block loading={create.isPending}>
-            创建并开始对话
-          </Button>
+          <Flex justify="flex-end">
+            <Button htmlType="submit" type="primary" loading={create.isPending}>
+              创建并开始对话
+            </Button>
+          </Flex>
         </Form>
       </Modal>
     </>
@@ -77,12 +81,14 @@ function timestamp(at: string) {
     ? timeOf(at)
     : date.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
 }
+
 const states: Record<string, string> = {
   running: '执行中',
   pending: '排队中',
   waiting_human: '待回答',
   failed: '运行异常',
 }
+
 export function Sidebar({
   projects,
   project,
@@ -103,112 +109,129 @@ export function Sidebar({
   close: () => void
 }) {
   const [search, setSearch] = useState('')
-  const matches = sessions.filter((s) =>
-    [titleOf(s), agentName(s.agent), s.thread_id]
-      .join(' ')
-      .toLowerCase()
-      .includes(search.toLowerCase().trim()),
-  )
+  const query = search.trim().toLowerCase()
+  const agentFor = (s: Session) =>
+    s.agent || (s.chat_agent === 'default' ? project?.profile_agent || project?.agent : s.chat_agent)
+  const matches = query
+    ? sessions.filter((s) =>
+        [titleOf(s), agentName(agentFor(s)), s.thread_id].join(' ').toLowerCase().includes(query),
+      )
+    : sessions
+  const projectHint = projects.length ? '请选择项目' : '请先新建项目'
+  const sessionHint = query ? '无匹配会话' : '还没有会话'
+
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="项目与会话">
       <div className="side-head">
-        <Flex gap={10} align="center" className="wordmark">
+        <span className="wordmark">
           <Brand />
           Baton
-        </Flex>
-        <Button aria-label="收起侧栏" type="text" icon={<PanelLeftClose size={18} />} onClick={close} />
+        </span>
+        <Tooltip title="收起侧栏">
+          <Button aria-label="收起侧栏" type="text" icon={<PanelLeftClose size={17} />} onClick={close} />
+        </Tooltip>
       </div>
-      <Flex align="center" className="project-label" justify="space-between">
-        <span>项目</span>
-        <NewProject first={!projects.length} select={choose} />
-      </Flex>
-      {!!projects.length && (
-        <Select
-          className="project-picker"
-          aria-label="切换项目"
-          placeholder="选择项目"
-          showSearch={{ optionFilterProp: ['label', 'value'] }}
-          value={project?.project_id}
-          onChange={choose}
-          prefix={<FolderClosed size={17} />}
-          suffixIcon={<ChevronsUpDown size={16} />}
-          options={projects.map((p) => ({ value: p.project_id, label: p.title || p.project_id }))}
-          optionRender={(o) => (
-            <div className="project-option">
-              <div>{o.label}</div>
-              <small>{o.value}</small>
-            </div>
-          )}
-        />
-      )}
-      {project && (
-        <>
-          <Button
-            type="primary"
-            className="new-chat"
-            icon={<SquarePen size={16} />}
-            onClick={() => switchTo('')}
-          >
-            新建会话
-          </Button>
-          <div className="session-title">
-            会话 <span>{sessions.length}</span>
-          </div>
-          <Input
-            allowClear
-            variant="filled"
-            prefix={<Search size={15} />}
-            placeholder="搜索会话"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+
+      <div className="project-row">
+        {!!projects.length && (
+          <Select
+            className="project-picker"
+            aria-label="切换项目"
+            variant="borderless"
+            placeholder="选择项目"
+            showSearch={{ optionFilterProp: ['label', 'value'] }}
+            value={project?.project_id}
+            onChange={choose}
+            prefix={<FolderClosed size={16} />}
+            suffixIcon={<ChevronsUpDown size={15} />}
+            options={projects.map((p) => ({ value: p.project_id, label: p.title || p.project_id }))}
+            optionRender={(o) => (
+              <div className="project-option">
+                <div>{o.label}</div>
+                <small>{o.value}</small>
+              </div>
+            )}
           />
-          {loading ? (
-            <Skeleton active />
-          ) : !matches.length ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description={search ? '无匹配会话' : '还没有会话'}
-            />
-          ) : (
-            <Conversations
-              className="sessions"
-              aria-label="会话列表"
-              activeKey={active || ''}
-              onActiveChange={switchTo}
-              items={matches.map((s) => {
-                const agent =
-                  s.agent ||
-                  (s.chat_agent === 'default' ? project.profile_agent || project.agent : s.chat_agent)
-                return {
-                  key: s.thread_id,
-                  icon: <AgentIcon name={agent} size={33} />,
-                  label: (
-                    <span
-                      className="session-item"
-                      title={titleOf(s)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          switchTo(s.thread_id)
-                        }
-                      }}
-                    >
-                      <span className="session-line">
-                        <strong>{titleOf(s)}</strong>
-                        <time>{timestamp(s.updated_at)}</time>
-                      </span>
-                      <span className="session-meta">
-                        {agentName(agent)} <span>·</span> {states[s.state] || s.turns + ' 轮'}
-                      </span>
+        )}
+        <NewProject first={!projects.length} select={choose} />
+      </div>
+      <Input
+        className="session-search"
+        aria-label="搜索会话"
+        placeholder="搜索会话"
+        prefix={<Search size={15} />}
+        disabled={!project}
+        allowClear
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+
+      <div className="session-title">
+        <h2>
+          会话 <span>{sessions.length}</span>
+        </h2>
+        <Button
+          type="text"
+          className="new-chat"
+          aria-label="新建会话"
+          icon={<SquarePen size={15} />}
+          disabled={!project}
+          onClick={() => switchTo('')}
+        >
+          新建
+        </Button>
+      </div>
+      {loading ? (
+        <Skeleton className="session-loading" active avatar={{ size: 32 }} paragraph={{ rows: 1 }} />
+      ) : !project || !matches.length ? (
+        <Empty
+          className="session-empty"
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={<span role="status">{project ? sessionHint : projectHint}</span>}
+        />
+      ) : (
+        <Conversations
+          className="sessions"
+          aria-label="会话列表"
+          activeKey={active || ''}
+          onActiveChange={switchTo}
+          items={matches.map((s) => {
+            const agent = agentFor(s)
+            const title = titleOf(s) || s.thread_id
+            return {
+              key: s.thread_id,
+              icon: <AgentIcon name={agent} size={32} />,
+              label: (
+                <span
+                  className="session-item"
+                  title={title}
+                  role="button"
+                  aria-current={active === s.thread_id}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      switchTo(s.thread_id)
+                    }
+                  }}
+                >
+                  <span className="session-line">
+                    <strong>{title}</strong>
+                    <time dateTime={s.updated_at}>{timestamp(s.updated_at)}</time>
+                  </span>
+                  <span className="session-meta">
+                    <span className="session-agent">{agentName(agent)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span data-state={busy(s) ? 'busy' : s.state}>
+                      {states[s.state] || s.turns + ' 轮'}
                     </span>
-                  ),
-                }
-              })}
-            />
-          )}
-        </>
+                  </span>
+                </span>
+              ),
+            }
+          })}
+        />
       )}
     </aside>
   )

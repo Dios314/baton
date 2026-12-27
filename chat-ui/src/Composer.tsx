@@ -1,10 +1,11 @@
 import { type RefObject, useState, useRef, useEffect } from 'react'
 import { Alert, App, Button, Flex, Image, Select, Tooltip, Upload } from 'antd'
-import { FileCard, Sender } from '@ant-design/x'
+import { Sender } from '@ant-design/x'
 import type { SenderRef } from '@ant-design/x/es/sender'
-import { ArrowUp, Paperclip, X, ChevronDown, FileIcon } from 'lucide-react'
+import { ArrowUp, Paperclip, X, ChevronDown } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { agentName, isPicture, submit, type Draft, type Agent, type Project, type Session } from './api'
+import { ChatFile } from './Files'
 import { AgentIcon } from './Icons'
 
 export function fresh(thread?: string): Draft {
@@ -29,7 +30,7 @@ function Pending({ file, remove }: { file: File; remove: () => void }) {
       {url ? (
         <Image width={52} height={52} src={url} alt={file.name} style={{ objectFit: 'cover' }} />
       ) : (
-        <FileCard type="file" icon={<FileIcon size={20} />} name={file.name} byte={file.size} />
+        <ChatFile name={file.name} bytes={file.size} />
       )}
       <Button
         shape="circle"
@@ -45,6 +46,8 @@ function Pending({ file, remove }: { file: File; remove: () => void }) {
 export function Composer({
   project,
   agents,
+  current,
+  selection,
   session,
   draft,
   update,
@@ -54,6 +57,8 @@ export function Composer({
 }: {
   project: Project
   agents: Agent[]
+  current?: string
+  selection: string
   session?: Session
   draft: Draft
   update: (draft: Draft) => void
@@ -63,8 +68,6 @@ export function Composer({
 }) {
   const { message } = App.useApp()
   const query = useQueryClient()
-  const active = draft.agent ?? session?.chat_agent ?? 'default'
-  const current = active === 'default' ? project.profile_agent || project.agent : active
   const [drag, setDrag] = useState(false)
   const pending = useRef(false)
   const mutation = useMutation({
@@ -132,13 +135,13 @@ export function Composer({
         ref={input}
         className="editor"
         suffix={false}
-        placeholder="发消息给 Agent，或拖入附件…"
+        placeholder={drag ? '松开添加附件' : `发消息给 ${agentName(current)}…`}
         value={draft.text}
         readOnly={blocked}
         onChange={(text) => edit({ text })}
         onPasteFile={(files) => attach(Array.from(files))}
         onSubmit={send}
-        autoSize={{ minRows: 2, maxRows: 7 }}
+        autoSize={{ minRows: 1, maxRows: 7 }}
         header={
           !!draft.files.length && (
             <div className="pending-files">
@@ -154,7 +157,7 @@ export function Composer({
         }
         footer={(_, { components: { SendButton } }) => (
           <Flex justify="space-between" align="center">
-            <Flex align="center" gap={6} className="tools">
+            <Flex align="center" gap={4} className="tools">
               <Upload
                 showUploadList={false}
                 multiple
@@ -169,7 +172,7 @@ export function Composer({
                     type="text"
                     disabled={blocked}
                     aria-label="添加附件"
-                    icon={<Paperclip size={19} />}
+                    icon={<Paperclip size={17} />}
                   />
                 </Tooltip>
               </Upload>
@@ -178,31 +181,33 @@ export function Composer({
                 aria-label="选择 Agent"
                 variant="borderless"
                 disabled={blocked}
-                value={active}
+                value={selection}
                 options={options}
                 labelRender={() => (
                   <Flex gap={7} align="center">
-                    <AgentIcon name={current} size={19} />
-                    {agentName(current)}
+                    <AgentIcon name={current} size={16} />
+                    <span>{agentName(current)}</span>
                   </Flex>
                 )}
                 className="agent-picker"
-                suffixIcon={<ChevronDown size={15} />}
+                suffixIcon={<ChevronDown size={13} />}
                 popupMatchSelectWidth={230}
                 onChange={(agent) => edit({ agent })}
               />
             </Flex>
-            <SendButton
-              className="submit"
-              aria-label="发送"
-              disabled={!ready}
-              loading={mutation.isPending}
-              icon={<ArrowUp size={20} strokeWidth={2.3} />}
-            />
+            <Flex align="center" gap={12}>
+              <span className="hint">{drag ? '松开添加附件' : 'Shift + Enter 换行'}</span>
+              <SendButton
+                className="submit"
+                aria-label="发送"
+                disabled={!ready}
+                loading={mutation.isPending}
+                icon={<ArrowUp size={17} strokeWidth={2.3} />}
+              />
+            </Flex>
           </Flex>
         )}
       />
-      <div className="hint">{drag ? '松开添加附件' : 'Enter 发送 · Shift + Enter 换行'}</div>
     </section>
   )
 }

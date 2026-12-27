@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { Alert, Button, Flex, Image, Spin } from 'antd'
 import { Bubble } from '@ant-design/x'
-import { ClipboardList, FileSearch, ListChecks } from 'lucide-react'
+import { ArrowUpRight, ClipboardList, FileSearch, ListChecks } from 'lucide-react'
 import {
   type Artifact,
   type Session,
@@ -13,35 +13,35 @@ import {
   timeline,
   timeOf,
 } from './api'
-import { AgentIcon, Brand } from './Icons'
+import { AgentIcon } from './Icons'
 import { ArtifactCard, CopyButton, Markdown, Uploaded } from './Files'
 import { QuestionCard } from './Question'
 
-export function Welcome({ choose }: { choose: (message: string) => void }) {
+const starters = [
+  {
+    icon: ClipboardList,
+    label: '总结项目进展和阻塞项',
+    prompt: '请总结项目当前的进展、阻塞项和下一步。',
+  },
+  {
+    icon: ListChecks,
+    label: '按目标拆分开发任务',
+    prompt: '请根据项目目标拆分任务，列出依赖和验收条件。',
+  },
+  { icon: FileSearch, label: '检查最新产物', prompt: '请检查最新的项目产物，列出需要我确认的问题。' },
+]
+export function Welcome({ agent, choose }: { agent?: string; choose: (message: string) => void }) {
   return (
     <div className="welcome">
-      <Brand large />
-      <h1>从哪里开始？</h1>
-      <p>让 Agent 查看项目、安排任务，或直接发来文件。</p>
-      <Flex gap={10} wrap justify="center">
-        <Button
-          icon={<ClipboardList size={16} />}
-          onClick={() => choose('请总结项目当前的进展、阻塞项和下一步。')}
-        >
-          了解进展
-        </Button>
-        <Button
-          icon={<ListChecks size={16} />}
-          onClick={() => choose('请根据项目目标拆分任务，列出依赖和验收条件。')}
-        >
-          拆分任务
-        </Button>
-        <Button
-          icon={<FileSearch size={16} />}
-          onClick={() => choose('请检查最新的项目产物，列出需要我确认的问题。')}
-        >
-          检查产物
-        </Button>
+      <AgentIcon name={agent} size={52} />
+      <h1>与 {agentName(agent)} 对话</h1>
+      <Flex vertical gap={8} className="starters">
+        {starters.map(({ icon: Icon, label, prompt }) => (
+          <Button key={label} icon={<Icon size={16} />} onClick={() => choose(prompt)}>
+            {label}
+            <ArrowUpRight size={14} />
+          </Button>
+        ))}
       </Flex>
     </div>
   )
@@ -62,9 +62,8 @@ function UserMessage({
     <Bubble
       placement="end"
       className="user-message"
-      header={<time>{timeOf(event.occurred_at)}</time>}
       content={
-        <div className="user-content">
+        <div className="user-content" title={timeOf(event.occurred_at)}>
           {!!event.images?.length && (
             <div className="user-images">
               <Image.PreviewGroup>
@@ -158,11 +157,12 @@ export function Timeline({
                 <Bubble
                   variant="borderless"
                   className="reply"
-                  avatar={<AgentIcon name={row.message.agent || session.agent} size={34} />}
-                  header={
-                    <Flex align="center" gap={10}>
+                  footer={
+                    <Flex align="center" gap={6} className="reply-meta">
+                      <AgentIcon name={row.message.agent || session.agent} size={14} />
                       <strong>{agentName(row.message.agent || session.agent)}</strong>
-                      <time>{timeOf(row.at)}</time>
+                      <span aria-hidden>·</span>
+                      <time dateTime={row.at}>{timeOf(row.at)}</time>
                       <CopyButton text={row.message.text} />
                     </Flex>
                   }

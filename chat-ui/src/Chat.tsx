@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
-import { Alert, Button, Drawer, Flex, Grid, Result, Skeleton, Tooltip } from 'antd'
+import { Alert, Button, Drawer, Grid, Result, Skeleton, Tooltip } from 'antd'
 import type { SenderRef } from '@ant-design/x/es/sender'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Files, PanelLeftOpen } from 'lucide-react'
 import {
+  agentName,
   api,
   artifactsIn,
   busy,
@@ -16,6 +17,7 @@ import {
   type Session,
   type Thread,
 } from './api'
+import { AgentIcon } from './Icons'
 import { Sidebar } from './Sidebar'
 import { Composer, fresh } from './Composer'
 import { Timeline, Welcome } from './Timeline'
@@ -129,6 +131,8 @@ export function Chat() {
   const scope = id + '/' + (current || '')
   const empty = useMemo(() => fresh(current), [scope])
   const draft = drafts[scope] || empty
+  const selection = draft.agent ?? session?.chat_agent ?? 'default'
+  const nextAgent = selection === 'default' ? project?.profile_agent || project?.agent : selection
   function update(value: Draft) {
     setDrafts((prev) => ({ ...prev, [scope]: value }))
   }
@@ -183,7 +187,7 @@ export function Chat() {
         <Drawer
           open={drawer}
           placement="left"
-          size={296}
+          size="min(var(--rail), 100vw)"
           closable={false}
           onClose={() => setDrawer(false)}
           styles={{ body: { padding: 0 } }}
@@ -201,17 +205,23 @@ export function Chat() {
               onClick={() => (desktop ? setCollapsed(false) : setDrawer(true))}
             />
           )}
-          <Flex align="center" gap={10} className="trail">
-            <span>{project?.title || 'Baton'}</span>
-            <ChevronRight size={15} />
-            <strong>{title}</strong>
-          </Flex>
-          {session && <CopyButton text={location.href} label="复制会话链接" />}
+          <div className="trail">
+            {project && (
+              <span className="context">
+                <AgentIcon name={nextAgent} size={20} />
+                <span>{desktop && !collapsed ? agentName(nextAgent) : project.title}</span>
+                <ChevronRight size={14} />
+              </span>
+            )}
+            <strong title={title}>{title}</strong>
+          </div>
+          {session && <CopyButton text={location.href} label="复制会话链接" link />}
           {project && (
             <Tooltip title="查看产物">
               <Button
                 aria-label="查看产物"
                 className="open-artifacts"
+                type="text"
                 icon={<Files size={16} />}
                 onClick={() => {
                   setArtifacts(true)
@@ -272,6 +282,7 @@ export function Chat() {
               <div className="loading" />
             ) : (
               <Welcome
+                agent={nextAgent}
                 choose={(text) => {
                   update({ ...draft, text, key: crypto.randomUUID() })
                   input.current?.focus()
@@ -284,6 +295,8 @@ export function Chat() {
               project={project}
               session={session}
               agents={health.data.agents}
+              current={nextAgent}
+              selection={selection}
               draft={draft}
               update={update}
               onSent={sent}

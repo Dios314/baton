@@ -163,13 +163,27 @@ try {
     const el = document.querySelector('.transcript')
     return el.scrollHeight - el.clientHeight - el.scrollTop < 3
   })
+  async function checkReadingColumn() {
+    const log = await page.locator('.timeline').boundingBox()
+    const composer = await page.locator('.editor').boundingBox()
+    assert.ok(Math.abs(log.x - composer.x) < 1 && Math.abs(log.width - composer.width) < 1)
+    assert.ok(await page.locator('.transcript').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  }
+  await checkReadingColumn()
   await shot('chat')
+  await button('收起侧栏').click()
+  await button('展开侧栏').waitFor()
+  await checkReadingColumn()
+  await button('展开侧栏').click()
+  await button('收起侧栏').waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await button('展开侧栏').waitFor()
   await page.waitForFunction(() => {
     const el = document.querySelector('.transcript')
     return el.scrollHeight - el.clientHeight - el.scrollTop < 3
   })
+  await checkReadingColumn()
+  assert.equal(await page.locator('.trail .context').innerText(), 'Atlas 服务平台')
   await shot('mobile')
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await button('展开侧栏').click()
@@ -191,6 +205,10 @@ try {
   await button('新建会话').click()
   assert.equal(await page.locator('.transcript').count(), 0)
   await shot('welcome')
+  await button('检查最新产物').click()
+  assert.match(await chat.inputValue(), /检查最新的项目产物/)
+  assert.equal(new URL(page.url()).searchParams.get('session'), '')
+  await chat.fill('')
   const binary = {
     name: '样例.bin',
     mimeType: 'application/octet-stream',
@@ -229,6 +247,8 @@ try {
   assert.match(newID, /^p-/)
   await page.locator('.agent-picker').click()
   await page.locator('.ant-select-item-option-content').filter({ hasText: 'Claude Code' }).first().click()
+  await page.getByRole('heading', { name: '与 Claude Code 对话' }).waitFor()
+  assert.equal(await chat.getAttribute('placeholder'), '发消息给 Claude Code…')
   await pick([csv])
   await button('移除 接口延迟.csv').click()
   assert.equal(await button('移除 接口延迟.csv').count(), 0)
