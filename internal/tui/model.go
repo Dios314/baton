@@ -217,6 +217,11 @@ func (m *model) send(op action) tea.Cmd {
 	}
 	switch op.body.(type) {
 	case core.WakeupSpec, wakeupUpdate, wakeupRevision:
+		if !m.data.hasSubscriptions && subscriptionWrite(op) {
+			m.retry = nil
+			m.notice = "当前后端未启用订阅"
+			return nil
+		}
 		if !m.data.hasWakeups {
 			m.retry = nil
 			m.notice = "当前后端未启用唤醒"
@@ -575,6 +580,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.show("键盘操作", func(w int) string {
 			help := helpText
 			if m.data.hasWakeups {
+				if m.data.hasSubscriptions {
+					help = subscriptionHelp + "\n\n" + help
+				}
 				help = wakeupHelp + "\n\n" + help
 			}
 			if m.data.hasTasks {
@@ -586,7 +594,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "r":
 		m.thumbs = thumbnails{}
 		return m, m.refresh()
-	case "p":
+	case "p", "P":
+		if k == "p" && m.ready && m.subscriptionSelected() {
+			return m, m.wakeupKey(k)
+		}
 		m.projectHome = m.loc.page == dashboard || m.loc.page == sessionList
 		return m, m.goTo(projects)
 	case "0":
@@ -620,6 +631,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case timers:
 			switch k {
+			case "b":
+				if m.data.hasSubscriptions {
+					return m, m.newSubscription()
+				}
+				return m, nil
 			case "w":
 				return m, m.newWakeup()
 			case "esc":

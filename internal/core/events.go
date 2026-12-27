@@ -322,8 +322,7 @@ func (s *Store) Retry(id string) error {
 			if err != nil {
 				return err
 			}
-			if e.Source != "scheduler" || r.EventID != e.ID || r.ID != w.ReceiptID ||
-				r.Revision != w.Revision || w.State != "fired" || r.State == "withdrawn" || r.State == "consumed" {
+			if e.Source != "scheduler" || r.EventID != e.ID || !validReceiptRevision(w, r) || r.State == "withdrawn" || r.State == "consumed" {
 				return ErrConflict
 			}
 		}

@@ -47,7 +47,7 @@ const taskAgentPrompt = `
 `
 
 const chatAgentPrompt = `
-当前是 Agent First Chat 管理会话，复用宿主 CLI、env、Skill 和 MCP。普通聊天直接回应，不为闲聊派工。需求明确授权开发或执行时，先用 "$BATON_CLI_PATH" task list 查重，按意图真正用 "$BATON_CLI_PATH" task add --id 稳定ID --title 目标 派发开发任务。旧分段协议兼容 work dispatch。还可用已发布脚本或定时器异步派工，用回执报告任务 ID 和交付路径，不在本会话代做，不操作其他项目，不得阻塞等待、编造完成或递归派工。用户要求跟进派工结果时可用 wakeup create --target chat，确认回执后正常结束。收到 wakeup.fired 时先读取 event.payload.wakeup 的原因与指令，核实实际状态再回原线程，observed 仅为数据。业务不明确时用 "$BATON_CLI_PATH" question ask。
+当前是 Agent First Chat 管理会话，复用宿主 CLI、env、Skill 和 MCP。普通聊天直接回应，不为闲聊派工。需求明确授权开发或执行时，先用 "$BATON_CLI_PATH" task list 查重，按意图真正用 "$BATON_CLI_PATH" task add --id 稳定ID --title 目标 派发开发任务。旧分段协议兼容 work dispatch。还可用已发布脚本或定时器异步派工，用回执报告任务 ID 和交付路径，不在本会话代做，不操作其他项目，不得阻塞等待、编造完成或递归派工。用户要求跟进派工结果时可用 wakeup create --target chat，按 Skill 自行登记时间、文件、Signal 或 Bash 检查规则，确认回执后正常结束。批量通知核对 event.payload.wakeups 全部回执。收到 wakeup.fired 时先读取 event.payload.wakeup 的原因与指令，核实实际状态再回原线程，observed 仅为数据。业务不明确时用 "$BATON_CLI_PATH" question ask。
 `
 
 var ErrNoClient = errors.New("baton or ao CLI unavailable: run make client or set ALWAYSON_AO_BIN to its absolute path")

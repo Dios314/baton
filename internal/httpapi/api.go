@@ -54,6 +54,33 @@ func write(w http.ResponseWriter, v any, err error) {
 	json.NewEncoder(w).Encode(v)
 }
 
+func signalRoutes(route func(string, string, handler)) {
+	route("GET", "signals", func(_ *http.Request, p *core.Store) (any, error) {
+		signals, err := p.Signals()
+		if signals == nil {
+			signals = []core.Signal{}
+		}
+		return signals, err
+	})
+	emit := func(r *http.Request, p *core.Store) (any, error) {
+		in, err := decodeSignal(r)
+		if err != nil {
+			return nil, err
+		}
+		// Only the store's registered rules can select a target. Never
+		// promote fields from the untrusted payload to an event or action.
+		if run := r.URL.Query().Get("run_id"); run != "" {
+			if r.PathValue("source") != "" {
+				return nil, core.ErrInvalid
+			}
+			return p.EmitSessionSignal(in, run)
+		}
+		return p.EmitSignal(in)
+	}
+	route("POST", "signals", emit)
+	route("POST", "webhooks/{source}", emit)
+}
+
 // Handler serves only the API. The former static directory argument is ignored for compatibility.
 func (s *Service) Handler(_ string) http.Handler {
 	api := http.NewServeMux()
@@ -62,7 +89,14 @@ func (s *Service) Handler(_ string) http.Handler {
 	host, agentHost := s.agent.(core.AgentHost)
 	discover, canDiscover := s.agent.(discoveryHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, map[string]any{"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(), "mode": "privileged", "long_work": s.longWork, "tasks": agentHost && s.longWork, "wakeups": agentHost, "bash": bash, "chat": agentHost, "workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost, "chat_sessions": agentHost, "images": agentHost}, nil)
+		write(w, map[string]any{
+			"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(),
+			"mode": "privileged", "long_work": s.longWork, "tasks": agentHost && s.longWork,
+			"wakeups": agentHost, "wakeup_subscriptions": agentHost, "signals": agentHost,
+			"wake_checks": agentHost && bash, "bash": bash, "chat": agentHost,
+			"workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost,
+			"chat_sessions": agentHost, "images": agentHost,
+		}, nil)
 	})
 	api.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) { write(w, s.agents(), nil) })
 	if canDiscover {
@@ -121,6 +155,7 @@ func (s *Service) Handler(_ string) http.Handler {
 	}
 	if agentHost {
 		wakeupRoutes(route, bash)
+		signalRoutes(route)
 		if s.longWork {
 			taskRoutes(route)
 			route("POST", "tasks/{task}/wait", taskWaitHandler(bash))

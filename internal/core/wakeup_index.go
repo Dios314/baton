@@ -2,6 +2,7 @@ package core
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -11,6 +12,8 @@ import (
 const wakeSchema = `
 CREATE UNIQUE INDEX IF NOT EXISTS wake_once ON records(data->>'key',data->>'revision',data->>'trigger_key') WHERE kind='wakeup_receipt';
 CREATE INDEX IF NOT EXISTS wake_history ON records(data->>'key',seq) WHERE kind='wakeup_receipt';
+CREATE INDEX IF NOT EXISTS wake_batch ON records(data->>'leader_id') WHERE kind='wakeup_receipt';
+CREATE INDEX IF NOT EXISTS wake_probe_due ON records(data->>'state',data->>'check_due_ms') WHERE kind='wakeup' AND data->>'check_due_ms' IS NOT NULL;
 CREATE TABLE IF NOT EXISTS wake_refs(topic TEXT, rule TEXT, PRIMARY KEY(topic,rule)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS wake_rule ON wake_refs(rule);
 CREATE TABLE IF NOT EXISTS wake_changes(kind TEXT, id TEXT, PRIMARY KEY(kind,id)) WITHOUT ROWID;
@@ -30,11 +33,17 @@ func indexWakeup(tx *sql.Tx, w Wakeup) error {
 			for _, id := range c.IDs {
 				topics = append(topics, "task/"+id)
 			}
-		} else {
+		} else if c.Type == "file" {
+			topics = append(topics, "doc/"+c.Path)
+		} else if c.Type == "script_event" {
 			topics = append(topics, "event/"+c.EventID)
 		}
 	} else if tr.Kind == "on" {
-		topics = append(topics, "on/"+tr.Event+"/"+tr.TaskID+tr.ScriptID)
+		subject := tr.TaskID + tr.ScriptID + tr.Path
+		if tr.Event == "signal" {
+			subject = tr.Source + "/" + tr.SignalType
+		}
+		topics = append(topics, "on/"+tr.Event+"/"+subject)
 	}
 	for _, topic := range topics {
 		if _, err := tx.Exec("INSERT OR IGNORE INTO wake_refs(topic,rule) VALUES(?,?)", topic, w.Key); err != nil {
@@ -86,6 +95,18 @@ func wakeChange(tx *sql.Tx, kind, id string, value any) error {
 				return nil
 			}
 		}
+	case "doc":
+		doc, ok := value.(Document)
+		if !ok {
+			return invalid("expected document")
+		}
+		old, err := get[Document](tx, "doc", id)
+		if err != nil && !errors.Is(err, ErrMissing) {
+			return err
+		}
+		if old.SHA == doc.SHA && old.Deleted == doc.Deleted {
+			return nil
+		}
 	case "task":
 		// Editing the title or priority of a blocked task is not a new block.
 		if t, ok := value.(Task); ok && t.Status == "blocked" {
@@ -119,6 +140,12 @@ func flushWakeChanges(tx *sql.Tx, now time.Time) error {
 		if _, err = tx.Exec("DELETE FROM wake_changes WHERE kind=? AND id=?", kind, id); err != nil {
 			return err
 		}
+		if kind == "doc" {
+			if err := fireDocument(tx, id, now); err != nil {
+				return err
+			}
+			continue
+		}
 		var topic, subject, triggerKey string
 		var facts map[string]any
 		if kind == "task" {
@@ -144,7 +171,7 @@ func flushWakeChanges(tx *sql.Tx, now time.Time) error {
 				return err
 			}
 			if rid := receiptIn(e); rid != "" {
-				if err = trackReceipt(tx, e, rid, now); err != nil {
+				if err = trackBatch(tx, e, rid, now); err != nil {
 					return err
 				}
 			}
@@ -152,7 +179,7 @@ func flushWakeChanges(tx *sql.Tx, now time.Time) error {
 				continue
 			}
 			topic, subject = scriptOutcome(e), e.ScriptID
-			triggerKey = fmt.Sprintf("script/%s/%d/%s", id, e.Attempts, e.State)
+			triggerKey = fmt.Sprintf("script/%s/%s/%d/%s", id, e.LastRun, e.Attempts, e.State)
 			if topic != "" {
 				facts = scriptFact(tx, e)
 			}
@@ -197,6 +224,18 @@ func trackReceipt(tx *sql.Tx, e Entry, id string, now time.Time) error {
 	}
 	if r.State == "withdrawn" {
 		return nil
+	}
+	if e.State == "claimed" && e.Type == "wakeup.fired" && r.LeaderID == "" {
+		w, err := get[Wakeup](tx, "wakeup", r.Key)
+		if err != nil {
+			return err
+		}
+		if recurring(w) && w.Cooldown > 0 && w.Revision == r.Revision {
+			w.LastStartedMS = now.UnixMilli()
+			if err := put(tx, "wakeup", w.Key, w); err != nil {
+				return err
+			}
+		}
 	}
 	r.RunID = e.LastRun
 	switch e.State {

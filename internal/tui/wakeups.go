@@ -55,11 +55,22 @@ func wakeupCondition(t core.WakeupTrigger) string {
 		}
 		return fmt.Sprintf("%d 秒后", t.After)
 	case "on":
+		switch t.Event {
+		case "file.changed", "file.deleted":
+			return t.Event + " " + t.Path
+		case "signal":
+			return "signal " + t.Source + " " + t.SignalType
+		}
 		return strings.TrimSpace(t.Event + " " + t.TaskID + t.ScriptID)
 	case "until":
 		if c := t.Condition; c != nil {
 			text := strings.Join(c.IDs, ", ") + " 全部" + state(c.All)
-			if c.Type == "script_event" {
+			switch c.Type {
+			case "file":
+				text = "file " + c.All + " " + c.Path
+			case "check":
+				text = fmt.Sprintf("check %s · 每 %d 秒", c.CheckID, c.Interval)
+			case "script_event":
 				text = "脚本事件 " + c.EventID + " 终态"
 			}
 			if c.WakeOnBlocked {
@@ -92,6 +103,17 @@ func wakeupTime(r core.Wakeup) string {
 		return stamp(time.UnixMilli(r.DueMS))
 	}
 	return "—"
+}
+
+// Reserve space for a mode/count column only when the original table
+// still fits. Compact tables show the selected route and condition below.
+const modeColumnWidth = 16
+
+func (s snapshot) wakeupTableWidth(w int) int {
+	if s.hasSubscriptions && w >= 32+modeColumnWidth+2 {
+		return w - modeColumnWidth - 2
+	}
+	return w
 }
 
 func wakeupColumns(w int) []table.Column {
@@ -158,11 +180,24 @@ func (m *model) wakeupKey(key string) tea.Cmd {
 	if key == "enter" || key == "v" {
 		return m.openWakeup(r.Key, key == "v")
 	}
-	if r.Revision < 1 || (r.State != "armed" && !(key == "x" && r.State == "fired")) {
+	paused := r.State == "paused" && m.subscriptionSelected()
+	allowed := r.State == "armed" || (paused && key != "!") || (r.State == "fired" && key == "x")
+	if r.Revision < 1 || !allowed {
 		m.notice = "当前状态不支持此操作"
 		return nil
 	}
-	if key == "e" {
+	var op, prompt, note string
+	switch key {
+	case "p":
+		if !m.subscriptionSelected() {
+			return nil
+		}
+		if paused {
+			op, prompt, note = "resume", "恢复并复核？可能立即唤醒", "已恢复订阅并请求复核"
+		} else {
+			op, prompt, note = "pause", "暂停订阅？将撤回未领取的唤醒", "已暂停订阅"
+		}
+	case "e":
 		if r.Target.Kind == "task" {
 			m.notice = "任务等待不可改期，按 x 取消并阻塞原任务"
 			return nil
@@ -172,13 +207,15 @@ func (m *model) wakeupKey(key string) tea.Cmd {
 			return nil
 		}
 		return m.editWakeup(r)
-	}
-	op, prompt, note := "check", "立即复核？可能启动运行", "已复核条件"
-	if key == "x" {
+	case "!":
+		op, prompt, note = "check", "立即复核？可能启动运行", "已复核条件"
+	case "x":
 		op, prompt, note = "cancel", "取消唤醒？", "已请求取消唤醒"
 		if r.Target.Kind == "task" {
 			prompt = "取消等待？可能阻塞原任务"
 		}
+	default:
+		return nil
 	}
 	return m.confirm(fmt.Sprintf("%s\n%s · v%d", prompt, one(r.Key), r.Revision), func() tea.Cmd {
 		return m.post("wakeups/"+url.PathEscape(r.Key)+"/"+op, wakeupRevision{r.Revision}, m.loc, note)
@@ -195,13 +232,39 @@ func wakeupDetail(e core.WakeupExplanation, width int) string {
 	}
 	add("规则", fmt.Sprintf("%s · v%d", r.Key, r.Revision))
 	add("状态", state(r.State))
+	add("模式", r.Mode)
+	if repeating(r.WakeupSpec) {
+		add("触发次数", subscriptionCount(r))
+		add("冷却时间", fmt.Sprintf("%d 秒", r.Cooldown))
+	}
+	if r.LastFired != nil {
+		add("上次触发", r.LastFired.Local().Format(time.RFC3339))
+	}
 	add("条件", wakeupCondition(r.Trigger))
 	met := "未满足"
-	if e.Met {
+	if r.CheckState == "unknown" {
+		met = "未知"
+	} else if e.Met {
 		met = "已满足"
 	}
 	add("复核", met)
 	add("说明", e.Detail)
+	if r.CheckVersion > 0 {
+		add("检查版本", fmt.Sprintf("v%d", r.CheckVersion))
+	}
+	add("检查状态", r.CheckState)
+	add("检查摘要", r.CheckSummary)
+	add("结果指纹", r.CheckFingerprint)
+	if r.CheckFailures > 0 {
+		add("失败次数", fmt.Sprint(r.CheckFailures))
+	}
+	if r.CheckedAt != nil {
+		add("上次检查", r.CheckedAt.Local().Format(time.RFC3339))
+	}
+	if r.CheckDueMS > 0 && r.State == "armed" {
+		add("下次检查", time.UnixMilli(r.CheckDueMS).Local().Format(time.RFC3339))
+	}
+	add("触发链", strings.Join(r.Lineage, " → "))
 	add("最近错误", r.LastError)
 	add("去向", wakeupTarget(r))
 	if d := wakeupDeadline(r); d != nil {
@@ -242,6 +305,12 @@ func wakeupHistory(receipts []core.WakeupReceipt, width int) string {
 			}
 		}
 		add("回执", fmt.Sprintf("%s · v%d", r.ID, r.Revision))
+		if r.Sequence > 0 {
+			add("触发序号", fmt.Sprint(r.Sequence))
+		}
+		add("主回执", r.LeaderID)
+		add("触发链", strings.Join(r.Lineage, " → "))
+		add("触发键", r.TriggerKey)
 		add("状态", r.State)
 		add("触发原因", r.Reason)
 		add("观察时间", r.At.Local().Format(time.RFC3339))
@@ -258,4 +327,31 @@ func wakeupHistory(receipts []core.WakeupReceipt, width int) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// A merged event already includes its leader in wakeups. Wrap the legacy
+// single receipt so that the two formats render in exactly the same way.
+func wakeupChat(payload map[string]any, width int) string {
+	raw := payload["wakeups"]
+	if raw == nil {
+		raw = []any{payload["wakeup"]}
+	}
+	var receipts []core.WakeupReceipt
+	data, err := json.Marshal(raw)
+	if err != nil || json.Unmarshal(data, &receipts) != nil {
+		return ""
+	}
+	var blocks []string
+	for _, r := range receipts {
+		if r.Key == "" {
+			continue
+		}
+		key := r.Key
+		if r.Sequence > 0 {
+			key += fmt.Sprintf(" · #%d", r.Sequence)
+		}
+		blocks = append(blocks, fieldBlock("规则", key, width),
+			fieldBlock("触发原因", r.Reason, width), fieldBlock("指令", r.Instruction, width))
+	}
+	return strings.Join(blocks, "\n")
 }

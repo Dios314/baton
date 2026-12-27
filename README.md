@@ -85,6 +85,8 @@ export BATON_API=http://127.0.0.1:8787/cli/api
 
 ### 管理跟进与等待
 
+Agent 可[自主登记持续订阅](docs/SUBSCRIPTIONS.md)，观察受管文件、Signal、Webhook 和 Bash 检查结果，并在原 Chat 合并处理通知。
+
 [一次性唤醒](docs/WAKEUP.md)支持时间、任务聚合与脚本结果。管理会话可回原对话汇报，开发会话可交出执行权等待 Bash 验收。用 `baton wakeup history PROJECT KEY` 追溯独立的触发回执和实际运行。
 
 ### 从命令行执行 Bash

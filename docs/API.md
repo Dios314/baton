@@ -335,3 +335,7 @@ curl -sS "$p/work"
 ## Wakeup 规则与回执
 
 见[一次性唤醒 API、回执与等待语义](WAKEUP.md)。
+
+## Agent 自主管理订阅
+
+[持续规则、文件变化、Signal 与 Webhook、检查脚本及回执](SUBSCRIPTIONS.md)。

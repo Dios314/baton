@@ -13,17 +13,27 @@ import (
 const wakeupHelp = `
   wakeup create [PROJECT] --key KEY --target chat|script:NAME --instruction TEXT
       [--thread THREAD] [--run ID] [--expires-in 10m | --expires-at RFC3339]
-      [--on-timeout wake|end]  脚本目标只支持 end。一次性唤醒条件任选一项
+      [--on-timeout wake|end]  脚本目标只支持 end。
+      [--mode once|repeat|edge] [--cooldown 5m] [--max-fires N]
+      默认 once。repeat 按新事件或新结果触发，edge 仅在条件从假变真时触发。
+      重复订阅默认最多触发 100 次，上限 1000 次。定时和 task wait 仅支持一次。
+      任选一项触发条件
       --after 3m | --at RFC3339
       --on task.done|task.blocked|task.cancelled [--task-id ID]
       --on script.succeeded|script.failed [--script-id NAME]
+      --on file.changed|file.deleted --path PATH
+      --on signal --source SOURCE --type TYPE
+      --until-file PATH --state exists|changed|deleted [--next]
+      --until-check SCRIPT [--interval 5m] [--next]  默认 60 秒，范围 5 秒至 24 小时
+      检查脚本须已发布并关闭自动修复。PATH 为受管文件路径，如 artifacts/report.json。
       --until-tasks A,B --state done [--next] [--wake-on-blocked]（提前汇报仅限 chat）
       --until-script-event EVENT_ID --state terminal [--next]
-      项目默认取 BATON_PROJECT_ID。chat 使用同项目 BATON_RUN_ID，手工指定已有会话用 --thread。
+      项目默认取 BATON_PROJECT_ID。chat 和脚本目标使用同项目 BATON_RUN_ID，手工指定已有会话用 --thread。
       事件和条件默认 24 小时到期。收到登记回执后才能确认跟进，同一请求复用原 key。
   wakeup update [PROJECT] KEY --revision N       其余参数同创建，完整替换
   wakeup list [PROJECT]                          列出唤醒规则
   wakeup get|explain|history [PROJECT] KEY       查看规则、解释或回执
+  wakeup pause|resume [PROJECT] KEY [--revision N]  暂停或恢复重复订阅
   wakeup cancel|check [PROJECT] KEY [--revision N]
       省略版本时先读取当前版本。check 可能触发真实运行。
 `
@@ -67,7 +77,7 @@ func (c *client) wakeupCommand(args []string) error {
 		return c.send("GET", path, nil)
 	case "create", "update":
 		return c.saveWakeup(project, path, key, args)
-	case "cancel", "check":
+	case "cancel", "check", "pause", "resume":
 		f := flags()
 		rev := f.Int64("revision", 0, "")
 		if err := parse(f, args); err != nil {
@@ -100,7 +110,9 @@ func (c *client) saveWakeup(project, path, key string, args []string) error {
 	f := flags()
 	opts := wakeupFlags(f)
 	spec := &opts.WakeupSpec
-	spec.Mode = "once"
+	f.StringVar(&spec.Mode, "mode", "once", "")
+	cooldown := f.String("cooldown", "", "")
+	f.IntVar(&spec.MaxFires, "max-fires", 0, "")
 	target := f.String("target", "", "")
 	f.StringVar(&spec.Thread, "thread", "", "")
 	f.StringVar(&spec.SourceRunID, "run", "", "")
@@ -117,21 +129,44 @@ func (c *client) saveWakeup(project, path, key string, args []string) error {
 	if !validToken(spec.Key) || spec.Thread != "" && !validToken(spec.Thread) {
 		return fmt.Errorf("请检查唤醒 key 和线程 ID，%w", errUsage)
 	}
+	if !specified(f, "run") {
+		spec.SourceRunID = taskSessionRun(project)
+	}
+	if spec.SourceRunID != "" && !validToken(spec.SourceRunID) {
+		return fmt.Errorf("需要有效的运行 ID，%w", errUsage)
+	}
 	if *target == "chat" {
 		spec.Target.Kind = "chat"
-		if !specified(f, "run") {
-			spec.SourceRunID = taskSessionRun(project)
-		}
-		if spec.SourceRunID == "" && spec.Thread == "" || spec.SourceRunID != "" && !validToken(spec.SourceRunID) {
+		if spec.SourceRunID == "" && spec.Thread == "" {
 			return fmt.Errorf("chat 目标需要当前运行、--run ID 或 --thread THREAD，%w", errUsage)
 		}
-	} else if name, ok := strings.CutPrefix(*target, "script:"); ok && validToken(name) && !specified(f, "run") {
+	} else if name, ok := strings.CutPrefix(*target, "script:"); ok && validToken(name) {
 		spec.Target = core.WakeupTarget{Kind: "script", ScriptID: name}
 	} else {
-		return fmt.Errorf("--target 需要 chat 或 script:NAME，--run 仅用于 chat，%w", errUsage)
+		return fmt.Errorf("--target 需要 chat 或 script:NAME，%w", errUsage)
 	}
 	if err := opts.validate(spec.Target.Kind, "", ""); err != nil {
 		return err
+	}
+	switch spec.Mode {
+	case "once":
+		if specified(f, "max-fires") || specified(f, "cooldown") {
+			return fmt.Errorf("--max-fires 和 --cooldown 仅用于重复订阅，%w", errUsage)
+		}
+	case "repeat", "edge":
+		if spec.Trigger.Kind == "at" || spec.Mode == "edge" && spec.Trigger.Kind != "until" {
+			return fmt.Errorf("repeat 仅支持事件或条件，edge 仅支持条件，%w", errUsage)
+		}
+		if specified(f, "max-fires") && (spec.MaxFires < 1 || spec.MaxFires > 1000) {
+			return fmt.Errorf("--max-fires 范围为 1 至 1000，%w", errUsage)
+		}
+		var err error
+		spec.Cooldown, _, err = wakeupTime(*cooldown, "")
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("--mode 需要 once、repeat 或 edge，%w", errUsage)
 	}
 	if key == "" {
 		return c.send("POST", path, spec)
@@ -150,6 +185,7 @@ func (c *client) saveWakeup(project, path, key string, args []string) error {
 type wakeupOptions struct {
 	core.WakeupSpec
 	tasks, scriptEvent, state       string
+	file, check, interval           string
 	after, at, expiresIn, expiresAt string
 	next, wakeOnBlocked             bool
 }
@@ -161,6 +197,12 @@ func wakeupFlags(f *flag.FlagSet) *wakeupOptions {
 	f.StringVar(&o.Trigger.Event, "on", "", "")
 	f.StringVar(&o.Trigger.TaskID, "task-id", "", "")
 	f.StringVar(&o.Trigger.ScriptID, "script-id", "", "")
+	f.StringVar(&o.Trigger.Path, "path", "", "")
+	f.StringVar(&o.Trigger.Source, "source", "", "")
+	f.StringVar(&o.Trigger.SignalType, "type", "", "")
+	f.StringVar(&o.file, "until-file", "", "")
+	f.StringVar(&o.check, "until-check", "", "")
+	f.StringVar(&o.interval, "interval", "", "")
 	f.StringVar(&o.tasks, "until-tasks", "", "")
 	f.StringVar(&o.scriptEvent, "until-script-event", "", "")
 	f.StringVar(&o.state, "state", "", "")
@@ -213,7 +255,7 @@ func (o *wakeupOptions) validate(kind, task, runScript string) error {
 	}
 	t := &o.Trigger
 	n := 0
-	for _, set := range []bool{t.At != nil, t.After != 0, t.Event != "", o.tasks != "", o.scriptEvent != "", runScript != ""} {
+	for _, set := range []bool{t.At != nil, t.After != 0, t.Event != "", o.tasks != "", o.scriptEvent != "", o.file != "", o.check != "", runScript != ""} {
 		if set {
 			n++
 		}
@@ -221,11 +263,21 @@ func (o *wakeupOptions) validate(kind, task, runScript string) error {
 	if n != 1 {
 		return fmt.Errorf("请指定且只指定一种唤醒条件或脚本调用，%w", errUsage)
 	}
-	if t.Event == "" && (t.TaskID != "" || t.ScriptID != "") {
-		return fmt.Errorf("--task-id 和 --script-id 需搭配相应的 --on 事件，%w", errUsage)
+	if t.TaskID != "" && !strings.HasPrefix(t.Event, "task.") ||
+		t.ScriptID != "" && !strings.HasPrefix(t.Event, "script.") ||
+		t.Path != "" && !strings.HasPrefix(t.Event, "file.") ||
+		(t.Source != "" || t.SignalType != "") && t.Event != "signal" {
+		return fmt.Errorf("事件过滤参数需搭配相应的 --on 事件，%w", errUsage)
 	}
-	if o.tasks == "" && o.scriptEvent == "" && (o.state != "" || o.next) {
-		return fmt.Errorf("--state 和 --next 仅用于等待条件，%w", errUsage)
+	if o.interval != "" && o.check == "" {
+		return fmt.Errorf("--interval 仅用于 --until-check，%w", errUsage)
+	}
+	hasState := o.tasks != "" || o.scriptEvent != "" || o.file != ""
+	if o.state != "" && !hasState {
+		return fmt.Errorf("--state 仅用于等待任务、脚本事件或文件，%w", errUsage)
+	}
+	if o.next && !hasState && o.check == "" {
+		return fmt.Errorf("--next 仅用于等待条件，%w", errUsage)
 	}
 	if o.wakeOnBlocked && (kind != "chat" || o.tasks == "") {
 		return fmt.Errorf("--wake-on-blocked 仅用于 chat 等待任务集合，%w", errUsage)
@@ -236,17 +288,28 @@ func (o *wakeupOptions) validate(kind, task, runScript string) error {
 			return errUsage
 		}
 	case t.After != 0 || t.At != nil:
+		if o.ExpiresAt != nil || o.ExpiresIn != 0 {
+			return fmt.Errorf("定时唤醒不能另设到期时间，%w", errUsage)
+		}
 		t.Kind = "at"
 	case t.Event != "":
 		t.Kind = "on"
 		switch t.Event {
 		case "task.done", "task.blocked", "task.cancelled":
-			if t.ScriptID != "" || t.TaskID != "" && (!validToken(t.TaskID) || t.TaskID == task) {
+			if t.TaskID != "" && (!validToken(t.TaskID) || t.TaskID == task) {
 				return errUsage
 			}
 		case "script.succeeded", "script.failed":
-			if t.TaskID != "" || t.ScriptID != "" && !validToken(t.ScriptID) {
+			if t.ScriptID != "" && !validToken(t.ScriptID) {
 				return errUsage
+			}
+		case "file.changed", "file.deleted":
+			if !core.ValidPath(t.Path) {
+				return fmt.Errorf("文件事件需要有效的 --path 受管路径，%w", errUsage)
+			}
+		case "signal":
+			if !validToken(t.Source) || !validToken(t.SignalType) {
+				return fmt.Errorf("信号需要有效的 --source 和 --type，%w", errUsage)
 			}
 		default:
 			return fmt.Errorf("不支持的 --on 事件，%w", errUsage)
@@ -255,6 +318,24 @@ func (o *wakeupOptions) validate(kind, task, runScript string) error {
 		t.Kind = "until"
 		if o.next {
 			t.Match = "next"
+		}
+		if o.file != "" {
+			if !core.ValidPath(o.file) || o.state != "exists" && o.state != "changed" && o.state != "deleted" {
+				return fmt.Errorf("--until-file 需要受管路径和 --state exists|changed|deleted，%w", errUsage)
+			}
+			t.Condition = &core.WakeupCondition{Type: "file", Path: o.file, All: o.state}
+			return nil
+		}
+		if o.check != "" {
+			interval, _, err := wakeupTime(o.interval, "")
+			if o.interval == "" {
+				interval = 60
+			}
+			if !validToken(o.check) || err != nil || interval < 5 || interval > 86400 {
+				return fmt.Errorf("--until-check 需要脚本 ID，--interval 范围为 5s 至 24h，%w", errUsage)
+			}
+			t.Condition = &core.WakeupCondition{Type: "check", CheckID: o.check, Interval: interval}
+			return nil
 		}
 		if o.scriptEvent != "" {
 			if !validToken(o.scriptEvent) || o.state != "" && o.state != "terminal" {

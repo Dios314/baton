@@ -220,7 +220,11 @@ func (m *model) body(w, h int) string {
 			}
 		}
 		if m.loc.page == timers && m.data.hasWakeups {
-			return "\n" + ansi.Hardwrap("还没有跟进安排。按 w 新建任务跟进，按 n 新建定时。", w, true)
+			text := "还没有跟进安排。按 w 新建任务跟进，按 n 新建定时。"
+			if m.data.hasSubscriptions {
+				text += "按 b 新建文件、信号或检查订阅。"
+			}
+			return "\n" + ansi.Hardwrap(text, w, true)
 		}
 		if m.loc.page == work && m.data.longWork {
 			return "\n暂无长程任务。按 n 新建。"
@@ -228,12 +232,15 @@ func (m *model) body(w, h int) string {
 		empty := map[page]string{questions: "没有待答问题或历史答复。", timers: "还没有跟进安排。按 n 新建。", files: "暂无项目文件。", runs: "还没有执行记录。", work: "暂无长程任务。后端启用 -long-work 后，按 n 新建。"}
 		return "\n" + ansi.Wrap(empty[m.loc.page], w, "")
 	}
-	if m.loc.page == timers && m.data.hasWakeups && w < 72 {
+	if m.loc.page == timers && m.data.hasWakeups && m.data.wakeupTableWidth(w) < 72 {
 		i := m.grid.Cursor()
 		var route, condition string
 		if i < len(m.data.wakeups) {
 			r := m.data.wakeups[i]
 			route, condition = wakeupSource(r)+" → "+wakeupTarget(r), wakeupCondition(r.Trigger)
+			if m.data.hasSubscriptions && m.data.wakeupTableWidth(w) == w {
+				condition = subscriptionMode(r) + " " + condition
+			}
 		} else {
 			t := m.data.timers[i-len(m.data.wakeups)]
 			route, condition = "定时 #"+t.Thread+" "+t.ScriptID, t.Instruction
@@ -284,6 +291,9 @@ func (m *model) nav(w int) string {
 			}
 		}
 		label := tab.label
+		if tab.pg == projects && m.subscriptionSelected() {
+			tab.key = "P"
+		}
 		if tab.pg == timers && m.data.hasWakeups {
 			label = "唤醒"
 		}
@@ -425,14 +435,28 @@ func (m *model) hint() string {
 			if i := m.grid.Cursor(); i >= 0 && i < len(m.data.wakeups) {
 				r := m.data.wakeups[i]
 				hint := "Enter 解释  v 历史"
-				if r.State == "armed" || r.State == "fired" {
+				subscription := m.subscriptionSelected()
+				paused := subscription && r.State == "paused"
+				if subscription && m.width < 46 && (r.State == "armed" || paused) {
+					action := "暂停"
+					if paused {
+						action = "恢复"
+					}
+					return "回车详情 v 历史 p " + action + " x 取消"
+				}
+				if subscription && r.State == "armed" {
+					hint += "  p 暂停"
+				} else if paused {
+					hint += "  p 恢复"
+				}
+				if r.State == "armed" || r.State == "fired" || paused {
 					hint += "  x 取消"
 				}
 				if r.State == "armed" {
 					hint += "  ! 复核"
-					if r.Trigger.Kind != "at" || wakeupDeadline(r) != nil {
-						hint += "  e 截止时间"
-					}
+				}
+				if (r.State == "armed" || paused) && r.Target.Kind != "task" && (r.Trigger.Kind != "at" || wakeupDeadline(r) != nil) {
+					hint += "  e 截止时间"
 				}
 				return hint
 			}
@@ -524,14 +548,31 @@ func (m *model) View() tea.View {
 			foot = "w 本线程唤醒   " + foot
 		case timers:
 			foot = "n 定时  w 跟进"
-			if m.width < 56 {
-				help = "? 帮助"
-				if i := m.grid.Cursor(); i >= 0 && i < len(m.data.wakeups) && m.data.wakeups[i].State == "armed" {
-					help = "! 复核 e 截止 ?"
-				}
+			if m.data.hasSubscriptions {
+				foot = "b 订阅  " + foot
 			}
 			if m.wakeThread != "" {
 				foot = "f 全部  #" + one(m.wakeThread) + "   " + foot
+			}
+			if w < 54 {
+				if m.data.hasSubscriptions {
+					foot = "b订阅 w跟进 n定时"
+					if m.wakeThread != "" {
+						foot = "f全部 " + foot
+					}
+				}
+				help = "? 帮助"
+				if i := m.grid.Cursor(); i >= 0 && i < len(m.data.wakeups) {
+					r := m.data.wakeups[i]
+					if r.State == "armed" {
+						help = "!复核 ?"
+						if r.Target.Kind != "task" && (r.Trigger.Kind != "at" || wakeupDeadline(r) != nil) {
+							help = "!复核 e截止 ?"
+						}
+					} else if r.State == "paused" && m.subscriptionSelected() {
+						help = "e截止 ?"
+					}
+				}
 			}
 		}
 	}

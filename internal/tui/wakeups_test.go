@@ -19,6 +19,7 @@ import (
 type wakeupTransport struct {
 	t             *testing.T
 	enabled       bool
+	subscriptions bool
 	rule          core.Wakeup
 	paths, writes []string
 	body          []byte
@@ -37,7 +38,7 @@ func (s *wakeupTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	} else {
 		switch path {
 		case "/api/health":
-			response = map[string]bool{"wakeups": s.enabled, "tasks": true, "chat": true}
+			response = map[string]bool{"wakeups": s.enabled, "wakeup_subscriptions": s.subscriptions, "tasks": true, "chat": true}
 		case "/api/projects":
 			response = []core.Status{dashStatus("p", "测试 Test", "active", 0, 0, "")}
 		case "/api/projects/p/timers":

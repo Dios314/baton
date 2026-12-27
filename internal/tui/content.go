@@ -2,7 +2,6 @@ package tui
 
 import (
 	"encoding/csv"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -142,12 +141,10 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 			replied[id] = e.At
 			continue
 		case "wakeup.fired":
-			var receipt core.WakeupReceipt
-			data, _ := json.Marshal(e.Payload["wakeup"])
-			if json.Unmarshal(data, &receipt) != nil || receipt.Key == "" {
+			text = wakeupChat(e.Payload, width-2)
+			if text == "" {
 				continue
 			}
-			text = fieldBlock("规则", receipt.Key, width-2) + "\n" + fieldBlock("触发原因", receipt.Reason, width-2) + "\n" + fieldBlock("指令", receipt.Instruction, width-2)
 		case "timer.due":
 			text = fmt.Sprint(e.Payload["instruction"])
 		default:
@@ -519,8 +516,13 @@ func (m *model) buildTable(w, h int, reset bool) {
 		}
 	case timers:
 		if s.hasWakeups {
-			cols = wakeupColumns(w)
-			if w < 72 && len(s.wakeups)+len(s.timers) > 0 {
+			tableWidth := s.wakeupTableWidth(w)
+			showMode := tableWidth != w
+			cols = wakeupColumns(tableWidth)
+			if showMode {
+				cols = append(cols, table.Column{Title: "模式 / 次数", Width: modeColumnWidth})
+			}
+			if tableWidth < 72 && len(s.wakeups)+len(s.timers) > 0 {
 				h -= 2
 			}
 			if m.ready && m.wakeFocus != "" {
@@ -529,7 +531,11 @@ func (m *model) buildTable(w, h int, reset bool) {
 			}
 			for _, r := range s.wakeups {
 				m.keys = append(m.keys, wakeupRowKey(r.Key))
-				rows = append(rows, wakeupRow(w, r.Key, wakeupSource(r), wakeupCondition(r.Trigger), wakeupTarget(r), r.State, wakeupTime(r)))
+				row := wakeupRow(tableWidth, r.Key, wakeupSource(r), wakeupCondition(r.Trigger), wakeupTarget(r), r.State, wakeupTime(r))
+				if showMode {
+					row = append(row, subscriptionMode(r))
+				}
+				rows = append(rows, row)
 			}
 			for _, t := range s.timers {
 				target := "#" + t.Thread
@@ -537,7 +543,11 @@ func (m *model) buildTable(w, h int, reset bool) {
 					target = "脚本 " + t.ScriptID
 				}
 				m.keys = append(m.keys, t.ID)
-				rows = append(rows, wakeupRow(w, t.ID, "定时 #"+t.Thread, t.Instruction, target, t.State, stamp(t.Due)))
+				row := wakeupRow(tableWidth, t.ID, "定时 #"+t.Thread, t.Instruction, target, t.State, stamp(t.Due))
+				if showMode {
+					row = append(row, "—")
+				}
+				rows = append(rows, row)
 			}
 			break
 		}

@@ -438,6 +438,11 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 			}
 		}
 		for _, e := range entries {
+			if delayed, err := deferWakeDelivery(tx, e, now); err != nil {
+				return err
+			} else if delayed {
+				continue
+			}
 			ok, err := eligible(tx, e)
 			if err != nil {
 				return err
@@ -733,8 +738,11 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		choices = host.Agents()
 	}
 	p, e, run, err := s.claimFor(agent.Name(), limit+5*time.Second, choices)
-	if err != nil || run.ID == "" {
+	if err != nil {
 		return false, err
+	}
+	if run.ID == "" {
+		return s.stepWakeCheck(ctx, agent)
 	}
 	turn, err := s.hydrate(p, e.Event)
 	turn.Agent = run.Agent

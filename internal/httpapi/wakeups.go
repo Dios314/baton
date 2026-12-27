@@ -7,6 +7,10 @@ import (
 	"alwayson/internal/core"
 )
 
+func usesWakeCheck(t core.WakeupTrigger) bool {
+	return t.Condition != nil && t.Condition.Type == "check"
+}
+
 func wakeupRoutes(route func(string, string, handler), bash bool) {
 	route("GET", "wakeups", func(_ *http.Request, p *core.Store) (any, error) {
 		rules, err := p.Wakeups()
@@ -31,7 +35,23 @@ func wakeupRoutes(route func(string, string, handler), bash bool) {
 
 	save := func(p *core.Store, spec core.WakeupSpec, revision int64) (any, error) {
 		if strings.TrimSpace(spec.Key) == "" || strings.TrimSpace(spec.Instruction) == "" ||
-			spec.Target.TaskID != "" || spec.Mode != "" && spec.Mode != "once" {
+			spec.Target.TaskID != "" || spec.MaxFires < 0 || spec.MaxFires > 1000 || spec.Cooldown < 0 {
+			return nil, core.ErrInvalid
+		}
+		switch spec.Mode {
+		case "", "once":
+			if spec.MaxFires > 1 || spec.Cooldown != 0 {
+				return nil, core.ErrInvalid
+			}
+		case "repeat":
+			if spec.Trigger.Kind != "on" && spec.Trigger.Kind != "until" {
+				return nil, core.ErrInvalid
+			}
+		case "edge":
+			if spec.Trigger.Kind != "until" {
+				return nil, core.ErrInvalid
+			}
+		default:
 			return nil, core.ErrInvalid
 		}
 		switch spec.Target.Kind {
@@ -43,11 +63,11 @@ func wakeupRoutes(route func(string, string, handler), bash bool) {
 			if strings.TrimSpace(spec.Target.ScriptID) == "" {
 				return nil, core.ErrInvalid
 			}
-			if !bash {
-				return nil, core.ErrUnavailable
-			}
 		default: // Only WaitTask can create a task target.
 			return nil, core.ErrInvalid
+		}
+		if !bash && (spec.Target.Kind == "script" || usesWakeCheck(spec.Trigger)) {
+			return nil, core.ErrUnavailable
 		}
 		return p.SaveWakeup(spec, revision)
 	}
@@ -71,7 +91,7 @@ func wakeupRoutes(route func(string, string, handler), bash bool) {
 		}
 		return save(p, in.WakeupSpec, in.Revision)
 	})
-	for _, action := range []string{"cancel", "check"} {
+	for _, action := range []string{"cancel", "check", "pause", "resume"} {
 		route("POST", "wakeups/{key}/"+action, func(r *http.Request, p *core.Store) (any, error) {
 			in, err := decode[struct {
 				Revision int64 `json:"revision"`
@@ -83,18 +103,24 @@ func wakeupRoutes(route func(string, string, handler), bash bool) {
 				return nil, core.ErrInvalid
 			}
 			key := r.PathValue("key")
-			if action == "cancel" {
+			switch action {
+			case "cancel":
 				return p.CancelWakeup(key, in.Revision)
+			case "pause":
+				return p.PauseWakeup(key, in.Revision)
 			}
-			// A manual check can enqueue a previously registered script.
+			// Checking or resuming can run a check or enqueue a script.
 			if !bash {
 				rule, err := p.Wakeup(key)
 				if err != nil {
 					return nil, err
 				}
-				if rule.Target.Kind == "script" {
+				if rule.Target.Kind == "script" || usesWakeCheck(rule.Trigger) {
 					return nil, core.ErrUnavailable
 				}
+			}
+			if action == "resume" {
+				return p.ResumeWakeup(key, in.Revision)
 			}
 			return p.CheckWakeup(key, in.Revision)
 		})
@@ -113,7 +139,7 @@ func taskWaitHandler(bash bool) handler {
 			hasScript == hasTrigger || in.RunScript != "" && !hasScript {
 			return nil, core.ErrInvalid
 		}
-		if hasScript && !bash {
+		if !bash && (hasScript || usesWakeCheck(in.Trigger)) {
 			return nil, core.ErrUnavailable
 		}
 		// The store verifies the lease and commits the wait and optional

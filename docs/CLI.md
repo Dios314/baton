@@ -409,3 +409,7 @@ baton work tune report review-1 --config-version 1 --inherit
 ## 异步跟进
 
 用 `wakeup create` 安排跟进，用 `task wait` 等待指定结果。详见[用法与状态](WAKEUP.md)。
+
+## Agent 自主管理订阅
+
+[持续规则、文件变化、Signal 与 Webhook、检查脚本及回执](SUBSCRIPTIONS.md)。

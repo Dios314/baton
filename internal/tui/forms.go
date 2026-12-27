@@ -401,7 +401,11 @@ func (m *model) editWakeup(r core.Wakeup) tea.Cmd {
 		}
 		body := wakeupUpdate{r.WakeupSpec, wakeupRevision{r.Revision}}
 		body.ExpiresIn, body.ExpiresAt = seconds, at
-		return m.confirm(fmt.Sprintf("调整为 %s？\n%s · v%d", one(expiry), one(r.Key), r.Revision), func() tea.Cmd {
+		prompt := fmt.Sprintf("调整为 %s？\n%s · v%d", one(expiry), one(r.Key), r.Revision)
+		if repeating(r.WakeupSpec) {
+			prompt += "\n新版本可能立即唤醒"
+		}
+		return m.confirm(prompt, func() tea.Cmd {
 			return m.send(action{"PUT", m.loc.path("wakeups/" + url.PathEscape(r.Key)), body, m.loc, "已调整截止时间"})
 		})
 	})

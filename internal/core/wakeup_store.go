@@ -35,7 +35,7 @@ func (s *Store) ExplainWakeup(key string) (x WakeupExplanation, err error) {
 				return err
 			}
 			x.Met, x.Observed, x.Detail = reason != "", observed, detail
-			if x.Met && w.Baseline != "" && fingerprint(observed) == w.Baseline {
+			if x.Met && w.Baseline != "" && conditionKey(w, observed) == w.Baseline {
 				x.Met, x.Detail = false, "当前结果与登记时相同，等待新结果"
 			}
 		case "on":
@@ -107,14 +107,28 @@ func (s *Store) wakeAction(key string, revision int64, cancel bool) (w Wakeup, e
 		}
 		if !cancel {
 			if c.Status == "active" && w.State == "armed" {
-				return evaluateWakeup(tx, &w, s.clock())
+				now := s.clock()
+				if isProbe(w) && w.CheckDueMS > now.UnixMilli() {
+					// Do not let manual rechecks bypass the minimum check interval.
+					if w.CheckedAt != nil && now.Before(w.CheckedAt.Add(5*time.Second)) {
+						return nil
+					}
+					w.CheckDueMS = now.UnixMilli()
+					if err := put(tx, "wakeup", w.Key, w); err != nil {
+						return err
+					}
+				}
+				if isProbe(w) && w.Deadline != nil && now.Before(*w.Deadline) {
+					return nil
+				}
+				return evaluateWakeup(tx, &w, now)
 			}
 			return nil
 		}
 		if w.State == "cancelled" {
 			return nil
 		}
-		if w.State == "expired" {
+		if w.State == "expired" && !recurring(w) {
 			return ErrConflict
 		}
 		if err := withdrawWakeup(tx, w, s.clock()); err != nil {
@@ -201,6 +215,9 @@ func wakeRegister(tx *sql.Tx, in WakeupSpec, revision int64, now time.Time, task
 	} else if err := wakeBindTarget(tx, c, &w, now); err != nil {
 		return Wakeup{}, err
 	}
+	if err := bindSubscription(tx, &w, now); err != nil {
+		return Wakeup{}, err
+	}
 	if err := wakeValidateRefs(tx, w); err != nil {
 		return Wakeup{}, err
 	}
@@ -210,18 +227,20 @@ func wakeRegister(tx *sql.Tx, in WakeupSpec, revision int64, now time.Time, task
 		d := wakeResolveTime(now, w.ExpiresAt, w.ExpiresIn)
 		w.Deadline, w.DueMS = &d, d.UnixMilli()
 	}
-	if revision != 0 && old.State != "cancelled" && old.State != "expired" {
+	if revision != 0 && old.State != "cancelled" && (old.State != "expired" || recurring(old)) {
 		if err := withdrawWakeup(tx, old, now); err != nil {
 			return Wakeup{}, err
 		}
 	}
-	if w.Trigger.Match == "next" {
+	if isProbe(w) && w.Trigger.Match == "next" {
+		w.Baseline = "awaiting-check"
+	} else if w.Trigger.Match == "next" || w.Trigger.Condition != nil && w.Trigger.Condition.Type == "file" && w.Trigger.Condition.All == "changed" {
 		reason, observed, _, err := observeWakeup(tx, w)
 		if err != nil {
 			return Wakeup{}, err
 		}
 		if reason != "" {
-			w.Baseline = fingerprint(observed)
+			w.Baseline = conditionKey(w, observed)
 		}
 	}
 	if err := put(tx, "wakeup", w.Key, w); err != nil {
@@ -249,9 +268,12 @@ func wakeNormalize(in *WakeupSpec) error {
 	if in.Mode == "" {
 		in.Mode = "once"
 	}
-	if !identifier.MatchString(in.Key) || in.Mode != "once" || in.Instruction == "" || len(in.Instruction) > 8192 ||
+	if !identifier.MatchString(in.Key) || in.Instruction == "" || len(in.Instruction) > 8192 ||
 		in.Thread != "" && !identifier.MatchString(in.Thread) {
-		return invalid("wakeup key, thread_id, mode once and instruction")
+		return invalid("wakeup key, thread_id and instruction")
+	}
+	if err := normalizeSubscription(in); err != nil {
+		return err
 	}
 	if err := wakeNormalizeTarget(in); err != nil {
 		return err
@@ -300,6 +322,9 @@ func wakeNormalizeTrigger(in *WakeupSpec) error {
 	if t.Match != "current" && !(t.Kind == "until" && t.Match == "next") {
 		return invalid("trigger match")
 	}
+	if t.Event != "signal" && (t.Source != "" || t.SignalType != "") || t.Event != "file.changed" && t.Event != "file.deleted" && t.Path != "" {
+		return invalid("unexpected event filters")
+	}
 	const maxSeconds = math.MaxInt64 / int64(time.Second)
 	if t.After < 0 || t.After > maxSeconds || in.ExpiresIn < 0 || in.ExpiresIn > maxSeconds {
 		return invalid("duration out of range")
@@ -336,6 +361,14 @@ func wakeNormalizeTrigger(in *WakeupSpec) error {
 	switch t.Kind {
 	case "on":
 		switch t.Event {
+		case "signal":
+			if !identifier.MatchString(t.Source) || !identifier.MatchString(t.SignalType) || t.TaskID != "" || t.ScriptID != "" {
+				return invalid("signal requires source and signal_type")
+			}
+		case "file.changed", "file.deleted":
+			if !ValidPath(t.Path) || t.TaskID != "" || t.ScriptID != "" {
+				return invalid("file event requires a managed path")
+			}
 		case "task.done", "task.blocked", "task.cancelled":
 			if t.ScriptID != "" || t.TaskID != "" && !identifier.MatchString(t.TaskID) ||
 				in.Target.Kind == "script" && (t.Event == "task.blocked" || t.Event == "task.cancelled") {
@@ -362,7 +395,29 @@ func wakeNormalizeTrigger(in *WakeupSpec) error {
 }
 
 func wakeNormalizeCondition(cond *WakeupCondition, target string) error {
+	if cond.Type != "file" && cond.Path != "" || cond.Type != "check" && (cond.CheckID != "" || cond.Interval != 0) {
+		return invalid("conflicting condition fields")
+	}
 	switch cond.Type {
+	case "file", "check":
+		if len(cond.IDs) != 0 || cond.WakeOnBlocked || cond.EventID != "" {
+			return invalid("unexpected condition fields")
+		}
+		if cond.Type == "file" {
+			if cond.All == "" {
+				cond.All = "exists"
+			}
+			if !ValidPath(cond.Path) || cond.All != "exists" && cond.All != "changed" && cond.All != "deleted" {
+				return invalid("managed file and exists, changed or deleted required")
+			}
+		} else {
+			if cond.Interval == 0 {
+				cond.Interval = 60
+			}
+			if !identifier.MatchString(cond.CheckID) || cond.Interval < 5 || cond.Interval > 86400 || cond.All != "" {
+				return invalid("check requires published script and interval_seconds 5..86400")
+			}
+		}
 	case "tasks":
 		if cond.All == "" {
 			cond.All = "done"

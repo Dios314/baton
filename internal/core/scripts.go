@@ -26,6 +26,7 @@ type ScriptSpec struct {
 }
 type ScriptInput struct {
 	ScriptSpec
+	RunID    string  `json:"run_id,omitempty"`
 	Content  *string `json:"content,omitempty"`
 	Expected int64   `json:"expected_version,omitempty"`
 }
@@ -143,12 +144,26 @@ func (s *Store) PutScript(ctx context.Context, h ScriptHost, id string, in Scrip
 	if !d.validSpec() {
 		return Script{}, invalid("script id, artifacts/*.sh, goal or content, timeout_seconds 1-86400")
 	}
+	source := "user"
+	var publisher *session
+	if in.RunID != "" {
+		if in.Content == nil || d.AutoRepair {
+			return Script{}, invalid("session publication requires content and auto_repair disabled")
+		}
+		var err error
+		publisher, err = s.scriptPublisher(in.RunID)
+		if err != nil {
+			return Script{}, err
+		}
+		source = in.RunID
+	}
 	var doc Document
 	if in.Content != nil || d.Goal == "" {
 		var body string
 		var err error
 		if in.Content != nil {
 			body = *in.Content
+			in.Content = &body // retain the exact bytes checked for the live session
 		} else {
 			doc, body, err = s.File(d.Path)
 			if err != nil {
@@ -162,66 +177,88 @@ func (s *Store) PutScript(ctx context.Context, h ScriptHost, id string, in Scrip
 			return Script{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 		if in.Content != nil {
-			doc, err = s.stage(d.Path, body, "user")
+			doc, err = s.stage(d.Path, body, source)
 			if err != nil {
 				return Script{}, err
 			}
 		}
 		d.SHA = doc.SHA
 	}
-	err := s.transaction(func(tx *sql.Tx) error {
-		c, err := control(tx)
-		if err != nil {
-			return err
-		}
-		if c.Status == "frozen" {
-			return ErrPaused
-		}
-		if c.Owner != "" {
-			return ErrConflict
-		}
-		prev, err := get[Script](tx, "script", id)
-		if err != nil && !errors.Is(err, ErrMissing) {
-			return err
-		}
-		if prev.Version != in.Expected {
-			return ErrConflict
-		}
-		var duplicate bool
-		err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM records WHERE kind='script' AND id<>? AND data->>'path'=? AND data->>'disabled' IS NULL)", id, d.Path).Scan(&duplicate)
-		if err != nil {
-			return err
-		}
-		if duplicate {
-			return fmt.Errorf("%w: script path already registered", ErrConflict)
-		}
-		c.Revision++
-		if in.Content != nil {
-			if err = s.install(tx, doc, c.Revision); err != nil {
+	var err error
+	if publisher != nil {
+		err = s.putSessionScript(publisher, d, doc, in)
+	} else {
+		err = s.transaction(func(tx *sql.Tx) error {
+			c, err := control(tx)
+			if err != nil {
 				return err
 			}
-			if err = invalidateQuestions(tx); err != nil {
-				return err
+			if c.Status == "frozen" {
+				return ErrPaused
 			}
-		} else if d.SHA != "" {
-			current, e := get[Document](tx, "doc", d.Path)
-			if e != nil {
-				return e
-			}
-			if current.Deleted || current.SHA != d.SHA {
+			if c.Owner != "" {
 				return ErrConflict
 			}
-		}
-		if err = publish(tx, d); err != nil {
-			return err
-		}
-		return save(tx, c)
-	})
+			return s.installScript(tx, &c, d, doc, in)
+		})
+	}
 	if err == nil {
 		err = s.render()
 	}
 	return d, err
 }
+
+func (s *Store) installScript(tx *sql.Tx, c *Control, d Script, doc Document, in ScriptInput) error {
+	prev, err := get[Script](tx, "script", d.ID)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		return err
+	}
+	if in.RunID != "" && prev == d {
+		// A retry must still point at the published bytes. A later edit to
+		// the material cannot be silently promoted by a stale request.
+		return checkScriptDocument(tx, d)
+	}
+	if prev.Version != in.Expected {
+		return ErrConflict
+	}
+	var duplicate bool
+	err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM records WHERE kind='script' AND id<>? AND data->>'path'=? AND data->>'disabled' IS NULL)", d.ID, d.Path).Scan(&duplicate)
+	if err != nil {
+		return err
+	}
+	if duplicate {
+		return fmt.Errorf("%w: script path already registered", ErrConflict)
+	}
+	c.Revision++
+	if in.Content != nil {
+		if err = s.install(tx, doc, c.Revision); err != nil {
+			return err
+		}
+		if err = invalidateQuestions(tx); err != nil {
+			return err
+		}
+	} else if d.SHA != "" {
+		if err = checkScriptDocument(tx, d); err != nil {
+			return err
+		}
+	}
+	if err = publish(tx, d); err != nil {
+		return err
+	}
+	return save(tx, *c)
+}
+
+func checkScriptDocument(tx *sql.Tx, d Script) error {
+	current, err := get[Document](tx, "doc", d.Path)
+	if err != nil {
+		return err
+	}
+	if current.Deleted || current.SHA != d.SHA {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (s *Store) DisableScript(id string, version int64) (Script, error) {
 	var d Script
 	err := s.transaction(func(tx *sql.Tx) error {
@@ -279,12 +316,10 @@ func planScript(tx *sql.Tx, e Entry, run *Run) error {
 		return invalid("waiting script was replaced")
 	}
 	if d.SHA != "" {
-		doc, err := get[Document](tx, "doc", d.Path)
-		if err != nil {
-			return err
-		}
-		if doc.Deleted || doc.SHA != d.SHA {
+		if err := checkScriptDocument(tx, d); errors.Is(err, ErrConflict) {
 			return fmt.Errorf("%w: script changed, publish it before running", ErrConflict)
+		} else if err != nil {
+			return err
 		}
 	}
 	run.ScriptID, run.ScriptVersion, run.ScriptSHA = d.ID, d.Version, d.SHA

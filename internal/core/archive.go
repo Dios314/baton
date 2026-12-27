@@ -266,9 +266,18 @@ func Import(root string, b []byte) (*Store, error) {
 		events := make(map[string]Entry)
 		rules := make(map[string]Wakeup)
 		receipts := make(map[string]WakeupReceipt)
+		var signalOrigins []string
 		for _, r := range snap.Records {
 			switch r.Kind {
 			case "question", "timer", "meta", "message", "operation", "run", "work", "task":
+			case "signal":
+				var signal Signal
+				if decodeRecord(r.Data, &signal) != nil || signal.ID != r.ID || !validSignalRecord(signal) {
+					return invalid("signal record")
+				}
+				if signal.OriginEventID != "" {
+					signalOrigins = append(signalOrigins, signal.OriginEventID)
+				}
 			case "event":
 				var e Entry
 				if decodeRecord(r.Data, &e) != nil || e.ID != r.ID || !identifier.MatchString(e.ID) || e.ProjectID != snap.ID {
@@ -400,6 +409,11 @@ func Import(root string, b []byte) (*Store, error) {
 				}
 			} else if err != nil || v != d {
 				return invalid("script version mismatch")
+			}
+		}
+		for _, origin := range signalOrigins {
+			if _, ok := events[origin]; !ok {
+				return invalid("missing signal origin")
 			}
 		}
 		if err = validateWakeupArchive(tx, snap.ID, events, rules, receipts); err != nil {

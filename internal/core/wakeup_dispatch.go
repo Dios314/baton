@@ -15,6 +15,18 @@ func observeWakeup(tx *sql.Tx, w Wakeup) (string, map[string]any, string, error)
 		return "", nil, "等待指定时间或新事件", nil
 	}
 	switch c.Type {
+	case "file":
+		return observeFile(tx, w)
+	case "check":
+		reason := ""
+		if w.CheckState == "true" {
+			reason = "condition_met"
+		}
+		state := w.CheckState
+		if state == "" {
+			state = "pending"
+		}
+		return reason, map[string]any{"check_id": c.CheckID, "script_version": w.CheckVersion, "state": state, "fingerprint": w.CheckFingerprint, "summary": w.CheckSummary}, "检查 " + c.CheckID + " · " + state + " · " + w.CheckSummary, nil
 	case "tasks":
 		if len(c.IDs) == 0 {
 			return "", nil, "", invalid("empty wakeup condition")
@@ -116,18 +128,7 @@ func evaluateWakeup(tx *sql.Tx, w *Wakeup, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if reason == "" {
-		if w.Baseline != "" {
-			w.Baseline = ""
-			return put(tx, "wakeup", w.Key, *w)
-		}
-		return nil
-	}
-	key := fingerprint(facts)
-	if key == w.Baseline {
-		return nil
-	}
-	return deliverWakeup(tx, w, reason, "condition/"+key, facts, now)
+	return matchCondition(tx, w, reason, facts, now)
 }
 
 func dueWakeups(tx *sql.Tx, now time.Time, all bool) error {
@@ -149,18 +150,39 @@ func dueWakeups(tx *sql.Tx, now time.Time, all bool) error {
 	return nil
 }
 
-// A once rule has one logical firing. The rule, the receipt and the input
-// to the existing scheduler always commit or roll back together.
+// Commit the matching evidence, rule state and durable delivery together.
 func deliverWakeup(tx *sql.Tx, w *Wakeup, reason, key string, observed map[string]any, now time.Time) error {
 	if w.State != "armed" {
 		return nil
 	}
 	rec := WakeupReceipt{ID: ID("wr"), Key: w.Key, Revision: w.Revision, TriggerKey: key, Reason: reason,
 		At: now, Instruction: w.Instruction, Observed: observed, SourceEventID: w.SourceEventID, State: "pending"}
-	w.ReceiptID, w.State = rec.ID, "fired"
-	if err := put(tx, "wakeup", w.Key, *w); err != nil {
+	chain, err := causalChain(tx, *w, observed)
+	if err != nil {
 		return err
 	}
+	if len(chain) == 0 {
+		w.LastError = "已阻止循环唤醒或超过 8 层来源链"
+		if !recurring(*w) {
+			w.State = "cancelled"
+			if err := blockWaitingTask(tx, *w, w.LastError, now); err != nil {
+				return err
+			}
+		}
+		return put(tx, "wakeup", w.Key, *w)
+	}
+	rec.Lineage, rec.Sequence, rec.TriggerKey = chain, w.Fires+1, checkTriggerKey(*w, key)
+	if recurring(*w) {
+		var found bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM records WHERE kind='wakeup_receipt' AND data->>'key'=? AND data->>'revision'=? AND data->>'trigger_key'=?)", w.Key, w.Revision, rec.TriggerKey).Scan(&found); err != nil || found {
+			return err
+		}
+	}
+	merged, err := mergeChat(tx, *w, &rec)
+	if err != nil {
+		return err
+	}
+	markTriggered(w, rec)
 	if w.Target.Kind == "task" {
 		t, err := get[Task](tx, "task", w.Target.TaskID)
 		if err != nil {
@@ -176,7 +198,7 @@ func deliverWakeup(tx *sql.Tx, w *Wakeup, reason, key string, observed map[strin
 				return err
 			}
 		}
-	} else {
+	} else if !merged {
 		c, err := control(tx)
 		if err != nil {
 			return err
@@ -184,9 +206,19 @@ func deliverWakeup(tx *sql.Tx, w *Wakeup, reason, key string, observed map[strin
 		rec.EventID = ID("ev")
 		e := Event{ID: rec.EventID, ProjectID: c.ID, Thread: w.Thread, Type: "wakeup.fired", Source: "scheduler", Key: "wakeup/" + rec.ID,
 			ChatAgent: w.ChatAgent, Execution: w.Execution, ScriptID: w.Target.ScriptID, Payload: map[string]any{"wakeup": payload(rec)}}
-		if _, err = enqueue(tx, e, now); err != nil {
+		entry, err := enqueue(tx, e, now)
+		if err != nil {
 			return err
 		}
+		if ready := nextDelivery(w, now); ready > now.UnixMilli() {
+			entry.Ready = ready
+			if err := put(tx, "event", entry.ID, entry); err != nil {
+				return err
+			}
+		}
+	}
+	if err := put(tx, "wakeup", w.Key, *w); err != nil {
+		return err
 	}
 	return put(tx, "wakeup_receipt", rec.ID, rec)
 }
@@ -228,6 +260,9 @@ func withdrawVerifier(tx *sql.Tx, w Wakeup, reason string) error {
 }
 
 func withdrawWakeup(tx *sql.Tx, w Wakeup, now time.Time) error {
+	if recurring(w) {
+		return withdrawSubscription(tx, w)
+	}
 	if w.ReceiptID != "" {
 		r, err := get[WakeupReceipt](tx, "wakeup_receipt", w.ReceiptID)
 		if err != nil {
@@ -281,7 +316,10 @@ func wakeupDeliveryValid(tx *sql.Tx, e Entry) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if w.Revision != r.Revision || w.State != "fired" || w.ReceiptID != id {
+	if e.State == "claimed" && r.State == "claimed" && r.RunID == e.LastRun {
+		return true, nil
+	}
+	if !validReceiptRevision(w, r) || r.LeaderID != "" {
 		return false, nil
 	}
 	if e.ScriptID != "" && e.State == "pending" {
@@ -294,7 +332,7 @@ func wakeupDeliveryValid(tx *sql.Tx, e Entry) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			if reason == "" || "condition/"+fingerprint(data) != r.TriggerKey {
+			if reason == "" || conditionKey(w, data) != observedKey(w, r.Observed) {
 				return false, nil
 			}
 		}

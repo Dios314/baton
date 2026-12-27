@@ -93,32 +93,33 @@ type document struct {
 	Content string
 }
 type snapshot struct {
-	workspaces  bool
-	workspace   string
-	discovery   bool
-	tunable     bool
-	settings    executionSettings
-	sessions    []core.ChatSession
-	hasSessions bool
-	status      core.Status
-	projects    []core.Status
-	model       string
-	agents      []core.AgentInfo
-	longWork    bool
-	chat        bool
-	images      bool
-	goal        string
-	thread      core.Thread
-	names       []string
-	questions   []core.Question
-	timers      []core.Timer
-	hasWakeups  bool
-	wakeups     []core.Wakeup
-	docs        []core.Document
-	runs        []core.Run
-	works       []core.Work
-	hasTasks    bool
-	tasks       []core.Task
+	workspaces       bool
+	workspace        string
+	discovery        bool
+	tunable          bool
+	settings         executionSettings
+	sessions         []core.ChatSession
+	hasSessions      bool
+	status           core.Status
+	projects         []core.Status
+	model            string
+	agents           []core.AgentInfo
+	longWork         bool
+	chat             bool
+	images           bool
+	goal             string
+	thread           core.Thread
+	names            []string
+	questions        []core.Question
+	timers           []core.Timer
+	hasWakeups       bool
+	hasSubscriptions bool
+	wakeups          []core.Wakeup
+	docs             []core.Document
+	runs             []core.Run
+	works            []core.Work
+	hasTasks         bool
+	tasks            []core.Task
 }
 
 // Fetch only the active screen. A failed read never replaces a good screen
@@ -129,17 +130,18 @@ func (c client) read(loc location) (snapshot, error) {
 	defer cancel()
 	var s snapshot
 	var health struct {
-		Workspaces        bool
-		Discovery         bool
-		ExecutionSettings bool `json:"execution_settings"`
-		ChatSessions      bool `json:"chat_sessions"`
-		Model             string
-		Agents            []core.AgentInfo
-		LongWork          *bool `json:"long_work"`
-		Tasks             bool  `json:"tasks"`
-		Wakeups           bool  `json:"wakeups"`
-		Images            bool
-		Chat              bool `json:"chat"`
+		Workspaces          bool
+		Discovery           bool
+		ExecutionSettings   bool `json:"execution_settings"`
+		ChatSessions        bool `json:"chat_sessions"`
+		Model               string
+		Agents              []core.AgentInfo
+		LongWork            *bool `json:"long_work"`
+		Tasks               bool  `json:"tasks"`
+		Wakeups             bool  `json:"wakeups"`
+		WakeupSubscriptions bool  `json:"wakeup_subscriptions"`
+		Images              bool
+		Chat                bool `json:"chat"`
 	}
 	if err := c.do(ctx, "GET", "/health", nil, &health); err != nil {
 		return s, err
@@ -152,7 +154,8 @@ func (c client) read(loc location) (snapshot, error) {
 	s.tunable = health.ExecutionSettings
 	s.images = health.Images
 	s.hasTasks = health.Tasks
-	s.hasWakeups = health.Wakeups
+	s.hasSubscriptions = health.WakeupSubscriptions
+	s.hasWakeups = health.Wakeups || s.hasSubscriptions
 	// Older servers expose the capability only by accepting or rejecting POST /work.
 	s.longWork = health.LongWork == nil || *health.LongWork
 	if err := c.do(ctx, "GET", "/projects", nil, &s.projects); err != nil {
@@ -293,6 +296,9 @@ func (c client) read(loc location) (snapshot, error) {
 				a, b := s.wakeups[i], s.wakeups[j]
 				if (a.State == "armed") != (b.State == "armed") {
 					return a.State == "armed"
+				}
+				if (a.State == "paused") != (b.State == "paused") {
+					return a.State == "paused"
 				}
 				return a.DueMS < b.DueMS
 			})

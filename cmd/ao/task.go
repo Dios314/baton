@@ -21,7 +21,7 @@ const taskHelp string = `
       [--acceptance TEXT] [--priority 0-100] [--depends A,B | --clear-depends]
   task claim [ID] [--run ID]                     领取本轮任务，指定 ID 时必须匹配
   task wait [PROJECT] ID --instruction TEXT [--run ID]
-      (--run-script NAME | 下方任一唤醒条件) [--expires-in 20m | --expires-at RFC3339]
+      (--run-script NAME | 下方任一唤醒条件，仅一次) [--expires-in 20m | --expires-at RFC3339]
       [--on-timeout wake|block]  仅已领取任务的活动运行可用。成功后立即退出本轮。
   task complete [PROJECT] ID [--result TEXT] [--run ID | --version N]
   task release [PROJECT] ID [--run ID]           释放本次运行领取的任务
