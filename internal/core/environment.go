@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"alwayson/internal/logbook"
 )
 
 // RuntimeConfig contains declarations only. Resolved values never enter a
@@ -380,6 +382,10 @@ func (s *Store) ChangeRuntime(a RuntimeChange) (int64, error) {
 		}
 		ctrl.Revision++
 		rev = ctrl.Revision
+		// edit accepts only a fixed set of operations. Never include names or values.
+		if err = logbook.Append(tx, logbook.Entry{Kind: "runtime", Action: a.Op, Level: "info", Revision: rev}); err != nil {
+			return err
+		}
 		return save(tx, ctrl)
 	})
 	if err != nil {
@@ -397,6 +403,7 @@ func (s *Store) ChangeRuntime(a RuntimeChange) (int64, error) {
 	if err != nil {
 		// As in Submit, a stale file view must not invite a retry of a
 		// committed edit. The next render rebuilds it from SQLite.
+		_ = s.RecordLog(logbook.Entry{Kind: "runtime", Action: "refresh", Level: "error", Reason: "render_failed", Revision: rev})
 		slog.Error(a.Op+" metadata refresh failed", "project_id", projectID, "revision", rev)
 	}
 	return rev, nil

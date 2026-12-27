@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"alwayson/internal/logbook"
 )
 
 // Keep this singleton outside records: it belongs to this local store, never
@@ -118,8 +120,10 @@ func (s *Store) BindWorkspace(path string) error {
 			if current.path == "" {
 				return nil
 			}
-			_, err = tx.Exec("DELETE FROM local_workspace WHERE id=1")
-			return err
+			if _, err = tx.Exec("DELETE FROM local_workspace WHERE id=1"); err != nil {
+				return err
+			}
+			return logbook.Append(tx, logbook.Entry{Kind: "workspace", Action: "unbind", Level: "info"})
 		}
 		next, err := s.resolveWorkspace(path)
 		if err != nil {
@@ -139,9 +143,11 @@ func (s *Store) BindWorkspace(path string) error {
 		if _, err = tx.Exec(workspaceSchema); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`INSERT OR REPLACE INTO local_workspace(id,store_dev,store_ino,path,dev,ino)
-			VALUES(1,?,?,?,?,?)`, store.dev, store.ino, next.path, next.id.dev, next.id.ino)
-		return err
+		if _, err = tx.Exec(`INSERT OR REPLACE INTO local_workspace(id,store_dev,store_ino,path,dev,ino)
+			VALUES(1,?,?,?,?,?)`, store.dev, store.ino, next.path, next.id.dev, next.id.ino); err != nil {
+			return err
+		}
+		return logbook.Append(tx, logbook.Entry{Kind: "workspace", Action: "bind", Level: "info"})
 	})
 }
 

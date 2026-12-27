@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"unicode/utf8"
+
+	"alwayson/internal/logbook"
 )
 
 // ProjectEnvironment contains private declarations. Keep it separate from
@@ -36,7 +38,7 @@ func (s *Store) RevealEnvironment() (ProjectEnvironment, error) {
 			ProjectID: ctrl.ID, Revision: ctrl.Revision, Active: cfg.Active,
 			Items: cfg.Env, ProfileKeys: envNames(cfg.Profiles[cfg.Active].Env),
 		}
-		return nil
+		return logbook.Append(tx, logbook.Entry{Kind: "runtime", Action: "env.reveal", Level: "info", Revision: ctrl.Revision})
 	})
 	if err != nil {
 		return ProjectEnvironment{}, err

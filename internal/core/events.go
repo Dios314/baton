@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"alwayson/internal/logbook"
 )
 
 type Event struct {
@@ -57,7 +59,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || a.Execution != e.Execution || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || fingerprint(a.Images) != fingerprint(e.Images) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
 			return Entry{}, ErrConflict
 		}
-		return a, nil
+		return a, logDuplicate(tx, "event", a.ID, a)
 	}
 	if e.Type == "script.run" && e.ScriptID == "" {
 		return Entry{}, invalid("missing script_id")
@@ -490,4 +492,10 @@ func (s *Store) Status() (st Status, err error) {
 
 func timerKey(id string, version int64, due time.Time) string {
 	return fmt.Sprintf("%s/v%d/%d", id, version, due.UnixMilli())
+}
+
+func logDuplicate(tx *sql.Tx, kind, id string, value any) error {
+	e := logFact(kind, id, value)
+	e.Action = "duplicate"
+	return logbook.Append(tx, e)
 }

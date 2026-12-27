@@ -128,6 +128,8 @@ type snapshot struct {
 	runs                []core.Run
 	works               []core.Work
 	hasOverview         bool
+	hasLogs             bool
+	hasSystemLogs       bool
 	hasTasks            bool
 	hasTaskVerification bool
 	tasks               []core.Task
@@ -151,6 +153,8 @@ func (c client) read(loc location) (snapshot, error) {
 		LongWork            *bool `json:"long_work"`
 		Tasks               bool  `json:"tasks"`
 		ProjectOverview     bool  `json:"project_overview"`
+		Logs                bool  `json:"logs"`
+		SystemLogs          bool  `json:"system_logs"`
 		TaskVerification    bool  `json:"task_verification"`
 		Wakeups             bool  `json:"wakeups"`
 		WakeupSubscriptions bool  `json:"wakeup_subscriptions"`
@@ -167,6 +171,7 @@ func (c client) read(loc location) (snapshot, error) {
 	s.hasSessions = health.ChatSessions
 	s.tunable = health.ExecutionSettings
 	if c.localServer() {
+		s.hasLogs, s.hasSystemLogs = health.Logs, health.SystemLogs
 		switch {
 		case health.EnvironmentEditor:
 			s.environment = envEditor

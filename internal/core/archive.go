@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"alwayson/internal/logbook"
 )
 
 const MaxArchive = 64 << 20
@@ -451,7 +453,13 @@ func Import(root string, b []byte) (*Store, error) {
 		c.Status = "frozen"
 		c.Epoch++
 		c.Until = 0
-		return save(tx, c)
+		if err = save(tx, c); err != nil {
+			return err
+		}
+		if err = logbook.Append(tx, logbook.Entry{Kind: "project", Action: "import", Level: "info", State: c.Status, Revision: c.Revision}); err != nil {
+			return err
+		}
+		return seedEventLogs(tx)
 	})
 	closeErr := s.Close()
 	if err != nil {
@@ -463,5 +471,5 @@ func Import(root string, b []byte) (*Store, error) {
 	if err = os.Rename(dir, dest); err != nil {
 		return nil, err
 	}
-	return Open(dest)
+	return openProject(dest, true)
 }

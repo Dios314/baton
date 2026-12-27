@@ -36,6 +36,7 @@ cli-e2e: server client
 	python3 tests/chat_e2e.py
 	python3 tests/workspace_e2e.py
 	python3 tests/runtime_e2e.py
+	python3 tests/logs_e2e.py
 
 tui-e2e: client terminal
 	ALWAYSON_TUI_TEST=1 go test -count=1 -run '^TestTerminal$$' -v ./internal/tui

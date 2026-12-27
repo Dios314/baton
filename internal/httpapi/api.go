@@ -48,6 +48,9 @@ func write(w http.ResponseWriter, v any, err error) {
 		w.WriteHeader(status)
 		v = map[string]string{"error": err.Error()}
 	}
+	if rec, ok := w.(*logResponse); ok && err == nil {
+		rec.linkResult(v)
+	}
 	if v == nil {
 		v = map[string]bool{"ok": true}
 	}
@@ -84,11 +87,13 @@ func signalRoutes(route func(string, string, handler)) {
 // Handler serves only the API. The former static directory argument is ignored for compatibility.
 func (s *Service) Handler(_ string) http.Handler {
 	api := http.NewServeMux()
+	s.logRoutes(api)
 	shell, capable := s.agent.(core.ScriptHost)
 	bash := capable && shell.BashAvailable()
 	host, agentHost := s.agent.(core.AgentHost)
 	discover, canDiscover := s.agent.(discoveryHost)
 	api.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		local := LocalRequest(r)
 		write(w, map[string]any{
 			"ok": true, "model": s.agent.Name(), "agent": s.agent.Name(), "agents": s.agents(),
 			"mode": "privileged", "long_work": s.longWork, "tasks": agentHost && s.longWork,
@@ -96,7 +101,9 @@ func (s *Service) Handler(_ string) http.Handler {
 			"project_overview": agentHost, "task_verification": agentHost && s.longWork && bash, "daemon_drain": agentHost,
 			"wake_checks": agentHost && bash, "bash": bash, "chat": agentHost,
 			"workspaces": agentHost, "discovery": canDiscover, "execution_settings": agentHost,
-			"environment_editor": agentHost && LocalRequest(r),
+			"environment_editor": agentHost && local,
+			"logs":               local,
+			"system_logs":        local && s.systemLogs() != nil,
 			"chat_sessions":      agentHost, "images": agentHost,
 		}, nil)
 	})
@@ -462,8 +469,14 @@ func (s *Service) Handler(_ string) http.Handler {
 		})
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/api/", http.StripPrefix("/api", api))
-	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/api/", http.StripPrefix("/api", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// StripPrefix copies the request. Only this copy gets the API pattern and wildcards.
+		if rec, ok := w.(*logResponse); ok {
+			defer rec.linkRoute(r)
+		}
+		api.ServeHTTP(w, r)
+	})))
+	protected := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := int64(4 << 20)
 		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/images") {
 			limit = core.MaxImageBytes
@@ -474,4 +487,5 @@ func (s *Service) Handler(_ string) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	}))
+	return s.LogRequests(protected)
 }

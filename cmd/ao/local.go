@@ -34,11 +34,15 @@ func ensureLocal() error {
 	return localdaemon.Ensure(context.Background())
 }
 
+func (c *client) localAPI() bool {
+	u, err := url.Parse(c.base)
+	return err == nil && (net.ParseIP(u.Hostname()).IsLoopback() || u.Hostname() == "localhost")
+}
+
 // Local paths should not be transmitted to arbitrary API endpoints. The raw
 // API remains available to an operator who explicitly supplies a server path.
 func (c *client) directory(input string) (string, error) {
-	u, err := url.Parse(c.base)
-	if err != nil || !net.ParseIP(u.Hostname()).IsLoopback() && u.Hostname() != "localhost" {
+	if !c.localAPI() {
 		return "", fmt.Errorf("工作区需要本机 API")
 	}
 	path, err := filepath.Abs(input)
@@ -58,6 +62,8 @@ func (c *client) dispatch(args []string, auto bool) error {
 		return c.send(method, path, data)
 	}
 	switch args[0] {
+	case "logs":
+		return c.logsCommand(args[1:], auto)
 	case "here":
 		if len(args) > 2 {
 			return errUsage

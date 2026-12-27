@@ -81,6 +81,11 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 - 核对回执后回复任务 ID、状态和交付路径。排队成功只表示任务已创建。开发会话将在本轮结束后启动，后端会把完成回执送回任务线程。勿等待本项目队列、递归调用 Chat 或在管理会话中代写交付物。
 - 缺少业务决定时用 `question ask`。收到 `question.answered` 后结合原卡和已有派工记录继续。命令失败时报告实际错误。
 
+## 回查运行日志
+
+- `health` 返回 `logs=true` 时，用 `"$BATON_CLI_PATH" logs --event "$BATON_EVENT_ID"` 查看当前项目的事件历史，或用 `logs --task TASK_ID`、`logs --run RUN_ID`、`logs --receipt RECEIPT_ID` 查具体尝试与回执。用 `items` 中的 `previous`、`state`、`reason` 和关联 ID 确认故障发生在哪一步。查拒绝请求用 `logs "$BATON_PROJECT_ID" --system --request REQUEST_ID`，需要 `system_logs=true`。
+- 每次只读一页 JSON，按需用 `--after` 和 `next` 续查。不要在 Agent 回合驻留 `--follow`。日志有留存上限，遇到 `gap` 或缺少回执时核查当前任务、运行和外部结果，不能仅据缺少日志重放操作。交接时给出关键 ID、状态和证据，不粘贴原始请求或敏感数据。
+
 ## 项目进度和自动验收
 
 - 用 `"$BATON_CLI_PATH" context --project` 查全局进度、阻塞、就绪任务、最近变更、验收证据和用量。`context` 仍返回本次会话。`env list` 仅显示项目键名，`profile inspect` 和全局摘要中的 `env_keys` 含当前配置覆盖的键名。不要打印环境内容。业务 Bash 不继承项目变量。

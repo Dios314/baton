@@ -25,7 +25,7 @@ const (
 	unit    = "batond.service"
 	addr    = "127.0.0.1:8787"
 	budget  = 2 * time.Minute
-	logHint = "journalctl --user -u batond.service -n 80 --no-pager"
+	logHint = "journalctl --user -u batond.service -n 80 --no-pager --output=json --output-fields=PRIORITY,MESSAGE"
 )
 
 type controller struct {
@@ -135,7 +135,7 @@ func (c controller) ensure(ctx context.Context) error {
 func (c controller) command(ctx context.Context, action string, out io.Writer) error {
 	switch action {
 	case "logs":
-		logs, err := c.run(ctx, "journalctl", "--user", "-u", unit, "-n", "80", "--no-pager")
+		logs, err := c.run(ctx, "journalctl", "--user", "-u", unit, "-n", "80", "--no-pager", "--output=json", "--output-fields=PRIORITY,MESSAGE")
 		if err != nil {
 			return err
 		}

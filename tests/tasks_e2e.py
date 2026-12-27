@@ -350,6 +350,10 @@ def test_daemon_restart(root):
     with host(root, restart=True) as (call, api):
         task = wait_for(root, api, "restart", "done")
         assert task["attempts"] == 2 and task["result"] != first["run_id"]
+        logs = call("logs", "p", "--task", "restart", "--kind", "run")["items"]
+        assert any(r["run_id"] == first["run_id"] and r["state"] == "interrupted"
+                   and r["previous"] == "running" for r in logs), logs
+        assert any(r["run_id"] == task["result"] and r["state"] == "completed" for r in logs), logs
         api("POST", "/restart/complete", {"run_id": first["run_id"]}, reject=True)
         assert not call("task", "ready", "p")
         if sys.platform.startswith("linux"):

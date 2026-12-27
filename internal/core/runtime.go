@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
+
+	"alwayson/internal/logbook"
 )
 
 const Lease = 2 * time.Minute
@@ -245,6 +246,10 @@ func (s *Store) hydrate(p Project, e Event) (Turn, error) {
 // Open holds an exclusive OS lock. A claimed run found here belongs to a
 // stopped process, so recovery need not wait for its wall-clock deadline.
 func Open(dir string) (*Store, error) {
+	return openProject(dir, false)
+}
+
+func openProject(dir string, imported bool) (*Store, error) {
 	s, err := openStore(dir)
 	if err != nil {
 		return nil, err
@@ -260,17 +265,25 @@ func Open(dir string) (*Store, error) {
 		if _, e = time.LoadLocation(c.Timezone); e != nil {
 			return e
 		}
+		// Import has already recorded its own boundary and snapshots.
+		if !imported {
+			if e = seedEventLogs(tx); e != nil {
+				return e
+			}
+			if e = logbook.Append(tx, logbook.Entry{Kind: "project", Action: "restart", Level: "info", Revision: c.Revision}); e != nil {
+				return e
+			}
+		}
 		if e = restoreWakeups(tx); e != nil {
 			return e
 		}
 		if e = interrupt(tx, &c, s.clock()); e != nil {
 			return e
 		}
-		if _, e = tx.Exec("UPDATE records SET data=json_set(data,'$.state','unknown') WHERE kind='operation' AND data->>'state'='started'"); e != nil {
+		if e = recoverRecords[Operation](tx, "operation", "started", "unknown"); e != nil {
 			return e
 		}
-		_, e = tx.Exec("UPDATE records SET data=json_set(data,'$.state','pending') WHERE kind='message' AND data->>'state'='sending'")
-		return e
+		return recoverRecords[Message](tx, "message", "sending", "pending")
 	})
 	if err == nil {
 		err = s.render()
@@ -716,7 +729,7 @@ func (s *Store) fail(ctx context.Context, agent Agent, t *Tools, e Entry, cause 
 		if err != nil {
 			return err
 		}
-		if err = put(tx, "run", run.ID, run); err != nil {
+		if err = putRecord(tx, "run", run.ID, run, logFailureReason(cause)); err != nil {
 			return err
 		}
 		return save(tx, c)
@@ -835,7 +848,10 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 		err = s.finish(t, e, out)
 	}
 	if err != nil {
-		return true, errors.Join(err, s.fail(ctx, agent, t, e, err))
+		if commitErr := s.fail(ctx, agent, t, e, err); commitErr != nil {
+			return true, errors.Join(err, commitErr)
+		}
+		return true, &settledFailure{err}
 	}
 	if len(t.docs) > 0 {
 		err = s.render()
@@ -847,9 +863,16 @@ func (s *Store) Step(ctx context.Context, agent Agent, conn Connector) (bool, er
 	return true, err
 }
 
+// A failed run that committed already has an error entry with its event and
+// run IDs. Keep the error for callers and scheduling, without also recording
+// an unrelated worker failure.
+type settledFailure struct{ error }
+
+func (e *settledFailure) Unwrap() error { return e.error }
+
 // Drain one durable queue on each wake. A wake is only a hint: the periodic
 // scan also covers a lost signal, a past-due backoff and a process restart.
-func drain(ctx context.Context, name string, wake <-chan struct{}, next func() (bool, error)) {
+func (s *Store) drain(ctx context.Context, name string, wake <-chan struct{}, next func() (bool, error)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -859,8 +882,8 @@ func drain(ctx context.Context, name string, wake <-chan struct{}, next func() (
 		for ctx.Err() == nil {
 			worked, err := next()
 			if err != nil {
-				if ctx.Err() == nil {
-					slog.Error(name, "error", err)
+				if _, recorded := err.(*settledFailure); !recorded && ctx.Err() == nil {
+					s.logBackgroundError(name, err)
 				}
 				break
 			}
@@ -881,7 +904,7 @@ func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sin
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		drain(ctx, "delivery", delivery, func() (bool, error) {
+		s.drain(ctx, "delivery", delivery, func() (bool, error) {
 			if !s.gate.enter() {
 				return false, nil
 			}
@@ -890,7 +913,7 @@ func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sin
 		})
 	})
 	wg.Go(func() {
-		drain(ctx, "worker", s.wake, func() (bool, error) {
+		s.drain(ctx, "worker", s.wake, func() (bool, error) {
 			worked, err := s.Step(ctx, agent, conn)
 			// Deliver committed changes without waiting on the next model call.
 			notify()
@@ -924,7 +947,7 @@ func (s *Store) Serve(ctx context.Context, agent Agent, conn Connector, sink Sin
 			})
 			s.gate.leave()
 			if err != nil {
-				slog.Error("scheduler", "error", err)
+				s.logBackgroundError("scheduler", err)
 			}
 			s.signal()
 			notify()

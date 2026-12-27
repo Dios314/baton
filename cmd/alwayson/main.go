@@ -5,7 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -23,9 +23,12 @@ import (
 const defaultLocalAgent = "codebuddy"
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := run(); err != nil {
-		log.Fatal(err)
+		slog.Error("daemon.failed", "reason", failureReason(err))
+		os.Exit(1)
 	}
+	slog.Info("daemon.stopped")
 }
 
 func newLocalHost(name string, timeout time.Duration) (*agent.Host, error) {
@@ -67,9 +70,6 @@ func run() error {
 			return err
 		}
 	}
-	if network == "tcp4" {
-		log.Printf("LAN demo enabled: anyone able to reach this port can read and change demo projects")
-	}
 	l, err := net.Listen(network, *addr)
 	if err != nil {
 		return err
@@ -87,6 +87,7 @@ func run() error {
 		return err
 	}
 	defer service.Close()
+	services := []*httpapi.Service{service}
 	handler := service.Handler("")
 	if *localData != "" {
 		host, err := newLocalHost(*localAgent, *timeout)
@@ -105,12 +106,20 @@ func run() error {
 			return err
 		}
 		defer local.Close()
-		handler = withLocalAgents(handler, local.Handler(""))
+		services = append(services, local)
+		// Include rejections from the outer mux before either service is reached.
+		handler = service.LogRequests(withLocalAgents(handler, local.Handler("")))
 	}
 	server := http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 45 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	result := make(chan error, 1)
+	slog.Info("daemon.listening", "url", "http://"+l.Addr().String(), "agent", a.Name(), "mode", "privileged")
+	if network == "tcp4" {
+		slog.Warn("daemon.lan_demo", "access", "public_demo_read_write")
+	}
+	for _, s := range services {
+		s.EnableSystemLogs()
+	}
 	go func() { result <- server.Serve(l) }()
-	log.Printf("Baton（接力） http://%s agent=%s mode=privileged", l.Addr(), a.Name())
 	select {
 	case err = <-result:
 		return err
@@ -126,7 +135,7 @@ func run() error {
 func configureClient(host *agent.Host, api string) error {
 	err := host.ConfigureCLI(api)
 	if errors.Is(err, agent.ErrNoClient) {
-		log.Printf("Baton: %v. Using legacy .alwayson control files without session CLI or Skill", err)
+		slog.Warn("daemon.legacy_controls", "reason", "cli_not_found")
 		return nil
 	}
 	return err
@@ -198,4 +207,29 @@ func withLocalAgents(preview, local http.Handler) http.Handler {
 		restricted.ServeHTTP(w, r)
 	})
 	return mux
+}
+
+// Values from the OS or provider configuration may contain paths and secrets.
+func failureReason(err error) string {
+	switch {
+	case errors.Is(err, syscall.EADDRINUSE):
+		return "address_in_use"
+	case errors.Is(err, os.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, os.ErrNotExist):
+		return "not_found"
+	case errors.Is(err, syscall.ENOSPC):
+		return "no_space"
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return "already_active"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "shutdown_timeout"
+	case errors.Is(err, core.ErrUnavailable):
+		return "agent_unavailable"
+	}
+	var op *net.OpError
+	if errors.As(err, &op) {
+		return "network_error"
+	}
+	return "check_configuration_and_storage"
 }

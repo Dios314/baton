@@ -6,9 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"strings"
+
+	"alwayson/internal/logbook"
 )
 
 // A session is reachable only while the selected provider is running. The
@@ -215,7 +216,7 @@ func (s *Store) Submit(runID string, a RunAction) (Run, error) {
 	if err != nil {
 		// The durable commit already succeeded. A stale materialized view
 		// must not tell the client to resubmit or cause a second reply.
-		slog.Error("Baton: refresh after session commit", "run", runID, "error", err)
+		_ = s.RecordLog(logbook.Entry{Kind: "run", Action: "refresh", Level: "error", Reason: "render_failed", RunID: runID})
 	}
 	return s.Run(runID)
 }
@@ -351,7 +352,7 @@ func (s *Store) PostQuestion(in QuestionInput) (Question, error) {
 	if err == nil {
 		s.signal()
 		if e := s.render(); e != nil {
-			slog.Error("Baton: refresh after question commit", "question", q.ID, "error", e)
+			_ = s.RecordLog(logbook.Entry{Kind: "question", Action: "refresh", Level: "error", Reason: "render_failed", QuestionID: q.ID})
 		}
 	}
 	return q, err

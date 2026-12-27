@@ -75,6 +75,10 @@ func (m *model) layout(reset bool) {
 		m.form.WithWidth(w).WithHeight(h)
 		return
 	}
+	if m.title == "" && m.logs != nil {
+		m.buildLogTable(w, h, reset)
+		return
+	}
 	if m.title == "" && m.loc.page == dashboard {
 		return
 	}
@@ -504,6 +508,9 @@ func (m *model) View() tea.View {
 	if m.env != nil {
 		return m.environmentView(w, m.height)
 	}
+	if m.logs != nil {
+		return m.logView(w)
+	}
 	modelName := one(m.data.model)
 	if modelName == "demo" {
 		modelName = "离线演示"
@@ -530,7 +537,6 @@ func (m *model) View() tea.View {
 		modelName = "开发 · " + modelName
 	}
 	header := pair(brand+"  "+title, subtle.Render(modelName)+"  "+link, w)
-	rule := line.Render(strings.Repeat("─", w))
 	help := "Tab 切换   ? 帮助   q 退出"
 	if w < 51 {
 		help = "? 帮助  q 退出"
@@ -644,8 +650,13 @@ func (m *model) View() tea.View {
 		foot = "正在读取"
 		help = "Ctrl+C 退出"
 	}
-	body := block(m.body(w, h), w, h)
-	all := strings.Join([]string{header, m.nav(w), rule, body, rule, ansi.Truncate(m.hint(), w, "…"), subtle.Render(pair(foot, help, w))}, "\n")
+	return m.frame(header, m.nav(w), m.body(w, h), m.hint(), pair(foot, help, w))
+}
+
+func (m *model) frame(header, nav, body, hint, foot string) tea.View {
+	w, h := m.width-4, m.height-6
+	rule := line.Render(strings.Repeat("─", w))
+	all := strings.Join([]string{header, nav, rule, block(body, w, h), rule, ansi.Truncate(hint, w, "…"), subtle.Render(foot)}, "\n")
 	v := tea.NewView(lipgloss.NewStyle().Padding(0, 2).MaxWidth(m.width).MaxHeight(m.height).Render(all))
 	v.AltScreen = true
 	return v

@@ -236,9 +236,14 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 | `internal/core/task_store.go`、`task_exec.go` | 任务依赖、领取、交接与恢复 |
 | `internal/core/work.go` | 旧分段任务兼容 |
 | `internal/agent` | 本机 CLI 适配、项目材料交接、结果解析、可选 HTTP 连接器与离线演示 |
+| `internal/logbook` | 结构化 JSON 日志、索引、留存与游标分页 |
 | `internal/httpapi` | 多项目宿主、HTTP 路由及测试 |
 
 [原设计和验收编号](docs/design/DESIGN.zh-CN.md) · [HTTP 使用与迁移](docs/API.md) · [验收覆盖及边界](docs/TESTING.md)
+
+## 运行日志
+
+仪表盘按 `l` 打开日志。用 `baton logs report --task build` 查项目任务，`baton logs --system` 查请求与服务启停。默认返回 JSON，加 `--follow` 逐行输出 JSON。参见[筛选、翻页和留存](docs/CLI.md#查运行日志)。
 
 ## 数据与恢复
 

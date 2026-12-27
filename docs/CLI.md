@@ -62,10 +62,36 @@ baton project unbind example   # 保留项目、源码和 Git 记录
 | `baton daemon status` | 查看用户服务、PID、自启及健康状态，仅读取 |
 | `baton daemon install` | 安装并启用登录自启，保留自定义 unit |
 | `baton daemon start` | 安装或启动并等待本地 API 就绪 |
-| `baton daemon logs` | 查看最近 80 行用户服务日志 |
+| `baton daemon logs` | 查看最近 80 条用户服务日志，每条一行 journal JSON |
 | `baton daemon stop`、`restart` | 停止或重启整个用户服务，会影响所有项目，操作前检查任务 |
 
 默认服务使用同目录的 `batond` 和 `127.0.0.1:8787`，两套数据在 `$XDG_DATA_HOME/baton`（缺省为 `~/.local/share/baton`）的 `preview`、`projects` 目录。旧服务迁移时先指定原数据目录，停止旧服务，再切换。生命周期命令只管理用户级 `batond.service`。关闭 TUI 不影响任务。服务异常退出由 systemd 尝试重新启动，已进入外部执行的事件需要人工核对再重试。需要最后一次注销后继续运行或开机即启动时可按本机策略使用 `loginctl enable-linger "$USER"`。关机、休眠或 WSL 实例关闭期间无法执行。没有用户级 systemd 时可手动启动 `batond` 并显式指定 API。
+
+## 查运行日志
+
+在仪表盘按 `l` 查看最近记录。Tab 切换项目和系统，↑↓ 选择，Enter 查看详情，`e` 只看错误，`b` 看更早记录，`r` 刷新，Esc 返回。先从项目的任务或事件入手，遇到请求被拒绝、服务重启等问题时，再查系统日志。两套日志分别计数，不能混用游标。
+
+```sh
+baton logs report --task build | jq '.items[] | {seq, at, kind, action, previous, state, reason, run_id}'
+baton logs report --event "$event" --limit 50
+baton logs report --run "$run"
+baton logs report --kind run --state failed --reason script_exit
+baton logs report --event-type task.pick
+baton logs report --wakeup follow-build
+baton logs report --receipt "$receipt"
+baton logs report --level error --follow | jq -c '{seq, at, kind, action, reason, event_id, run_id}'
+baton logs --system --kind daemon
+baton logs report --system --kind http | jq '.items[] | select(.status >= 400)'
+baton logs --system --request "$request_id"
+```
+
+项目日志将状态变更和对应业务记录放在同一个 SQLite 事务中。比如先用 `--event` 核对入队、领取和结果，按 `run_id` 区分多次尝试，再查关联任务、问题、唤醒回执和消息投递。相同输入重复送达可查 `action=duplicate`。被拒绝的请求不会产生已提交的业务变更，可在系统日志查 HTTP 状态、路由模板、原因码和请求 ID。本机 CLI 收到 HTTP 错误时，在诊断末尾显示服务端生成的请求 ID。成功读取日志本身不生成新的请求记录。
+
+默认输出一页 JSON，最新 100 条按序号从小到大排列。往前翻用本页第一条的 `seq` 作为 `--before`。从头导出用 `--after 0`，之后一直带相同过滤条件和上页的 `next` 作为 `--after`，直至 `more=false`。指定 `--since` 时用带时区的 RFC 3339 时间。加 `--follow` 改为每行一条 JSON，标准错误单独输出诊断。中断后带最后收到的序号重连。看到 `gap=true` 表示游标早于可查窗口，不能把结果当作完整历史。
+
+记录以 JSON 文档保存，SQLite 分配独立的 `seq` 主键，并为常用 JSON 字段建立索引。每个项目和每个 API 数据根目录各保留最近 100,000 条记录。项目记录随项目的 `.runtime/state.sqlite` 保存，系统记录位于数据根目录的 `.runtime/activity.sqlite`。两个入口的数据分别查询。项目 ZIP 不携带日志。升级前的历史无法重建，首次升级或导入时仅对最近 100 个已有事件记录 `snapshot`，表示当时观察到的状态。项目 ID、任务 ID 等标识符会出现在日志中，避免在这些字段填密钥。日志不收集环境变量值、问答正文、原始请求体、脚本输出或第三方模型内部对话。外部 CLI 自己执行的内部步骤只在通过 Baton 接口或提交结果时可见。
+
+进程未启动时，可用 `baton daemon logs` 查 systemd 用户服务最近 80 条日志，每行一个 journal JSON 对象。新版本守护进程的应用日志在 `MESSAGE` 中，可用 `jq -c '.MESSAGE | fromjson?'` 提取。旧版文本与 systemd 提示不会匹配这个过滤器。
 
 ## 连接与输入输出
 

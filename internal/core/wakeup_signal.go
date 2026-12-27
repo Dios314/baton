@@ -93,7 +93,7 @@ func (s *Store) EmitSessionSignal(in SignalInput, runID string) (Signal, error) 
 				return ErrConflict
 			}
 			sig = old
-			return nil
+			return logDuplicate(tx, "signal", sig.ID, sig)
 		}
 		if !errors.Is(err, ErrMissing) {
 			return err

@@ -29,7 +29,7 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   project unbind PROJECT                        解除绑定，保留源码和项目记录
   resume [PROJECT THREAD]                        在终端选择或直接恢复已有会话
   sessions [PROJECT]                             列出会话及执行器（同 chat sessions）
-  api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件
+` + logsHelp + `  api METHOD /path [JSON]                       直通 API，导入用 POST /imports - 或 @文件
   health | agents                               查看健康状态或可用执行器
   models [PROVIDER]                             实时读取可用模型和推理强度
   quota [PROVIDER]                              读取 Codex、agy 的 5 小时及周额度

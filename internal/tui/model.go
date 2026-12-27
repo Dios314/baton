@@ -29,6 +29,7 @@ type model struct {
 	thumbs                thumbnails
 	api                   client
 	env                   *environment
+	logs                  *logBrowser
 	loc                   location
 	data                  snapshot
 	width, height         int
@@ -106,6 +107,7 @@ func (m *model) refresh() tea.Cmd {
 }
 func (m *model) navigate(where location) tea.Cmd {
 	m.clearEnvironment()
+	m.logs = nil
 	if where.page != timers || where.project != m.loc.project {
 		m.wakeThread, m.wakeFocus = "", ""
 	}
@@ -296,6 +298,9 @@ func (m *model) openFile(doc core.Document) tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.env != nil {
 		return m, m.updateEnvironment(msg)
+	}
+	if _, resize := msg.(tea.WindowSizeMsg); m.logs != nil && !resize {
+		return m, m.updateLogs(msg)
 	}
 	switch v := msg.(type) {
 	case discoveryResult:
@@ -619,6 +624,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.data.environment != 0 && m.loc.project != "" {
 				help = environmentHelp(m.data.environment) + "\n\n" + help
 			}
+			if m.data.logsAvailable() {
+				help = m.data.logHelp() + "\n\n" + help
+			}
 			return help
 		})
 		return m, nil
@@ -636,6 +644,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if !m.ready {
 		return m, nil
+	}
+	if m.loc.page == dashboard && k == "l" && m.data.logsAvailable() {
+		m.logs = &logBrowser{system: !m.data.projectLogs()}
+		return m, m.readLogs(0)
 	}
 	if len(m.data.projects) == 0 {
 		if k == "n" || k == "enter" || k == "c" {

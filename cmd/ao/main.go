@@ -32,6 +32,9 @@ type object map[string]any
 // privateRequest 与 object 编码相同，出错时只显示状态码，避免服务端回显明文。
 type privateRequest object
 
+// privateRead 同样只显示状态码，GET 不发送请求体。
+type privateRead struct{}
+
 type binaryBody struct {
 	data []byte
 	mime string
@@ -41,6 +44,7 @@ type client struct {
 	base string
 	in   io.Reader
 	out  io.Writer
+	diag io.Writer
 	http *http.Client
 }
 
@@ -68,6 +72,10 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 	parseErr := f.Parse(args)
 	// After an explicit end of options, even --help is literal input.
 	if n := len(args); n > 0 && (args[n-1] == "--help" || args[n-1] == "-h") && !slices.Contains(f.Args(), "--") {
+		if f.Arg(0) == "logs" {
+			fmt.Fprint(out, logsHelp)
+			return 0
+		}
 		fmt.Fprint(out, help, drainHelp)
 		return 0
 	}
@@ -94,6 +102,7 @@ func run(args []string, in io.Reader, out, diag io.Writer) int {
 		base: strings.TrimRight(u.String(), "/"),
 		in:   in,
 		out:  out,
+		diag: diag,
 		http: &http.Client{
 			Timeout:       60 * time.Second,
 			Transport:     &http.Transport{Protocols: &protocols, DisableKeepAlives: true, DisableCompression: true},
@@ -210,6 +219,8 @@ func detail(msg string) string {
 	return "，" + msg
 }
 
+var requestID = regexp.MustCompile("^req-[0-9a-f]{24}$")
+
 // path 始终相对于完整 API 前缀。禁止绝对地址和跳出前缀的路径。
 func (c *client) request(ctx context.Context, method, path string, data any) (io.ReadCloser, error) {
 	u, err := url.ParseRequestURI(path)
@@ -226,7 +237,7 @@ func (c *client) request(ctx context.Context, method, path string, data any) (io
 	var body io.Reader
 	mime := "application/json"
 	switch v := data.(type) {
-	case nil:
+	case nil, privateRead:
 	case io.Reader: // ZIP 流由 importZIP 关闭。
 		body, mime = io.NopCloser(v), "application/zip"
 	case binaryBody:
@@ -259,14 +270,19 @@ func (c *client) request(ctx context.Context, method, path string, data any) (io
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		if _, private := data.(privateRequest); private {
-			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		var ref string
+		if id := resp.Header.Get("X-Request-ID"); c.localAPI() && requestID.MatchString(id) {
+			ref = " [request_id=" + id + "]"
+		}
+		switch data.(type) {
+		case privateRequest, privateRead:
+			return nil, fmt.Errorf("HTTP %d%s", resp.StatusCode, ref)
 		}
 		var problem struct {
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&problem)
-		return nil, fmt.Errorf("HTTP %d%s", resp.StatusCode, detail(problem.Error))
+		return nil, fmt.Errorf("HTTP %d%s%s", resp.StatusCode, detail(problem.Error), ref)
 	}
 	return resp.Body, nil
 }

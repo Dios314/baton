@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"alwayson/internal/logbook"
+
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -74,6 +76,7 @@ type Store struct {
 	lock        *os.File
 	now         func() time.Time
 	wake        chan struct{}
+	logWarning  sync.Once
 	renderMu    sync.Mutex
 	activeMu    sync.Mutex
 	sessionMu   sync.Mutex
@@ -132,6 +135,9 @@ func openStore(dir string) (*Store, error) {
 	}
 	if err == nil {
 		_, err = db.Exec(wakeSchema)
+	}
+	if err == nil {
+		err = logbook.Init(db)
 	}
 	if err != nil {
 		s.Close()
@@ -196,7 +202,13 @@ func list[T any](q reader, kind, tail string, args ...any) ([]T, error) {
 	return result, rows.Err()
 }
 
-func put(tx *sql.Tx, kind, id string, v any) error {
+func put[T any](tx *sql.Tx, kind, id string, v T) error {
+	return putRecord(tx, kind, id, v, "")
+}
+
+// Preserve the typed cause at settlement, before only the localized error
+// message remains in the stored run.
+func putRecord[T any](tx *sql.Tx, kind, id string, v T, reason string) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -204,8 +216,46 @@ func put(tx *sql.Tx, kind, id string, v any) error {
 	if err = wakeChange(tx, kind, id, v); err != nil {
 		return err
 	}
-	_, err = tx.Exec("INSERT INTO records(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data", kind, id, string(b))
-	return err
+	// Look up only the affected key. Map the old value through the same
+	// metadata projection as the new one, including status-based records.
+	var old []byte
+	err = tx.QueryRow("SELECT data FROM records WHERE kind=? AND id=?", kind, id).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if bytes.Equal(old, b) {
+		return nil
+	}
+	e := logFact(kind, id, v)
+	if e.Kind == "" {
+		e.Kind = kind
+	}
+	if reason != "" && (e.Reason == "" || e.Reason == "failed") {
+		e.Reason = reason
+	}
+	e.Action = "create"
+	if err == nil {
+		e.Action = "update"
+		if e.State != "" {
+			var prior T
+			if err = decodeRecord(old, &prior); err != nil {
+				return err
+			}
+			e.Previous = factState(kind, prior)
+			if r, ok := any(v).(Run); ok && kind == "run" && e.State == e.Previous {
+				if r.State == "running" && r.External && !factRecord[Run](prior).External {
+					e.Action = "launch"
+				}
+				if r.End != nil && r.UsageReported {
+					e.Action = "usage"
+				}
+			}
+		}
+	}
+	if _, err = tx.Exec("INSERT INTO records(kind,id,data) VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data", kind, id, string(b)); err != nil {
+		return err
+	}
+	return logbook.Append(tx, e)
 }
 func (s *Store) transaction(fn func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
@@ -260,6 +310,9 @@ func New(dir, id, title, goal, zone string) (*Store, error) {
 				return e
 			}
 			return ErrConflict
+		}
+		if e := seedEventLogs(tx); e != nil {
+			return e
 		}
 		if e := save(tx, c); e != nil {
 			return e

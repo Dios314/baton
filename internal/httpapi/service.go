@@ -4,6 +4,7 @@ package httpapi
 import (
 	"alwayson/internal/core"
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,17 +14,19 @@ import (
 )
 
 type Service struct {
-	gate      *core.DrainGate
-	longWork  bool
-	root      string
-	agent     core.Agent
-	connector core.Connector
-	ctx       context.Context
-	stop      context.CancelFunc
-	closeOnce sync.Once
-	wg        sync.WaitGroup
-	mu        sync.RWMutex
-	stores    map[string]*core.Store
+	gate       *core.DrainGate
+	longWork   bool
+	root       string
+	agent      core.Agent
+	connector  core.Connector
+	ctx        context.Context
+	stop       context.CancelFunc
+	closeOnce  sync.Once
+	logDB      *sql.DB
+	logWarning sync.Once
+	wg         sync.WaitGroup
+	mu         sync.RWMutex
+	stores     map[string]*core.Store
 }
 
 func New(root string, a core.Agent, conn core.Connector, longWork bool) (*Service, error) {
@@ -87,6 +90,7 @@ func (s *Service) Close() {
 		for _, p := range s.stores {
 			p.Close()
 		}
+		s.closeSystemLogs()
 	})
 }
 func (s *Service) get(id string) (*core.Store, error) {

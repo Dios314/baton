@@ -124,8 +124,8 @@ func (m *manager) run(_ context.Context, name string, args ...string) (string, e
 		m.active = true
 	case "systemctl --user stop batond.service":
 		m.active = false
-	case "journalctl --user -u batond.service -n 80 --no-pager":
-		return "log line\n", nil
+	case "journalctl --user -u batond.service -n 80 --no-pager --output=json --output-fields=PRIORITY,MESSAGE":
+		return "{\"MESSAGE\":\"daemon.stopped\"}\n", nil
 	default:
 		return "", fmt.Errorf("unexpected command: %s", line)
 	}
@@ -351,7 +351,7 @@ func TestCommands(t *testing.T) {
 	check("stop", false, true, 0)
 	check("start", true, true, 456)
 	var logs bytes.Buffer
-	if err := c.command(t.Context(), "logs", &logs); err != nil || logs.String() != "log line\n" {
+	if err := c.command(t.Context(), "logs", &logs); err != nil || logs.String() != "{\"MESSAGE\":\"daemon.stopped\"}\n" {
 		t.Fatalf("logs %q %v", logs.String(), err)
 	}
 	if err := c.command(t.Context(), "--all", io.Discard); err == nil {
@@ -364,7 +364,7 @@ func TestCommands(t *testing.T) {
 		"systemctl --user restart batond.service",
 		"systemctl --user stop batond.service",
 		"systemctl --user start batond.service",
-		"journalctl --user -u batond.service -n 80 --no-pager",
+		"journalctl --user -u batond.service -n 80 --no-pager --output=json --output-fields=PRIORITY,MESSAGE",
 	}
 	if got := m.changes(); !slices.Equal(got, want) {
 		t.Fatalf("changes: %v", got)
