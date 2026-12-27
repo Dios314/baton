@@ -6,6 +6,8 @@
 
 ## 项目任务
 
+`GET /projects` 和 `GET /projects/{id}/status` 保持 `pending` 表示待处理事件。`pending_tasks` 统计尚未开始的待办任务（包含等待前置任务或退避的任务），排除本轮已分配的任务。`blocked_tasks` 单独统计阻塞。新增字段为零时省略。仪表盘的待处理数为两个待处理队列之和。只看当前可领取项用 `GET /tasks?ready=true`。
+
 真实执行器启用 `-long-work` 时 `GET /health` 返回 `tasks=true`。下表路径相对 `/projects/{id}`。成功返回 200 和任务对象，列表返回数组。未启用时不注册任务路由。
 
 | 请求 | 语义 |
@@ -151,7 +153,7 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 | `baton work complete` | `{"action":"complete","summary":"已核总价"}` |
 | 完整提问 | `{"action":"ask","request":{"key":"date-1","context":"交付","questions":[{"id":"date","type":"text","title":"哪天交付？","required":true}],"resume":{"work_ref":"work/date.md","step":"继续"}}}` |
 
-普通任务允许发送、静默或提问。分段工作允许检查点、申请完成或提问。脚本开发和修复只能用提问中断，先问再改入口，交付时直接简短回复。验收状态另查 `GET /work`。
+普通任务允许发送、静默或提问。旧分段工作也允许发送或静默收尾，只有本轮新交付的文件满足验收条件才会隐式完成。显式进度、申请完成和提问保持兼容。脚本开发和修复只能用提问中断，先问再改入口，交付时直接简短回复。验收状态另查 `GET /work`。
 
 服务从绑定的临时目录收集材料，检查执行权、项目版本和动作，再一并提交。仅接受四个受管目录下的一级普通文件，每轮至多 32 份改动，含自动新增的恢复文件。拒绝删除、软硬链接、嵌套目录及修改 `AGENTS.md`、`goal.md`。路径与大小见[路由索引](#路由索引)。材料校验失败时可在仍活动的会话内修正。回执不确定时先查 `GET /runs/{run}`。
 

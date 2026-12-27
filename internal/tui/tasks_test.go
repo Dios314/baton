@@ -232,6 +232,9 @@ func TestTaskManualActions(t *testing.T) {
 	for key, name := range map[rune]string{'d': "complete", 'b': "block", 'y': "reopen", 'x': "cancel"} {
 		t.Run(name, func(t *testing.T) {
 			m, s := taskTestModel(t, true)
+			if name == "reopen" {
+				s.list[0].Status = "blocked"
+			}
 			taskPress(t, m, keyRune('7'))
 			pressKey(m, keyRune(key))
 			pressKey(m, keySpecial(tea.KeyEscape))

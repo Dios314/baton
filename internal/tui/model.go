@@ -495,6 +495,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.title != "" {
+		if m.loc.page == runs && m.data.hasTasks && k == "7" {
+			return m, m.goTo(tasks)
+		}
 		if m.title == taskDetailTitle && k == "2" {
 			return m, m.goTo(questions)
 		}
@@ -518,9 +521,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice = "当前后端未开启实时发现"
 		return m, nil
 	case "?":
-		m.show("键盘操作", func(int) string {
+		m.show("键盘操作", func(w int) string {
 			if m.data.hasTasks {
-				return taskHelp + "\n\n" + helpText
+				return m.taskHelp(w) + "\n\n" + helpText
 			}
 			return helpText
 		})
@@ -661,7 +664,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.loc.page == runs && len(m.keys) > 0 {
 			i := m.grid.Cursor()
 			run := m.data.runs[i]
-			if run.State != "failed" && run.State != "interrupted" && run.Outcome != "repaired_waiting_retry" {
+			if !runNeedsRetry(run) {
+				return m, nil
+			}
+			if run.TaskID != "" {
+				m.notice = taskRunRetry
 				return m, nil
 			}
 			for _, newer := range m.data.runs[:i] {
@@ -857,10 +864,22 @@ func workDetail(w core.Work, width int) string {
 	return strings.Join(lines, "\n")
 }
 
+const taskRunRetry = "调度器自动重试。按 7 到任务页查看最新状态，阻塞时按 y 重开。"
+
+func runNeedsRetry(run core.Run) bool {
+	return run.State == "failed" || run.State == "interrupted" || run.Outcome == "repaired_waiting_retry"
+}
+
 func runDetail(run core.Run, width int) string {
 	lines := []string{fmt.Sprintf("%s  %s  %s", run.At.Local().Format(time.DateTime), state(run.State), state(run.Outcome)), ""}
 	add := func(label, value string) {
 		lines = append(lines, fieldBlock(label, value, width))
+	}
+	if run.TaskID != "" {
+		add("任务 ID", one(run.TaskID))
+		if runNeedsRetry(run) {
+			add("重试", taskRunRetry)
+		}
 	}
 	if run.Agent == "" {
 		add("模型", run.Model)
@@ -912,7 +931,9 @@ func runDetail(run core.Run, width int) string {
 	}
 	if len(run.Drafts) > 0 {
 		add("失败草稿", strings.Join(run.Drafts, "、"))
-		lines = append(lines, "若此事件仍失败，核实外部操作后可从最新记录按 y 重试。")
+		if run.TaskID == "" {
+			lines = append(lines, "若此事件仍失败，核实外部操作后可从最新记录按 y 重试。")
+		}
 	}
 	if run.RestoredFrom != "" {
 		add("草稿来源", run.RestoredFrom)

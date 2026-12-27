@@ -134,11 +134,8 @@ func (a RunAction) output(in Turn) (Output, error) {
 	if in.Script != nil {
 		return Output{}, invalid("only questions can interrupt script development")
 	}
-	if in.Work != nil {
-		if (a.Action == "checkpoint" || a.Action == "complete") && strings.TrimSpace(a.Summary) != "" && a.Message == "" {
-			return Output{Outcome: "silent", Point: &Checkpoint{Summary: a.Summary, Done: a.Action == "complete"}}, nil
-		}
-		return Output{}, invalid("work needs a checkpoint, completion or question")
+	if in.Work != nil && (a.Action == "checkpoint" || a.Action == "complete") && strings.TrimSpace(a.Summary) != "" && a.Message == "" {
+		return Output{Outcome: "silent", Point: &Checkpoint{Summary: a.Summary, Done: a.Action == "complete"}}, nil
 	}
 	if a.Summary == "" && (a.Action == "silent" && a.Message == "" || a.Action == "send" && strings.TrimSpace(a.Message) != "") {
 		return Output{Outcome: a.Action, Message: a.Message}, nil
@@ -170,6 +167,11 @@ func (s *Store) Submit(runID string, a RunAction) (Run, error) {
 	out, err := a.output(v.turn)
 	if err != nil {
 		return Run{}, err
+	}
+	// Only a launched CLI can substitute a terminal command for its normal
+	// exit. Keep the checkpoint protocol for other bound work sessions.
+	if v.turn.Work != nil && !prior.External && out.plainWorkExit() {
+		return Run{}, invalid("work needs a checkpoint, completion or question")
 	}
 	e, err := s.Event(prior.EventID)
 	if err != nil {

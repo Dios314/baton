@@ -411,6 +411,8 @@ func (s *Store) Events() ([]Entry, error) {
 func (s *Store) Event(id string) (Entry, error) { return get[Entry](s.db, "event", id) }
 
 type Status struct {
+	PendingTasks  int    `json:"pending_tasks,omitempty"`
+	BlockedTasks  int    `json:"blocked_tasks,omitempty"`
 	ActiveProfile string `json:"active_profile,omitempty"`
 	ProfileAgent  string `json:"profile_agent,omitempty"`
 	Control
@@ -419,6 +421,10 @@ type Status struct {
 	Failed  int        `json:"failed"`
 	Next    *time.Time `json:"next_timer,omitempty"`
 }
+
+// PendingTotal combines independent event and task queues for display.
+// The API keeps pending as the legacy event count.
+func (st Status) PendingTotal() int { return st.Pending + st.PendingTasks }
 
 func (s *Store) Status() (st Status, err error) {
 	err = s.transaction(func(tx *sql.Tx) error {
@@ -441,6 +447,14 @@ func (s *Store) Status() (st Status, err error) {
 			if e = tx.QueryRow("SELECT count(*) FROM records WHERE kind=? AND data->>'state'=?", i.k, i.state).Scan(i.n); e != nil {
 				return e
 			}
+		}
+		// task.pick is created directly under the active Run. During startup
+		// the reserved task is still todo, but it already counts as executing.
+		if e = tx.QueryRow(`SELECT count(*) FILTER (WHERE data->>'status'='todo'),
+ count(*) FILTER (WHERE data->>'status'='blocked')
+ FROM records WHERE kind='task' AND id IS NOT
+ (SELECT data->>'task_id' FROM records WHERE kind='run' AND id=?)`, st.Owner).Scan(&st.PendingTasks, &st.BlockedTasks); e != nil {
+			return e
 		}
 		timers, e := list[Timer](tx, "timer", "AND data->>'state'='armed' ORDER BY data->>'due_ms' LIMIT 1")
 		if e != nil {

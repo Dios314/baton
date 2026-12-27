@@ -255,7 +255,7 @@ func (h *Host) Run(ctx context.Context, in core.Turn, t *core.Tools) (core.Outpu
 		return stageMaterials(root, snapshot, tmp)
 	}
 	closeSession := t.BindSession(ctx, in, capture)
-	execErr := cmd.Run()
+	execErr := runManaged(cmd)
 	submitted := closeSession()
 	res, parseErr := parseResponse(name, stdout.buf.Bytes())
 	// Keep the CLI's receipt even if the command failed, the result was
@@ -324,7 +324,11 @@ func supervise(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		pgid := cmd.SysProcAttr.Pgid
+		if pgid == 0 {
+			pgid = cmd.Process.Pid
+		}
+		err := syscall.Kill(-pgid, syscall.SIGKILL)
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}

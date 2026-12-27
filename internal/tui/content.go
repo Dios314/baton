@@ -484,7 +484,7 @@ func (m *model) buildTable(w, h int, reset bool) {
 			if p.ID == m.loc.project {
 				title = "● " + title
 			}
-			add(p.ID, title, state(p.Status), fmt.Sprintf("%d / %d", p.Waiting, p.Pending))
+			add(p.ID, title, state(p.Status), fmt.Sprintf("%d / %d", p.Waiting, p.PendingTotal()))
 		}
 	case threads:
 		titles = [3]string{"对话线程", "待答", ""}

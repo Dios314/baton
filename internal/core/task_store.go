@@ -19,17 +19,25 @@ func (s *Store) Task(id string) (Task, error) {
 	return get[Task](s.db, "task", id)
 }
 
-// One statement gives callers outside a transaction a consistent view as well.
+// Match taskReserved in the same snapshot as the task and its dependencies.
+// IS NOT keeps all candidates when no run owns the project or it has no task.
 // Upserts preserve seq, including when multiple tasks share a creation time.
-func readyTasks(q reader, now time.Time) ([]Task, error) {
-	return list[Task](q, "task", `AND data->>'status'='todo'
+const readyTaskSQL = `AND data->>'status'='todo'
 		AND COALESCE(data->>'ready_ms',0)<=?
+		AND records.id IS NOT (
+			SELECT r.data->>'task_id' FROM records c
+			JOIN records r ON r.kind='run' AND r.id=c.data->>'owner'
+			WHERE c.kind='meta' AND c.id='project'
+		)
 		AND NOT EXISTS (
 			SELECT 1 FROM json_each(records.data,'$.depends_on') dep
 			LEFT JOIN records p ON p.kind='task' AND p.id=dep.value
 			WHERE p.data->>'status' IS NOT 'done'
 		)
-		ORDER BY data->>'priority' DESC, seq, id`, now.UnixMilli())
+		ORDER BY data->>'priority' DESC, seq, id`
+
+func readyTasks(q reader, now time.Time) ([]Task, error) {
+	return list[Task](q, "task", readyTaskSQL, now.UnixMilli())
 }
 
 func checkTaskSpec(spec TaskSpec) error {

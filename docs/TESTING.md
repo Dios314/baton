@@ -6,6 +6,12 @@
 
 需要 Go 1.25、CGO 编译器及已准备好的依赖。`make cli-e2e` 构建 `batond` 和 `baton`，用 Python 3、Bash、临时目录和模拟执行器运行 `tests/cli_e2e.py` 与 `tests/session_e2e.py`。`make tui-e2e` 额外需要 tmux，启动 `baton-tui`。`make recovery-e2e` 验证长程恢复。
 
+### SQLite 任务调度与崩溃恢复
+
+`python3 tests/tasks_e2e.py` 使用临时目录、回环端口和模拟 Codex CLI。测试会强制结束自己启动的独立守护进程，重新打开同一数据库，确认任务重新领取、旧提交被拒，旧 CLI 和同组子进程不会继续工作。还覆盖依赖优先级、退避、问题卡、阻塞、预留窗口、工作材料和旧分段会话的正常收尾。用 `make all` 构建后可单独执行。
+
+Linux 运行开发会话和 Bash 脚本时用 `/bin/sh` 在每次运行的独立进程组中监听守护进程的管道。守护进程异常退出时，组内的进程会收到终止信号。自行创建新会话或切换进程组的外部程序可能继续运行。重试前仍需检查工作区及外部操作回执。
+
 ### 会话工具验收要点
 
 1. 在临时端口核对 `baton skill show`、`GET /skill` 与两份会话 Skill 内容一致。`baton context` 应与 `.alwayson/turn.json` 的事件和运行 ID 一致。核对[注入变量](CLI.md#agent-会话工具)的两套名称、`BATON_API` 优先级及旧 `ao` 入口。

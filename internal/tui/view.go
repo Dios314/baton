@@ -51,7 +51,7 @@ const helpText = `导航
   Space       切换多选项，Enter 确认
   x           关闭选中问题，取消选中跟进或长程任务
   s           暂停或恢复当前项目
-  y           核实外部操作后，重试失败的运行或长程任务
+  y           核实外部操作后，重试失败的普通事件或长程任务
   r           刷新，提交失败时使用原请求重试
   q / Ctrl+C  退出终端，后端继续运行`
 
@@ -126,11 +126,14 @@ func (m *model) summary(h int) string {
 	goal = ansi.Wrap(ansi.Truncate(goal, 104, "…"), 27, "")
 	rows := []string{violet.Render("项目目标"), goal, "", line.Render(strings.Repeat("─", 27)),
 		strong.Render("运行状态"),
-		fieldRow("待处理", fmt.Sprint(p.Pending)),
+		fieldRow("待处理", fmt.Sprint(p.PendingTotal())),
 		fieldRow("待回答", fmt.Sprint(p.Waiting)),
-		fieldRow("失败", fmt.Sprint(p.Failed)),
-		fieldRow("版本", fmt.Sprint(p.Revision)),
-		"", strong.Render("下次跟进"), fieldRow("时间", next), "", strong.Render("交付文件") + "   " + subtle.Render("4 查看")}
+		fieldRow("失败", fmt.Sprint(p.Failed))}
+	if p.BlockedTasks > 0 {
+		rows = append(rows, fieldRow("阻塞任务", fmt.Sprint(p.BlockedTasks)))
+	}
+	rows = append(rows, fieldRow("版本", fmt.Sprint(p.Revision)),
+		"", strong.Render("下次跟进"), fieldRow("时间", next), "", strong.Render("交付文件")+"   "+subtle.Render("4 查看"))
 	n := 0
 	for _, f := range s.docs {
 		if strings.HasPrefix(f.Path, "artifacts/") {
@@ -193,6 +196,8 @@ func (m *model) body(w, h int) string {
 				status = aqua.Render("● 执行中")
 			case s.Waiting > 0:
 				status = gold.Render(fmt.Sprintf("● %d 个待答  2 查看", s.Waiting))
+			case s.BlockedTasks > 0 && m.data.hasTasks:
+				status = gold.Render(fmt.Sprintf("● %d 项阻塞  7 查看", s.BlockedTasks))
 			case s.Failed > 0:
 				status = gold.Render("有失败记录  5 查看")
 			}
@@ -319,6 +324,8 @@ func (m *model) hint() string {
 		return "↑↓ 滚动   PgUp/PgDn 翻页   Esc 返回"
 	case m.composing:
 		return m.input.View()
+	case m.notice == taskRunRetry && m.width-6 < ansi.StringWidth(taskRunRetry):
+		return "调度器自动重试 7 任务页 阻塞重开"
 	case m.notice != "" && m.loc.page != chatView:
 		return aqua.Render("› ") + one(m.notice)
 	case !m.ready:
@@ -397,6 +404,15 @@ func (m *model) hint() string {
 	case files:
 		return "↑↓ 选择   Enter 预览文件"
 	case runs:
+		if i := m.grid.Cursor(); i >= 0 && i < len(m.data.runs) && m.data.runs[i].TaskID != "" {
+			if runNeedsRetry(m.data.runs[i]) {
+				if m.width < 44 {
+					return "调度器自动重试 7 任务页"
+				}
+				return "调度器自动重试  7 任务页  Enter 详情"
+			}
+			return "Enter 运行详情  7 任务页"
+		}
 		return "↑↓ 选择   Enter 查看运行详情   y 重试失败事件"
 	case tasks, readyTasks:
 		return m.taskHint()

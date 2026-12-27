@@ -38,7 +38,7 @@ baton project resume report
 
 - 每轮只提交一种结束动作。`--result` 可选。主动交还用 `task release "$BATON_TASK_ID"`，等待决策用 `question ask --title '是否包含退款？'`。问题答复后新会话可读 `event.payload.answers`。问题被关闭、过期或材料失效时任务阻塞。
 - 正常退出但未完成、释放、进程异常或租约中断都会重新排队。连续三次未完成会阻塞。平台连接器结果未知时直接阻塞，先核实并用 `operation reconcile` 记录真实回执。绑定目录中的文件和命令可能已生效，重试前务必核实。
-- 人工可用 `task block report T01`、`task reopen report T01`、`task cancel report T01`、`task complete report T01`。写入时可指定 `--version N`，省略则 CLI 先读当前版本。人工操作不能抢占正在执行的任务。TUI 的 `7` 页支持查看和干预，`6` 保留旧工作。
+- 人工可用 `task block report T01`、`task reopen report T01`、`task cancel report T01`、`task complete report T01`。写入时可指定 `--version N`，省略则 CLI 先读当前版本。人工操作不能抢占正在执行的任务。运行页中的任务失败记录只供核对。任务自动接续，阻塞后核实情况再从任务页重开。TUI 的 `7` 页支持查看和干预，`6` 保留旧工作。
 - 任务完成表示执行者已核验并提交完成。`acceptance` 是给执行者的验收要求。需要独立自动验收时另行安排 Bash 脚本，按实际结果重开任务。无需维护进度文件。
 
 ## 本机工作区

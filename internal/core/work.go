@@ -297,6 +297,10 @@ func saveQuestion(tx *sql.Tx, q Question) error {
 	return put(tx, "question", q.ID, q)
 }
 
+func (out Output) plainWorkExit() bool {
+	return out.Point == nil && (out.Outcome == "send" || out.Outcome == "silent")
+}
+
 func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner string, now time.Time) error {
 	w, err := get[Work](tx, "work", e.WorkID)
 	if err != nil {
@@ -326,10 +330,10 @@ func (s *Store) advance(tx *sql.Tx, e Entry, out Output, q Question, owner strin
 	}
 	// Legacy work can also exit normally. Only a verified output produced
 	// by this run can finish implicitly. Explicit progress still means continue.
-	implicit := out.Point == nil
+	implicit := out.plainWorkExit()
 	if implicit {
 		out.Point = &Checkpoint{Summary: "本轮已退出，按交付物验收"}
-	} else if strings.TrimSpace(out.Point.Summary) == "" {
+	} else if out.Point == nil || strings.TrimSpace(out.Point.Summary) == "" {
 		return invalid("empty progress")
 	}
 	w.Version++

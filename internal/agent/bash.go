@@ -75,7 +75,7 @@ func (h *Host) verifyCandidate(ctx context.Context, d *core.ScriptTurn, t *core.
 	cmd := h.bashCommand(ctx, dir, "--", "candidate.sh", "--self-test")
 	out := &boundedBuffer{max: 1024}
 	cmd.Stdout = out
-	if err = cmd.Run(); err != nil || out.truncated || strings.TrimSpace(out.buf.String()) != "ALWAYSON_OK" {
+	if err = runManaged(cmd); err != nil || out.truncated || strings.TrimSpace(out.buf.String()) != "ALWAYSON_OK" {
 		return errors.New("candidate --self-test failed, expected ALWAYSON_OK")
 	}
 	return nil
@@ -117,7 +117,7 @@ func (h *Host) executeBash(ctx context.Context, in core.Turn, t *core.Tools) (co
 	if err = t.BeginExternal(); err != nil {
 		return out, err
 	}
-	err = cmd.Run()
+	err = runManaged(cmd)
 	if cmd.ProcessState != nil {
 		code := cmd.ProcessState.ExitCode()
 		out.ExitCode = &code

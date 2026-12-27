@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import shlex
 import subprocess
 import sys
@@ -63,7 +64,16 @@ def fixture():
     event, run = turn["event"], turn["run_id"]
     assert turn["agent"] == "codex" and env["BATON_PROJECT_ID"] == "p"
     assert env["BATON_RUN_ID"] == run and env["BATON_THREAD_ID"] == event["thread_id"]
+    if event["type"] == "work.continue":
+        Path("artifacts/legacy.txt").write_text(turn["work"]["work_id"] + " delivered")
+        if turn["work"]["work_id"] == "send":
+            cli("message", "send", "--text", "submitted")
+        else:
+            cli("run", "silent")
+        return
     ident = turn["task"]["task_id"]
+    assert ident not in [t["task_id"] for t in cli("task", "ready")]
+
     assert env["BATON_TASK_ID"] == env["AO_TASK_ID"] == ident
     assert cli("context")["task"]["task_id"] == ident
     runs = cli("run", "list", "p")
@@ -82,6 +92,30 @@ def fixture():
     task = cli("task", "claim", *args)
     assert task["task_id"] == ident and task["thread_id"] == event["thread_id"], task
     assert task["status"] == "running" and task["run_id"] == run, task
+    assert not task.get("ready_ms") and not task.get("error"), task
+    if ident == "restart":
+        if first:
+            # Handshake after a durable claim. The first instance is terminated
+            # by the test driver, with a short upper bound for older binaries.
+            parent = os.getppid()
+            # A native CLI can itself be a wrapper. A second process in the
+            # same group must also stop before automatic handoff.
+            subprocess.Popen([sys.executable, "-I", "-c",
+                              "import pathlib,time; time.sleep(.6); "
+                              "pathlib.Path.home().joinpath('orphan-child').touch()"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            (Path.home() / "claimed").write_text(run)
+            end = time.monotonic() + 10
+            while time.monotonic() < end:
+                if os.getppid() != parent:
+                    time.sleep(.2)
+                    (Path.home() / "orphan").write_text(run)
+                    return
+                time.sleep(.03)
+            raise TimeoutError("expected a simulated crash")
+        assert len(history) == 2 and history[1]["state"] == "interrupted", history
+        assert history[1]["run_id"] == (Path.home() / "claimed").read_text()
+        assert task["attempts"] == 2
     if ident == "unfinished" and first:
         ordinary_reply()
         return
@@ -133,7 +167,7 @@ def fixture():
 
 
 @contextmanager
-def host(root, enabled=True):
+def host(root, enabled=True, *, restart=False, crash=False):
     provider = root / "provider"
     command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), "--fixture"])
     provider.write_text("#!/bin/sh\nexec " + command + "\n")
@@ -156,12 +190,16 @@ def host(root, enabled=True):
             (root / "api").write_text(url)
             call = partial(cli, env={**env, "BATON_API": url})
             assert call("health").get("tasks", False) is enabled
-            call("project", "create", "p", "--title", "Tasks", "--goal", "Test handoff",
-                 "--agent", "codex")
+            if not restart:
+                call("project", "create", "p", "--title", "Tasks", "--goal", "Test handoff",
+                     "--agent", "codex")
             yield call, partial(task_api, int(match[1]))
             assert proc.poll() is None
         finally:
-            proc.terminate()
+            if crash:
+                proc.kill()  # Only this isolated test daemon.
+            else:
+                proc.terminate()
             try:
                 proc.wait(timeout=12)
             except subprocess.TimeoutExpired:
@@ -170,7 +208,7 @@ def host(root, enabled=True):
                 raise
             if (root / "provider.error").exists():
                 raise AssertionError((root / "provider.error").read_text())
-            assert proc.returncode == 0, proc.stderr.read()
+            assert proc.returncode == (-signal.SIGKILL if crash else 0), proc.stderr.read()
 
 
 def wait_for(root, api, ident, status):
@@ -213,6 +251,8 @@ def test_graph(root, call, api):
     api("POST", "/manual/start", {"version": manual["version"]}, reject=True)
     blocked = call("task", "block", "p", "manual", "--version", "1")
     assert blocked["status"] == "blocked"
+    st = call("project", "status", "p")
+    assert (st["pending"], st["pending_tasks"], st["blocked_tasks"]) == (0, 3, 1), st
     api("POST", "/manual/reopen", {"version": 1}, reject=True)
     assert call("task", "reopen", "p", "manual")["status"] == "todo"
     assert call("task", "cancel", "p", "manual")["status"] == "cancelled"
@@ -279,7 +319,47 @@ def test_handoff(root, call, api):
     return question["request"]["resume"]["work_ref"]
 
 
+def test_legacy_actions(root, call):
+    for action in ("send", "silent"):
+        call("work", "dispatch", "p", "--id", action, "--goal", "Legacy action test",
+             "--output", "artifacts/legacy.txt", "--contains", action + " delivered", "--steps", "1")
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            if (root / "provider.error").exists():
+                raise AssertionError((root / "provider.error").read_text())
+            job = next(x for x in call("work", "list", "p") if x["work_id"] == action)
+            if job["state"] != "ready":
+                assert job["state"] == "completed", job
+                break
+            time.sleep(.08)
+        else:
+            raise TimeoutError(action)
+
+
+def test_daemon_restart(root):
+    root.mkdir()
+    with host(root, crash=True) as (call, api):
+        call("task", "add", "p", "--id", "restart", "--title", "Cold restart")
+        end = time.monotonic() + 10
+        while not (root / "claimed").exists():
+            if time.monotonic() > end or (root / "provider.error").exists():
+                raise TimeoutError("claim", api("GET"))
+            time.sleep(.03)
+        first = api("GET", "/restart")
+        assert first["status"] == "running"
+    with host(root, restart=True) as (call, api):
+        task = wait_for(root, api, "restart", "done")
+        assert task["attempts"] == 2 and task["result"] != first["run_id"]
+        api("POST", "/restart/complete", {"run_id": first["run_id"]}, reject=True)
+        assert not call("task", "ready", "p")
+        if sys.platform.startswith("linux"):
+            assert not (root / "orphan").exists(), "old provider kept running after daemon death"
+            assert not (root / "orphan-child").exists(), "provider child survived daemon death"
+    print("PASS: daemon crash, CLI lifecycle, automatic recovery and fencing")
+
+
 def verify(root):
+    test_daemon_restart(root / "cold")
     with host(root, enabled=False) as (call, _):
         call("task", "list", "p", fail=True)
     with host(root) as (call, api):
@@ -288,6 +368,7 @@ def verify(root):
         resume = test_handoff(root, call, api)
         files = {f["path"] for f in call("file", "list", "p")}
         assert files == initial | {REPORT, NOTE, resume, "artifacts/draft.txt"}, files
+        test_legacy_actions(root, call)
     project = root / "data" / "p"
     unexpected = [p for p in project.rglob("*") if "task" in p.name.lower()]
     assert project.is_dir() and not unexpected, unexpected

@@ -27,11 +27,13 @@ func saveTask(tx *sql.Tx, t Task, now time.Time) (Task, error) {
 // Materialize a single delivery only when the inbox is idle. Unlike submitted
 // user events, task deliveries are disposable. A new run re-reads SQLite.
 func nextTaskEvent(tx *sql.Tx, c Control, now time.Time) (Entry, error) {
-	ready, err := readyTasks(tx, now)
-	if err != nil {
-		return Entry{}, err
-	}
-	for _, t := range ready {
+	for {
+		// A stale answer blocks its task, so the next query advances in order.
+		ready, err := list[Task](tx, "task", readyTaskSQL+" LIMIT 1", now.UnixMilli())
+		if err != nil || len(ready) == 0 {
+			return Entry{}, err
+		}
+		t := ready[0]
 		payloadData := map[string]any{"task_id": t.ID, "attempt": t.Attempts + 1}
 		if t.QuestionID != "" {
 			q, err := get[Question](tx, "question", t.QuestionID)
@@ -68,7 +70,6 @@ func nextTaskEvent(tx *sql.Tx, c Control, now time.Time) (Entry, error) {
 		}
 		return e, put(tx, "event", e.ID, e)
 	}
-	return Entry{}, nil
 }
 
 func (s *Store) ClaimTask(in TaskClaim) (Task, error) {
@@ -102,6 +103,7 @@ func (s *Store) ClaimTask(in TaskClaim) (Task, error) {
 			return ErrConflict
 		}
 		t.RunID, t.Status = r.ID, "running"
+		t.ReadyMS, t.Error = 0, ""
 		task, err = saveTask(tx, t, s.clock())
 		return err
 	})

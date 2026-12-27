@@ -20,14 +20,6 @@ import (
 const (
 	tasksDisabled   = "任务管理未启用，请使用开启 -long-work 的 AgentHost"
 	taskDetailTitle = "任务详情"
-	taskHelp        = `7 任务管理
-
-  Enter       查看详情，按 2 查看问题页
-  f           切换全部 / 可领取（优先级从高到低）
-  n 新建      e 编辑   d 完成（结果可选）
-  b 阻塞      y 重开   x 取消
-  执行中的任务不可抢占。等待答复时按 2 查看问题页。
-  6 仍可查看长程任务记录。`
 )
 
 func (p page) isTasks() bool { return p == tasks || p == readyTasks }
@@ -105,22 +97,77 @@ func (m *model) openTask(id string) tea.Cmd {
 	}
 }
 
+type taskAction struct {
+	key, name, label string
+}
+
+// Keep the manual shortcuts and their help in sync with editTask and manualTask.
+func taskActions(status string) []taskAction {
+	edit := taskAction{"e", "", "编辑"}
+	cancel := taskAction{"x", "cancel", "取消"}
+	reopen := taskAction{"y", "reopen", "重开"}
+	switch status {
+	case "todo":
+		return []taskAction{edit, {"d", "complete", "完成"}, {"b", "block", "阻塞"}, cancel}
+	case "blocked":
+		return []taskAction{edit, reopen, cancel}
+	case "done", "cancelled":
+		return []taskAction{reopen}
+	}
+	return nil
+}
+
+func taskShortcuts(status string) string {
+	switch status {
+	case "running":
+		return "执行中不可抢占"
+	case "waiting":
+		return "按 2 查看问题页"
+	}
+	var parts []string
+	for _, a := range taskActions(status) {
+		parts = append(parts, a.key+" "+a.label)
+	}
+	return strings.Join(parts, "  ")
+}
+
+func (m *model) taskHelp(width int) string {
+	lines := []string{"7 任务管理", "", "  Enter 详情   2 问题页   n 新建", "  f 切换全部 / 可领取（优先级从高到低）"}
+	statuses := []string{"todo", "blocked", "done", "cancelled", "running", "waiting"}
+	if m.loc.page.isTasks() {
+		statuses = nil
+		if i := m.grid.Cursor(); i >= 0 && i < len(m.data.tasks) {
+			statuses = []string{m.data.tasks[i].Status}
+		}
+	}
+	for _, status := range statuses {
+		shortcuts := taskShortcuts(status)
+		if status == "todo" {
+			shortcuts += "（完成结果可选）"
+		}
+		lines = append(lines, fieldBlock(state(status), shortcuts, width))
+	}
+	return strings.Join(lines, "\n") + "\n  6 仍可查看长程任务记录。"
+}
+
 func (m *model) taskHint() string {
 	if !m.data.hasTasks {
 		return tasksDisabled
 	}
-	if i := m.grid.Cursor(); i >= 0 && i < len(m.data.tasks) {
-		switch m.data.tasks[i].Status {
-		case "running":
-			return "执行中不可抢占   Enter 详情   2 问题页   n 新建"
-		case "waiting":
-			return "按 2 查看问题页   Enter 详情   n 新建   ? 更多操作"
-		}
+	const base = "Enter 详情  n 新建"
+	i := m.grid.Cursor()
+	if i < 0 || i >= len(m.data.tasks) {
+		return "n 新建  f 筛选"
 	}
-	if m.width < 68 {
-		return "Enter 详情  n 新建  e 编辑  ?"
+	status := m.data.tasks[i].Status
+	shortcuts := taskShortcuts(status)
+	if status == "waiting" || status == "running" {
+		return shortcuts + " Enter 详情 n 新建"
 	}
-	return "Enter 详情  n 新建  e 编辑  d 完成  b 阻塞  y 重开  x 取消"
+	if ansi.StringWidth(base+"  "+shortcuts) > m.width-4 {
+		return shortcuts + " ?"
+	}
+	return strings.TrimSpace(base + "  " + shortcuts)
 }
 
 func (m *model) taskKey(key string) tea.Cmd {
@@ -145,7 +192,11 @@ func (m *model) taskKey(key string) tea.Cmd {
 	if key == "enter" {
 		return m.openTask(t.ID)
 	}
-	if t.Status == "running" {
+	if t.Status == "waiting" {
+		m.notice = "任务等待答复，按 2 查看问题页"
+		return nil
+	}
+	if t.Status == "running" || t.RunID != "" {
 		m.notice = "任务执行中，不可抢占。按 2 查看问题页"
 		return nil
 	}
@@ -157,19 +208,18 @@ func (m *model) taskKey(key string) tea.Cmd {
 	// Only managed Agent sessions can claim or release a task. Manual
 	// actions always carry the version the user saw, never the lease.
 	var actionName, label string
-	switch key {
-	case "e":
-		return m.taskForm(t)
-	case "d":
-		actionName, label = "complete", "完成"
-	case "b":
-		actionName, label = "block", "阻塞"
-	case "y":
-		actionName, label = "reopen", "重开"
-	case "x":
-		actionName, label = "cancel", "取消"
-	default:
+	for _, a := range taskActions(t.Status) {
+		if a.key == key {
+			actionName, label = a.name, a.label
+			break
+		}
+	}
+	if label == "" {
+		m.notice = "当前任务状态不支持此操作，按 ? 查看帮助"
 		return nil
+	}
+	if key == "e" {
+		return m.taskForm(t)
 	}
 	prompt := fmt.Sprintf("%s「%s」？\n%s · v%d", label, ansi.Truncate(one(t.Title), 18, "…"), one(t.ID), t.Version)
 	body := core.TaskAction{Version: t.Version}

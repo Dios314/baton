@@ -36,7 +36,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 	}
 
 	waiting := max(0, cur.Waiting)
-	pending := max(0, cur.Pending)
+	pending := max(0, cur.PendingTotal())
 	executing := 0
 	if one(cur.Owner) != "" {
 		executing = 1
@@ -248,6 +248,9 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 		)
 		if hasProject {
 			out = append(out, fieldRow("失败", num(cur.Failed, gold)))
+			if cur.BlockedTasks > 0 {
+				out = append(out, ansi.Truncate(fieldRow("阻塞任务", num(cur.BlockedTasks, gold)+"  按 7 查看"), width, "…"))
+			}
 		}
 		return out
 	}
@@ -274,6 +277,9 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 			),
 			ansi.Truncate(fieldRow("执行器", modelStyled), width, "…"),
 		)
+		if cur.BlockedTasks > 0 {
+			out = append(out, ansi.Truncate(fieldRow("阻塞任务", num(cur.BlockedTasks, gold)+"  按 7 查看"), width, "…"))
+		}
 		return out
 	}
 
