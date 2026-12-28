@@ -61,7 +61,7 @@ func TestDashboardOverviewNavigation(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: w, Height: 12})
 		frame := m.View().Content
 		assertDashboardBounds(t, frame, w, 12)
-		if !strings.Contains(ansi.Strip(frame), "o 项目摘要") {
+		if !strings.Contains(ansi.Strip(frame), "项目摘要") {
 			t.Fatalf("missing overview at %d:\n%s", w, frame)
 		}
 	}

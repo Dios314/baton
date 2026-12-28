@@ -45,7 +45,7 @@ func TestDashboardBodyOverviewAndSplitLayout(t *testing.T) {
 		"仪表盘", "采购", "项目数", "待回答", "待处理", "执行中", "执行器",
 		"codebuddy", "可用", "报价讨论", "库存核对", "claude",
 		stamp(now), stamp(now.Add(-time.Hour)),
-		"c 新对话", "h 历史会话", "p 切换项目", "n 新建项目",
+		"新对话", "历史会话", "切换项目", "新建项目",
 		"待你回答", "排队中", "正在执行",
 	} {
 		if !strings.Contains(plain, want) {
@@ -118,7 +118,7 @@ func TestDashboardBodyCollapsesAndStaysInBounds(t *testing.T) {
 			if strings.Contains(plain, "\x1b]52") || strings.Contains(plain, "\x1b[2J") || strings.ContainsRune(plain, '\x07') {
 				t.Fatalf("unsafe control sequence at %dx%d\n%q", w, h, plain)
 			}
-			for _, want := range []string{"仪表盘", "项目数", "待回答", "待处理", "执行中", "执行器", "c 新对话", "h 历史会话", "p 切换项目", "n 新建项目"} {
+			for _, want := range []string{"仪表盘", "项目数", "待回答", "待处理", "执行中", "执行器", "新对话", "历史会话", "切换项目", "新建项目"} {
 				if !strings.Contains(plain, want) {
 					t.Fatalf("%dx%d lacks %q\n%s", w, h, want, plain)
 				}
@@ -169,8 +169,8 @@ func TestDashboardBodyEmptyStates(t *testing.T) {
 	out := ansi.Strip(dashboardBody(none, orphan, 100, 26))
 	for _, want := range []string{
 		"仪表盘", "项目数", "待回答", "待处理", "执行中", "执行器", "codebuddy",
-		"还没有项目", "按 n 新建项目", "新建项目后，这里会显示当前项目的最近会话",
-		"c 新对话", "h 历史会话", "p 切换项目", "n 新建项目",
+		"还没有项目", "选择新建项目", "新建项目后，这里会显示当前项目的最近会话",
+		"新对话", "历史会话", "切换项目", "新建项目",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("empty dashboard lacks %q\n%s", want, out)
@@ -191,7 +191,7 @@ func TestDashboardBodyEmptyStates(t *testing.T) {
 	for _, want := range []string{
 		"0", "无待回答", "无待处理", "当前空闲", "可用",
 		"已启用", fieldRow("失败", "0"), fieldRow("项目 ID", "p1"),
-		"还没有会话", "按 c 开始新对话", "按 h 查看历史",
+		"还没有会话", "选择新对话", "选择会话查看历史",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("idle dashboard lacks %q\n%s", want, out)
@@ -248,7 +248,7 @@ func TestDashboardBodySessions(t *testing.T) {
 			t.Fatalf("old session %q should be capped\n%s", title, plain)
 		}
 	}
-	for _, want := range []string{"8 个会话", "还有 3 个会话", "按 h 查看全部"} {
+	for _, want := range []string{"8 个会话", "还有 3 个会话", "在会话中查看全部"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("missing session summary %q\n%s", want, plain)
 		}

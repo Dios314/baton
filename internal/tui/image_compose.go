@@ -122,7 +122,7 @@ func (m *model) pickImage(msg tea.Msg) tea.Cmd {
 		idx := slices.Index(d.selected, path)
 		if idx < 0 {
 			if len(d.files)+len(d.selected) >= core.MaxChatImages {
-				d.hint = "已达 4 张上限 · Ctrl+O 确认"
+				d.hint = "已达 4 张上限 · 选择确认"
 				return nil
 			}
 			d.selected = append(d.selected, path)

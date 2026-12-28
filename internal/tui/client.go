@@ -224,7 +224,7 @@ func (c client) read(loc location) (snapshot, error) {
 		return s, nil
 	}
 	if s.status.ID == "" {
-		return s, fmt.Errorf("所选项目不存在，请按 p 重新选择")
+		return s, fmt.Errorf("所选项目不存在，请重新选择项目")
 	}
 	loc.project = s.status.ID
 	get := func(path string, v any) error { return c.do(ctx, "GET", loc.path(path), nil, v) }

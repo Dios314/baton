@@ -108,7 +108,7 @@ def verify(root):
             eventually(lambda: "Repo-first" in shown() and "app a" in shown())
             events = {p: cli("script", "run", p, "check")["event_id"] for p in repos}
             eventually(lambda: all((path / "started").exists() for path in repos.values()))
-            subprocess.run([*tmux, "send-keys", "-t", "work", "q"], check=True)
+            subprocess.run([*tmux, "send-keys", "-t", "work", "End", "Enter"], check=True)
             eventually(lambda: not active())
         finally:
             if active():

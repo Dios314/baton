@@ -120,7 +120,7 @@ func TestImageChatUploadRetryAndPreview(t *testing.T) {
 	}
 	var out bytes.Buffer
 	t.Setenv("TERMIMG_BYPASS_DETECTION", "halfblocks")
-	g := gallery{m.api, m.loc, []core.Image{img, {ID: id, Name: "second.png"}}, strings.NewReader("npq"), &out, 80, 26}
+	g := gallery{m.api, m.loc, []core.Image{img, {ID: id, Name: "second.png"}}, io.MultiReader(strings.NewReader("\x1b[C"), strings.NewReader("\x1b[D"), strings.NewReader("\x1b")), &out, 80, 26}
 	if err := g.Run(); err != nil || !strings.Contains(out.String(), "2/2  second.png") || strings.Count(out.String(), "1/2") != 2 || !strings.HasSuffix(out.String(), "\x1b[?1049l") {
 		t.Fatal("gallery paging", err)
 	}

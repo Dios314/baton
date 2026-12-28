@@ -21,7 +21,7 @@ func TestWorkspaceDashboard(t *testing.T) {
 			}
 		}
 		text := ansi.Strip(body)
-		if !strings.Contains(text, fieldRow("工作区", "…")) || !strings.Contains(text, "app-b") || !strings.Contains(text, "b 工作区") {
+		if !strings.Contains(text, fieldRow("工作区", "…")) || !strings.Contains(text, "app-b") || !strings.Contains(text, "工作区") {
 			t.Fatal(text)
 		}
 	}

@@ -69,7 +69,7 @@ func envModel(t *testing.T, modern bool) (*model, *envTransport) {
 	m := NewDashboard("http://127.0.0.1").(*model)
 	m.api.http.Transport = s
 	m.Update(m.refresh()())
-	if !m.ready || !strings.Contains(ansi.Strip(m.View().Content), "e 环境变量") || s.lists+s.unlocks != 0 {
+	if !m.ready || !strings.Contains(ansi.Strip(m.View().Content), "环境变量") || s.lists+s.unlocks != 0 {
 		t.Fatal("dashboard must advertise without loading variables")
 	}
 	return m, s
@@ -94,7 +94,7 @@ func TestEnvironmentUnlockEditAndSave(t *testing.T) {
 	m, s := envModel(t, true)
 	enter, esc := keySpecial(tea.KeyEnter), keySpecial(tea.KeyEscape)
 	taskPress(t, m, keyRune('o'))
-	envFrame(t, m, "e 环境变量")
+	envFrame(t, m, "环境变量")
 	taskPress(t, m, keyRune('e'))
 	pressKey(m, keyRune('b'))
 	pressKey(m, keyRune('n'))

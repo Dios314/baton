@@ -68,7 +68,7 @@ func (m *model) openOverview() tea.Cmd {
 	return func() tea.Msg {
 		var msg overviewOpened
 		if err := api.do(context.Background(), "GET", loc.path("overview"), nil, &msg.data); err != nil {
-			msg.err = errors.New("项目摘要读取失败，请按 o 重试")
+			msg.err = errors.New("项目摘要读取失败，请重新打开摘要")
 		} else if msg.data.ID != loc.project {
 			msg.err = errors.New("摘要项目 ID 不匹配，请刷新")
 		}

@@ -26,7 +26,7 @@ func TestTaskRunSchedulerRetry(t *testing.T) {
 				t.Fatal("task run offered an event retry")
 			}
 			for _, text := range []string{m.notice, runDetail(run, 96)} {
-				for _, want := range []string{"调度器", "自动重试", "7", "最新状态", "阻塞", "重开"} {
+				for _, want := range []string{"调度器", "自动重试", "任务页", "最新状态", "阻塞", "重开"} {
 					if !strings.Contains(text, want) || strings.Contains(text, "按 y 重试") {
 						t.Fatalf("missing %q or misleading retry: %s", want, text)
 					}
@@ -107,8 +107,8 @@ func TestTaskStateKeysAndHints(t *testing.T) {
 				}
 				if want {
 					pressKey(m, keySpecial(tea.KeyEscape))
-				} else if status == "waiting" && !strings.Contains(m.notice, "2") {
-					t.Fatal("waiting task needs a question shortcut")
+				} else if status == "waiting" && !strings.Contains(m.notice, "问题页") {
+					t.Fatal("waiting task needs a link to the question page")
 				}
 			}
 			m.Update(tea.WindowSizeMsg{Width: 36, Height: 12})

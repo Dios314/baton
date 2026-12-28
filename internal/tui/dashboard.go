@@ -175,37 +175,34 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 		if statusChip != "" {
 			statusChip += "  "
 		}
-		statusChip += badge.Render(" o 项目摘要 ")
+		statusChip += badge.Render(" 项目摘要 ")
 	}
 	heroLine := pair(hero, statusChip, w)
 
-	// Keyboard shortcuts, always included at the bottom of the body.
-	chipList := []struct{ key, label string }{
-		{"c", "新对话"}, {"h", "历史会话"}, {"p", "切换项目"}, {"n", "新建项目"},
-	}
+	// Project actions remain visible on short displays.
 	var chips []string
-	for _, c := range chipList {
-		chips = append(chips, violet.Render(c.key)+" "+c.label)
+	for _, label := range []string{"新对话", "历史会话", "切换项目", "新建项目"} {
+		chips = append(chips, violet.Render(label))
 	}
 	if hasProject && h >= 9 {
-		chips = append(chips, violet.Render("8")+" Outbox")
+		chips = append(chips, violet.Render("Outbox"))
 	}
 	if s.logsAvailable() {
-		chips = append(chips, violet.Render("l")+" 日志")
+		chips = append(chips, violet.Render("日志"))
 	}
 	if s.environment != 0 && hasProject {
-		chips = append(chips, badge.Render(" e 环境变量 "))
+		chips = append(chips, badge.Render(" 环境变量 "))
 	}
 	if s.hasTasks && hasProject {
-		chips = append(chips, violet.Render("7")+" 任务管理")
+		chips = append(chips, violet.Render("任务管理"))
 	}
 	if s.workspaces && hasProject {
-		chips = append(chips, violet.Render("b")+" 工作区")
+		chips = append(chips, violet.Render("工作区"))
 	}
 	allChips := strings.Join(chips, "   ")
 	shortcutLines := func() []string {
 		if w >= labelWidth+labelGap+ansi.StringWidth(allChips) {
-			return []string{ansi.Truncate(fieldRow(strong.Render("快捷操作"), allChips), w, "…")}
+			return []string{ansi.Truncate(fieldRow(strong.Render("常用操作"), allChips), w, "…")}
 		}
 		if ansi.StringWidth(allChips) <= w {
 			return []string{ansi.Truncate(allChips, w, "…")}
@@ -245,7 +242,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 	overviewDetailed := func(width int) []string {
 		out := []string{violet.Render("◆ 项目概览")}
 		if !hasProject {
-			tip := fieldBlock(gold.Render("提示"), "还没有项目。按 n 新建项目开始。", width)
+			tip := fieldBlock(gold.Render("提示"), "还没有项目。选择新建项目开始。", width)
 			out = append(out, strings.Split(tip, "\n")...)
 		} else {
 			title := ansi.Truncate(one(cur.ID), max(8, width-labelWidth-labelGap), "…")
@@ -264,7 +261,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 		if hasProject {
 			out = append(out, fieldRow("失败", num(cur.Failed, gold)))
 			if cur.BlockedTasks > 0 {
-				out = append(out, ansi.Truncate(fieldRow("阻塞任务", num(cur.BlockedTasks, gold)+"  按 7 查看"), width, "…"))
+				out = append(out, ansi.Truncate(fieldRow("阻塞任务", num(cur.BlockedTasks, gold)+"  查看任务"), width, "…"))
 			}
 		}
 		return out
@@ -275,7 +272,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 			out = append(out, violet.Render("◆ 项目概览"))
 		}
 		if !hasProject {
-			out = append(out, wrapStyled("还没有项目。按 n 新建项目开始。", width, gold)...)
+			out = append(out, wrapStyled("还没有项目。选择新建项目开始。", width, gold)...)
 		} else if s.workspaces {
 			out = append(out, workspaceLine(width))
 		}
@@ -293,7 +290,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 			ansi.Truncate(fieldRow("执行器", modelStyled), width, "…"),
 		)
 		if cur.BlockedTasks > 0 {
-			out = append(out, ansi.Truncate(fieldRow("阻塞任务", num(cur.BlockedTasks, gold)+"  按 7 查看"), width, "…"))
+			out = append(out, ansi.Truncate(fieldRow("阻塞任务", num(cur.BlockedTasks, gold)+"  查看任务"), width, "…"))
 		}
 		return out
 	}
@@ -378,7 +375,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 			if !hasProject {
 				tip = strings.Split(fieldBlock(gold.Render("提示"), "新建项目后，这里会显示当前项目的最近会话。", width), "\n")
 			} else {
-				tip = strings.Split(fieldBlock(gold.Render("提示"), "还没有会话。按 c 开始新对话，或按 h 查看历史会话。", width), "\n")
+				tip = strings.Split(fieldBlock(gold.Render("提示"), "还没有会话。选择新对话，或选择会话查看历史会话。", width), "\n")
 			}
 			if len(tip) > avail {
 				tip = tip[:avail]
@@ -399,7 +396,7 @@ func dashboardBody(s snapshot, sessions []core.ChatSession, w, h int) string {
 			out = append(out, sessionRow(mine[i], width)...)
 		}
 		if shown < len(mine) && avail-shown*2 >= 1 {
-			out = append(out, ansi.Truncate(subtle.Render(fmt.Sprintf("还有 %d 个会话 · 按 h 查看全部", len(mine)-shown)), width, "…"))
+			out = append(out, ansi.Truncate(subtle.Render(fmt.Sprintf("还有 %d 个会话 · 在会话中查看全部", len(mine)-shown)), width, "…"))
 		}
 		return out
 	}

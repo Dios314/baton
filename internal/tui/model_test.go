@@ -142,7 +142,7 @@ func TestRunDetailColumns(t *testing.T) {
 		"err line",
 		"Token     7",
 		"失败草稿  artifacts/a.go、artifacts/b.go",
-		"若此事件仍失败，核实外部操作后可从最新记录按 y 重试。",
+		"若此事件仍失败，核实外部操作后可从最新记录重试。",
 		"草稿来源  run-0",
 		"运行      run-1",
 		"事件      ev-1",

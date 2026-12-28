@@ -123,7 +123,7 @@ func (m *model) adjustChat() tea.Cmd {
 func (m *model) adjustWork() tea.Cmd {
 	i := m.grid.Cursor()
 	if i < 0 || i >= len(m.data.works) {
-		m.notice = "按 n 新建任务时可选择执行配置"
+		m.notice = "新建分段时可选择执行配置"
 		return nil
 	}
 	w := m.data.works[i]

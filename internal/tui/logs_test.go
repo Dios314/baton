@@ -62,7 +62,7 @@ func logFrame(m *model) string { return ansi.Strip(m.View().Content) }
 
 func TestLogsCapabilities(t *testing.T) {
 	m, s := logDashboard(t, `{}`)
-	if strings.Contains(logFrame(m), "l 日志") || pressKey(m, keyRune('l')) != nil || len(s.reads) != 0 {
+	if strings.Contains(logFrame(m), "日志") || pressKey(m, keyRune('l')) != nil || len(s.reads) != 0 {
 		t.Fatal("legacy dashboard opened logs")
 	}
 	s.health = `{"logs":true}`
@@ -94,7 +94,7 @@ func TestLogsLayoutAndSelection(t *testing.T) {
 	m, s := logDashboard(t, logHealth)
 	for _, width := range []int{36, 41, 48, 63, 64, 80, 128} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
-		if !strings.Contains(logFrame(m), "l 日志") {
+		if !strings.Contains(logFrame(m), "日志") {
 			t.Fatal(logFrame(m))
 		}
 		taskPress(t, m, keyRune('l'))

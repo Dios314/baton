@@ -425,7 +425,7 @@ func safeMarkdownFallback(src string, width int) string {
 		for cut > 0 && !utf8.RuneStart(s[cut]) {
 			cut--
 		}
-		s = s[:cut] + "\n… 预览已截断，按 m 查看完整原文"
+		s = s[:cut] + "\n… 预览已截断，可切换到原文"
 	}
 	if width < 1 {
 		return trimBlankLines(s)

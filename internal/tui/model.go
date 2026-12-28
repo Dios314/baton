@@ -784,7 +784,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case work:
 				return m, m.withAgents(m.adjustWork)
 			case projects:
-				m.notice = "先按 Enter 打开项目，再按 g 调整配置"
+				m.notice = "先按 Enter 打开项目，再调整配置"
 				return m, nil
 			default:
 				return m, m.withAgents(m.adjustProject)
@@ -1024,7 +1024,7 @@ func workDetail(w core.Work, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-const taskRunRetry = "调度器自动重试。按 7 到任务页查看最新状态，阻塞时按 y 重开。"
+const taskRunRetry = "调度器自动重试。到任务页查看最新状态，阻塞时选择重开。"
 
 func runNeedsRetry(run core.Run) bool {
 	return run.State == "failed" || run.State == "interrupted" || run.Outcome == "repaired_waiting_retry"
@@ -1092,7 +1092,7 @@ func runDetail(run core.Run, width int) string {
 	if len(run.Drafts) > 0 {
 		add("失败草稿", strings.Join(run.Drafts, "、"))
 		if run.TaskID == "" {
-			lines = append(lines, "若此事件仍失败，核实外部操作后可从最新记录按 y 重试。")
+			lines = append(lines, "若此事件仍失败，核实外部操作后可从最新记录重试。")
 		}
 	}
 	if run.RestoredFrom != "" {

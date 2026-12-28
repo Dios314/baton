@@ -199,7 +199,7 @@ func (m *model) wakeupKey(key string) tea.Cmd {
 		}
 	case "e":
 		if r.Target.Kind == "task" {
-			m.notice = "任务等待不可改期，按 x 取消并阻塞原任务"
+			m.notice = "任务等待不可改期，选择取消并阻塞原任务"
 			return nil
 		}
 		if r.Trigger.Kind == "at" && wakeupDeadline(r) == nil {

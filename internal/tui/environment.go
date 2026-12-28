@@ -234,7 +234,7 @@ func (m *model) environmentKey(k string, msg tea.Msg) tea.Cmd {
 		e.cursor = max(0, len(e.rows)-1)
 	default:
 		if e.Revision <= 0 {
-			e.notice = "请按 r 重新读取键名"
+			e.notice = "请刷新键名"
 			return nil
 		}
 		if !e.legacy && !e.unlocked {
@@ -251,7 +251,7 @@ func (m *model) environmentKey(k string, msg tea.Msg) tea.Cmd {
 			if len(e.rows) > 0 {
 				m.startEnvForm(envEdit)
 			} else {
-				e.notice = "按 n 新增变量"
+				e.notice = "选择新增变量"
 			}
 		case "d":
 			if len(e.rows) > 0 {

@@ -119,7 +119,7 @@ func quotaView(rows []core.Capability, width int) string {
 			hint := "未取得额度，请检查登录和网络"
 			switch c.Status {
 			case "timeout":
-				hint = "读取超时，按 r 重试"
+				hint = "读取超时，请重新读取"
 			case "missing":
 				hint = "未安装 CLI"
 			case "unsupported":

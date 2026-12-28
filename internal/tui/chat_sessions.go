@@ -272,7 +272,7 @@ func (m *model) historyBody(w, h int) string {
 	}
 	s, ok := m.selectedSession()
 	if !ok {
-		return head + "\n\n" + subtle.Render("暂无匹配会话。按 c 开始新对话，Tab 切换范围。")
+		return head + "\n\n" + subtle.Render("暂无匹配会话。可新建对话或切换范围。")
 	}
 	d := detailLines(h)
 	native := one(s.Session)

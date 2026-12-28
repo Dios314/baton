@@ -53,7 +53,7 @@ baton project bind example .   # 已有项目选择此命令，无需先 init
 baton project unbind example   # 保留项目、源码和 Git 记录
 ```
 
-可以用 `baton init new-id --path DIR --title NAME` 指定新项目。路径按真实目录匹配，嵌套绑定取最近的根目录。同一目录只能归属一个项目。改绑前先解除原绑定，项目有执行中或排队事件时先等到空闲。仪表盘按 `b` 管理当前项目的绑定。显式选择项目或指定会话时尊重选择。绑定前检查目录和已有定时任务，后续任务可直接改动源码。
+可以用 `baton init new-id --path DIR --title NAME` 指定新项目。路径按真实目录匹配，嵌套绑定取最近的根目录。同一目录只能归属一个项目。改绑前先解除原绑定，项目有执行中或排队事件时先等到空闲。仪表盘选择工作区 管理当前项目的绑定。显式选择项目或指定会话时尊重选择。绑定前检查目录和已有定时任务，后续任务可直接改动源码。
 
 默认连接下 `baton`、`baton resume`、`baton-tui` 和工作区命令先探测本地服务。健康实例直接复用。尚未监听时通过 systemd 用户服务按需启动。多个终端可同时连接，首次恢复大量项目时客户端最多等待两分钟。显式传入地址或设置 `BATON_API`、`AO_API` 将关闭自动拉起。常规非交互命令仍可直接请求指定服务。
 
@@ -69,7 +69,7 @@ baton project unbind example   # 保留项目、源码和 Git 记录
 
 ## 查运行日志
 
-在仪表盘按 `l` 查看最近记录。Tab 切换项目和系统，↑↓ 选择，Enter 查看详情，`e` 只看错误，`b` 看更早记录，`r` 刷新，Esc 返回。先从项目的任务或事件入手，遇到请求被拒绝、服务重启等问题时，再查系统日志。两套日志分别计数，不能混用游标。
+在仪表盘选择日志，可切换范围、筛选错误、查看详情或刷新。先从项目的任务或事件入手，遇到请求被拒绝、服务重启等问题时，再查系统日志。两套日志分别计数，不能混用游标。
 
 ```sh
 baton logs report --task build | jq '.items[] | {seq, at, kind, action, previous, state, reason, run_id}'
@@ -124,23 +124,23 @@ baton api GET '/projects/report/questions?state=open'
 
 用 `make terminal` 构建 Bubble Tea 客户端。运行 `./bin/baton-tui` 默认连接 `http://127.0.0.1:8787/cli`。优先级依次为显式 `-server`、`BATON_API`、`AO_API`、默认地址。环境变量使用完整 API 地址，TUI 去掉末尾的 `/api`。连接失败时只重试该入口。单入口示例为 `./bin/baton-tui -server http://127.0.0.1:8787`。
 
-按 `2` 查看问题，选中后按 `a` 或 Enter 回答。对话中按 `a` 可直接回答本线程问题，按 `?` 查看帮助。
+在「问题」选择一行并确认即可作答。也可以在对话页选择回答。
 
 ## 实时选择执行器
 
 `baton agents` 每次查找宿主的可执行文件。`baton models [底座]` 读取实际模型和强度，`baton quota [底座]` 读取额度。命令使用宿主进程的 PATH、已设置的可执行文件位置和该用户的原生 CLI 登录状态。项目中的环境覆盖不参与探测。现有 PATH 目录中新安装和移除的 CLI 会被直接发现。服务环境变量本身发生变化后需要重新启动服务。
 
-在仪表盘、Chat 或任务页按 `g`，编辑消息时按 `Ctrl+G`。选“自定义”并选定底座后读取模型，可按 `/` 搜索。选定模型再选推理强度，列表标明模型专属或底座通用。按 `Ctrl+R` 重读当前底座，`Shift+Tab` 返回上一步。手工填写的模型由原生 CLI 识别。切换模型时，上一模型的强度会清除。选择已有 Profile 不触发模型查询。
+在首页或 Chat 选择配置，选自定义底座后实时读取模型与强度。操作栏支持搜索、重新读取和返回上一步。手工填写的模型由原生 CLI 识别。切换模型时，上一模型的强度会清除。选择已有 Profile 不触发模型查询。
 
-按 `u` 查看两类额度的剩余百分比和本地重置时间，按 `r` 重读，`Esc` 取消或退出。Codex 使用 app-server 的账户限额，按窗口时长识别主池。agy 使用 `usage --json` 返回的模型组。未上报的窗口、未上报的重置时间、读取失败和 0% 分别显示。
+选择额度，查看两类额度的剩余百分比和本地重置时间，选择重新读取，`Esc` 取消或退出。Codex 使用 app-server 的账户限额，按窗口时长识别主池。agy 使用 `usage --json` 返回的模型组。未上报的窗口、未上报的重置时间、读取失败和 0% 分别显示。
 
 ## 图片操作
 
-在 TUI 按 `c` 进入 Chat。按 `Ctrl+O` 打开文件选择器，方向键浏览，Enter 进入目录或添加图片。空格标记多张后按 `Ctrl+O` 确认。支持括号粘贴的终端还可拖入本地图片路径，含空格时用引号或反斜杠转义。按 `Ctrl+X` 移除最后一张，Esc 放弃编辑，Enter 发送。可以只发图片。单条最多 4 张，每张最多 8 MiB、2000 万像素。支持 PNG、JPEG、GIF 和 WebP，动图按解码器支持的静态帧展示。
+在 TUI 进入 Chat。选择图片，打开文件选择器，方向键浏览，Enter 进入目录或添加图片。空格标记多张后选择图片 确认。支持括号粘贴的终端还可拖入本地图片路径，含空格时用引号或反斜杠转义。选择移除图片 移除最后一张，Esc 放弃编辑，Enter 发送。可以只发图片。单条最多 4 张，每张最多 8 MiB、2000 万像素。支持 PNG、JPEG、GIF 和 WebP，动图按解码器支持的静态帧展示。
 
-`Ctrl+V` 按需从运行 TUI 的机器读取 PNG 截图。Wayland 需要 `wl-paste`，X11 需要 `xclip`，macOS 需要 `pngpaste`，WSL 可回退到 Windows PowerShell。终端若拦截了该键，请用选图或粘贴本地路径。SSH 连接时文件和剪贴板均以 TUI 所在主机为准。
+粘贴截图功能按需从运行 TUI 的机器读取 PNG 截图。Wayland 需要 `wl-paste`，X11 需要 `xclip`，macOS 需要 `pngpaste`，WSL 可回退到 Windows PowerShell。SSH 连接时文件和剪贴板均以 TUI 所在主机为准。
 
-预览仅请求当前项目的图片，支持附件和 Markdown 中的 `![说明](images/<id>.png)`，不会访问外部链接或自动读取本机文件。聊天中按 `m` 查看原始路径，按 `v` 看大图，`n` / `p` 翻页，Esc 或 `q` 返回。默认内嵌彩色字符缩略图。全屏按终端环境选择 Kitty、iTerm2、Sixel 或字符模式。可用 `TERMIMG_BYPASS_DETECTION=kitty|iterm2|sixel|halfblocks` 中的一个值指定协议。tmux 和 screen 中使用字符模式。
+预览仅请求当前项目的图片，支持附件和 Markdown 中的 `![说明](images/<id>.png)`，不会访问外部链接或自动读取本机文件。聊天中可切换原文、看大图，方向键翻页，Esc 返回。默认内嵌彩色字符缩略图。全屏按终端环境选择 Kitty、iTerm2、Sixel 或字符模式。可用 `TERMIMG_BYPASS_DETECTION=kitty|iterm2|sixel|halfblocks` 中的一个值指定协议。tmux 和 screen 中使用字符模式。
 
 ```bash
 baton image upload report ./screen.png
@@ -154,7 +154,7 @@ baton chat send report --image-id IMAGE_ID
 
 ## Agent First Chat
 
-在交互终端运行 `baton` 进入仪表盘，优先定位当前目录所属项目，无匹配时定位最近一次 Chat 所在的项目。按 `p` 切换项目。首页按 `c` 新建对话并直接输入，按 Enter 继续本项目最近会话。新会话的首条消息成功入队后才出现在列表里。按 Esc 退出输入，按 `h` 浏览会话，按 `/` 搜索，Tab 切换范围，空格查看详情，Enter 继续。Chat 内可用 `n` 新建、`g` 选管理 Agent、`a` 答复、`i` 输入。输入框支持 `/resume`、`/new`，空输入时 Ctrl+R 打开会话列表。按 `0` 返回仪表盘。
+运行 `baton` 打开仪表盘，优先定位当前目录所属项目。可点击页面和操作，或使用方向键、Tab 和 Enter。选择「长程开发」可填写目标并发送到 Chat。聊天输入框支持 /resume 和 /new。
 
 ```bash
 baton
@@ -180,7 +180,7 @@ baton work list report
 ```
 
 - `chat send [PROJECT]` 接受 `--text TEXT` 或 `--file FILE`，用 `--file -` 读取标准输入。可指定 `--thread`、`--agent`、`--key`。线程默认 `chat`。不传执行器时使用项目配置。重试同一请求请指定相同的键，省略时 CLI 每次生成新键。
-- 发送后返回事件回执。用 `chat history [PROJECT] [--thread NAME]` 查看最近事件、回复和问题。人工答复后由原管理 Agent 接手。按 `7` 或用 `task list PROJECT` 查看任务。
+- 发送后返回事件回执。用 `chat history [PROJECT] [--thread NAME]` 查看最近事件、回复和问题。人工答复后由原管理 Agent 接手。选择「任务」 或用 `task list PROJECT` 查看任务。
 - `work dispatch [PROJECT] --goal TEXT --output artifacts/FILE --contains TEXT [--steps 4] [--id ID] [--thread NAME]` 把工作交给项目开发配置。项目会话内可省略项目，默认当前线程和按事件派生的任务 ID。外部调用默认线程为 `chat`，未指定 ID 时生成新 ID。多项任务分别指定稳定 ID，重复使用相同 ID 时参数须一致。
 - 派工成功表示已入队。项目内串行执行，当前会话提交后开发会话才能启动。不要在当前会话等待同项目的任务。
 
@@ -434,7 +434,7 @@ baton work tune report review-1 --config-version 1 --inherit
 
 ## 会话配置
 
-仪表盘按 `e` 管理当前项目的环境变量。用 `baton env list PROJECT` 获取项目键名和版本，`baton profile inspect PROJECT` 查看有效键名。单项调整用 `baton env set PROJECT STAGE staging` 或 `baton env unset PROJECT STAGE`。值以横线开头时，在值前用 `--` 结束选项，例如 `baton env set PROJECT LABEL -- --help`。每个配置选项只传一次。完整步骤见[项目环境变量](RUNTIME.md#在终端管理项目环境变量)。
+在仪表盘选择环境变量，管理当前项目的环境变量。用 `baton env list PROJECT` 获取项目键名和版本，`baton profile inspect PROJECT` 查看有效键名。单项调整用 `baton env set PROJECT STAGE staging` 或 `baton env unset PROJECT STAGE`。值以横线开头时，在值前用 `--` 结束选项，例如 `baton env set PROJECT LABEL -- --help`。每个配置选项只传一次。完整步骤见[项目环境变量](RUNTIME.md#在终端管理项目环境变量)。
 
 仅在可信的本机终端显式运行 `baton env reveal PROJECT --show-values` 才能读出项目保存的键值。不要把输出写到共享日志。用 `baton env replace PROJECT - --revision N` 从标准输入读取完整 JSON 对象，N 是读取时的项目版本。该命令将删除遗漏的键，只调整一项时应使用 set 或 unset。
 

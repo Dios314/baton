@@ -136,7 +136,7 @@ func (p *executionPickerState) modelGroups(b *executionPickerBase, width int) []
 		return []*huh.Group{huh.NewGroup(input, effort).
 			Title("自定义配置").Description(heading() + "\n" + fieldBlock("模型列表", reason, width)).WithHideFunc(hidden)}
 	}
-	choose := huh.NewSelect[string]().Title("模型 ID  ·  / 搜索").Key("model-list").
+	choose := huh.NewSelect[string]().Title("模型 ID").Key("model-list").
 		Options(ids...).Value(&selected).Height(9).
 		Validate(func(v string) error {
 			if v != manual {

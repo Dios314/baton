@@ -138,7 +138,7 @@ func (m *model) summary(h int) string {
 		rows = append(rows, fieldRow("阻塞任务", fmt.Sprint(p.BlockedTasks)))
 	}
 	rows = append(rows, fieldRow("版本", fmt.Sprint(p.Revision)),
-		"", strong.Render("下次跟进"), fieldRow("时间", next), "", strong.Render("交付文件")+"   "+subtle.Render("4 查看"))
+		"", strong.Render("下次跟进"), fieldRow("时间", next), "", strong.Render("交付文件")+"   "+subtle.Render("文件"))
 	n := 0
 	for _, f := range s.docs {
 		if strings.HasPrefix(f.Path, "artifacts/") {
@@ -174,7 +174,7 @@ func (m *model) body(w, h int) string {
 		return subtle.Render("正在连接…")
 	}
 	if len(m.data.projects) == 0 && m.loc.page != dashboard {
-		return "\n" + strong.Render("从一个项目开始") + "\n\n按 n 新建项目，填写名称和目标。"
+		return "\n" + strong.Render("从一个项目开始") + "\n\n选择新建项目，填写名称和目标。"
 	}
 	if m.loc.page == dashboard {
 		return dashboardBody(m.data, m.data.sessions, w, h)
@@ -200,11 +200,11 @@ func (m *model) body(w, h int) string {
 			case s.Owner != "":
 				status = aqua.Render("● 执行中")
 			case s.Waiting > 0:
-				status = gold.Render(fmt.Sprintf("● %d 个待答  2 查看", s.Waiting))
+				status = gold.Render(fmt.Sprintf("● %d 个待答  查看问题", s.Waiting))
 			case s.BlockedTasks > 0 && m.data.hasTasks:
-				status = gold.Render(fmt.Sprintf("● %d 项阻塞  7 查看", s.BlockedTasks))
+				status = gold.Render(fmt.Sprintf("● %d 项阻塞  查看任务", s.BlockedTasks))
 			case s.Failed > 0:
-				status = gold.Render("有失败记录  5 查看")
+				status = gold.Render("有失败记录  查看运行")
 			}
 		}
 		main := pair(title, status, m.scroll.Width()) + "\n\n" + m.scroll.View()
@@ -219,22 +219,22 @@ func (m *model) body(w, h int) string {
 			case !m.data.hasTasks:
 				return "\n" + ansi.Hardwrap(tasksDisabled, w, true)
 			case m.loc.page == readyTasks:
-				return "\n暂无可领取任务。按 f 查看全部。"
+				return "\n暂无可领取任务。可切换到全部任务。"
 			default:
-				return "\n暂无任务。按 n 新建。"
+				return "\n暂无任务。选择新建。"
 			}
 		}
 		if m.loc.page == timers && m.data.hasWakeups {
-			text := "还没有跟进安排。按 w 新建任务跟进，按 n 新建定时。"
+			text := "还没有跟进安排。按 w 新建任务跟进，选择新建定时。"
 			if m.data.hasSubscriptions {
-				text += "按 b 新建文件、信号或检查订阅。"
+				text += "新建文件、信号或检查订阅。"
 			}
 			return "\n" + ansi.Hardwrap(text, w, true)
 		}
 		if m.loc.page == work && m.data.longWork {
-			return "\n暂无长程任务。按 n 新建。"
+			return "\n暂无长程任务。选择新建。"
 		}
-		empty := map[page]string{questions: "没有待答问题或历史答复。", timers: "还没有跟进安排。按 n 新建。", files: "暂无项目文件。", runs: "还没有执行记录。", outbox: "Outbox · 暂无项目通知。", work: "暂无长程任务。后端启用 -long-work 后，按 n 新建。"}
+		empty := map[page]string{questions: "没有待答问题或历史答复。", timers: "还没有跟进安排。选择新建。", files: "暂无项目文件。", runs: "还没有执行记录。", outbox: "Outbox · 暂无项目通知。", work: "暂无长程任务。后端启用 -long-work 后，选择新建。"}
 		return "\n" + ansi.Wrap(empty[m.loc.page], w, "")
 	}
 	if m.loc.page == timers && m.data.hasWakeups && m.data.wakeupTableWidth(w) < 72 {

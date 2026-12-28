@@ -106,10 +106,10 @@ func taskDetail(t core.Task, width int) string {
 	}
 	taskVerificationDetail(t, add)
 	if waitsForWakeup(t) {
-		add("唤醒规则", strings.TrimSpace(t.WakeupID+"  按 3 查看唤醒页"))
+		add("唤醒规则", strings.TrimSpace(t.WakeupID+"  查看唤醒页"))
 	} else if !t.VerificationPending() && (t.QuestionID != "" || t.Status == "waiting") {
 		add("等待", "等人答复")
-		add("问题", strings.TrimSpace(t.QuestionID+"  按 2 查看问题页"))
+		add("问题", strings.TrimSpace(t.QuestionID+"  查看问题页"))
 	}
 	if t.ResumeReceiptID != "" {
 		add("恢复回执", t.ResumeReceiptID)
@@ -175,7 +175,7 @@ func taskShortcuts(t core.Task) string {
 		if t.VerificationPending() {
 			return "等待 Bash 验收"
 		}
-		return "等人答复  按 2 查看问题页"
+		return "等人答复  查看问题页"
 	}
 	var parts []string
 	for _, a := range taskActions(t) {
@@ -198,7 +198,7 @@ func (m *model) taskHelp(width int) string {
 	}
 	if m.loc.page.isTasks() {
 		if m.selectedTaskWaitsForWakeup() {
-			lines = append(lines, fieldBlock("等条件", "按 3 查看唤醒页", width))
+			lines = append(lines, fieldBlock("等条件", "查看唤醒页", width))
 		} else if i := m.grid.Cursor(); i >= 0 && i < len(m.data.tasks) {
 			add(m.data.tasks[i])
 		}
@@ -256,20 +256,20 @@ func (m *model) taskKey(key string) tea.Cmd {
 		return m.openTask(t.ID)
 	}
 	if t.Status == "waiting" {
-		m.notice = "任务等待答复，按 2 查看问题页"
+		m.notice = "任务等待答复，查看问题页"
 		if waitsForWakeup(t) {
-			m.notice = "任务等条件，按 3 查看唤醒页"
+			m.notice = "任务等条件，查看唤醒页"
 		} else if t.VerificationPending() {
 			m.notice = "任务等待 Bash 验收，按 Enter 查看详情"
 		}
 		return nil
 	}
 	if t.Status == "running" || t.RunID != "" {
-		m.notice = "任务执行中，不可抢占。按 2 查看问题页"
+		m.notice = "任务执行中，不可抢占。查看问题页"
 		return nil
 	}
 	if t.Version < 1 {
-		m.notice = "任务版本无效，请按 r 刷新"
+		m.notice = "任务版本无效，请刷新"
 		return nil
 	}
 
@@ -283,7 +283,7 @@ func (m *model) taskKey(key string) tea.Cmd {
 		}
 	}
 	if label == "" {
-		m.notice = "当前任务状态不支持此操作，按 ? 查看帮助"
+		m.notice = "当前任务状态不支持此操作，请检查任务状态"
 		return nil
 	}
 	if key == "e" {

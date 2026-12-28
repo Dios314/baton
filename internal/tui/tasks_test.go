@@ -130,7 +130,7 @@ func TestTasksCapabilityNavigation(t *testing.T) {
 	}
 	s.enabled = true
 	taskPress(t, m, keyRune('0'))
-	if !strings.Contains(ansi.Strip(m.View().Content), "7 任务管理") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "任务管理") {
 		t.Fatal(m.View().Content)
 	}
 	taskPress(t, m, keyRune('6'))
@@ -183,7 +183,7 @@ func TestTasksDetailHelpAndLayout(t *testing.T) {
 		detail := m.detail(w)
 		for _, want := range []string{
 			fieldRow("版本", "8"), fieldRow("领取会话", "run-7"), fieldRow("重试", "尝试 3 次"),
-			"下次重试", "q-9", "按 2 查看问题页", fieldRow("描述", "第一行") + "\n          Line two",
+			"下次重试", "q-9", "查看问题页", fieldRow("描述", "第一行") + "\n          Line two",
 			fieldRow("验收", "测试 OK"), fieldRow("结果", "结果 OK"),
 		} {
 			if !strings.Contains(detail, want) {
@@ -201,7 +201,7 @@ func TestTasksDetailHelpAndLayout(t *testing.T) {
 		t.Fatal("detail shortcut did not open questions")
 	}
 	pressKey(m, keyRune('?'))
-	for _, want := range []string{"7 任务管理", "n 新建", "e 编辑", "d 完成", "b 阻塞", "y 重开", "x 取消", "6 仍可查看长程任务记录"} {
+	for _, want := range []string{"任务管理", "n 新建", "e 编辑", "d 完成", "b 阻塞", "y 重开", "x 取消", "6 仍可查看长程任务记录"} {
 		if !strings.Contains(m.detail(72), want) {
 			t.Fatal(want)
 		}

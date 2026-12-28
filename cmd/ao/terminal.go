@@ -47,7 +47,7 @@ func terminalUI(api string, args []string, in io.Reader, out, diag io.Writer, au
 		return 2
 	}
 	tui.ConfigureImageProtocol()
-	if _, err = tea.NewProgram(model, tea.WithInput(input), tea.WithOutput(output)).Run(); err != nil {
+	if _, err = tea.NewProgram(tui.Terminal(model), tea.WithInput(input), tea.WithOutput(output)).Run(); err != nil {
 		fmt.Fprintln(diag, "baton", err)
 		return 1
 	}

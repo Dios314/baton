@@ -178,7 +178,7 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 		style := violet
 		if q.State == "open" {
 			style = gold
-			body += "\n按 a 回答，或按 2 查看项目内全部问题"
+			body += "\n选择回答，或打开问题页查看全部问题"
 		}
 		rows = append(rows, entry{nil, plainBody, q.Asked, "Agent · " + state(q.State), body, style})
 	}
@@ -200,9 +200,9 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 		}
 	}
 	if len(rows) == 0 {
-		hint := "按 i 写消息，或按 3 安排一次跟进。"
+		hint := "写消息，或在唤醒页安排一次跟进。"
 		if demo {
-			hint = "按 d 试试报价演示，按 a 回答 Agent 的问题。"
+			hint = "选择报价演示，回答 Agent 的问题。"
 		}
 		return "\n" + strong.Render("开始对话") + "\n\n" + ansi.Wrap(hint, width, "")
 	}
@@ -381,17 +381,17 @@ func chatUnsupported(w int) string {
 		"",
 		ansi.Hardwrap("为避免误发或离线回显，此视图不会改走普通 /events，发送已禁用。", w, true),
 		"",
-		ansi.Hardwrap("请升级或重启后端后按 r 刷新，再选择 c 进入 Agent Chat。", w, true),
+		ansi.Hardwrap("请升级或重启后端后刷新，再进入 Agent Chat。", w, true),
 	}, "\n")
 }
 
 func chatEmpty(w int) string {
 	var lines = []string{
 		strong.Render("用 Chat 管理当前项目"), "",
-		"输入需求开始对话。按 Esc 退出输入，按 h 查看会话。", "",
+		"输入需求开始对话。在会话页可以继续历史对话。", "",
 		violet.Render("查进度"), "  现在有哪些任务在等我确认？", "",
 		violet.Render("派开发"), "  请派开发给库存模块补边界测试，交付 artifacts/stock_test.go。", "",
-		subtle.Render("Ctrl+G 调整会话配置。派工默认使用项目配置。"),
+		subtle.Render("在操作栏调整会话配置。派工默认使用项目配置。"),
 	}
 	return ansi.Hardwrap(strings.Join(lines, "\n"), w, true)
 }

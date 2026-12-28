@@ -279,7 +279,7 @@ func (m *model) logView(w int) tea.View {
 		if m.loading {
 			nav = "正在读取日志…"
 		} else if l.failed {
-			nav = gold.Render("日志读取失败，按 r 重试")
+			nav = gold.Render("日志读取失败，请刷新")
 		}
 	}
 	return m.frame(header, ansi.Truncate(nav, w, "…"), body, hint, foot)

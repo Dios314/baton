@@ -12,7 +12,7 @@ baton profile inspect shop
 baton env unset shop STAGE
 ```
 
-会话内 `baton context --project` 和 `baton project overview` 默认读取当前项目。原 `baton context` 继续查询本次会话。TUI 首页按 `o`，按 `r` 刷新。按 `7` 查看项目任务和验收状态。
+会话内 `baton context --project` 和 `baton project overview` 默认读取当前项目。原 `baton context` 继续查询本次会话。TUI 首页选择项目摘要，在任务页查看进度和验收状态。
 
 `GET /projects/{id}/overview` 对应 `project_overview` 能力。任务的 `ready` 是 `todo` 的子集，执行器预留中的任务计入 `running`。可用 `next_at`、`next_kind`、`next_id` 了解最近的调度机会。该时间不保证本轮实际开始时间。查看受阻任务、依赖、问题、最近变化和失败事件时，列表各自最多返回八条，完整记录通过相关资源的 list 和 get 读取。`latest_verification` 只包含自动验收运行的证据。手动运行脚本不会覆盖它。历史失败事件在修复后仍可查阅，判断当前状态应看任务记录。
 

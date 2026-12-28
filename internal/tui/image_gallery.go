@@ -100,7 +100,7 @@ func (g *gallery) Run() error {
 		}
 		w, h = min(300, max(8, w-2)), min(120, max(2, h-5))
 		header := fmt.Sprintf("Baton  ·  %d/%d  %s", i+1, len(g.refs), one(ref.Name))
-		fmt.Fprint(g.out, clear, ansi.Truncate(header, w, "…"), "\r\n", ansi.Truncate("n 下一张   p 上一张   Esc / q 返回", w, "…"), "\r\n\r\n")
+		fmt.Fprint(g.out, clear, ansi.Truncate(header, w, "…"), "\r\n", ansi.Truncate("← 上一张   → 下一张   Esc 返回", w, "…"), "\r\n\r\n")
 		img, err := g.api.loadImage(g.loc, ref.ID)
 		if err != nil {
 			return err
@@ -110,16 +110,17 @@ func (g *gallery) Run() error {
 			return err
 		}
 		fmt.Fprint(g.out, strings.ReplaceAll(view, "\n", "\r\n"))
-		var key [1]byte
-		if _, err = io.ReadFull(g.in, key[:]); err != nil {
+		var key [8]byte
+		n, err := g.in.Read(key[:])
+		if err != nil {
 			return err
 		}
-		switch key[0] {
-		case 'n', 'j', ' ':
+		switch string(key[:n]) {
+		case "\x1b[C", "\x1bOC", "\x1b[B", "\x1bOB":
 			i = (i + 1) % len(g.refs)
-		case 'p', 'k':
+		case "\x1b[D", "\x1bOD", "\x1b[A", "\x1bOA":
 			i = (i + len(g.refs) - 1) % len(g.refs)
-		default:
+		case "\x1b", "\r", "\x03":
 			return nil
 		}
 	}
