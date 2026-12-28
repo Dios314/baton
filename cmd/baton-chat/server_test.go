@@ -41,6 +41,14 @@ func TestChatProxy(t *testing.T) {
 		w.Header().Set("Set-Cookie", "token=private")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		switch r.URL.Path {
+		case "/cli/api/agents/models":
+			if r.URL.RawQuery != "provider=agent_1.dev-2" {
+				t.Error(r.URL)
+			}
+		case "/cli/api/projects/p/runtime/executions":
+			if r.URL.RawQuery != "" {
+				t.Error(r.URL)
+			}
 		case "/cli/api/projects/p/images":
 			body, _ := io.ReadAll(r.Body)
 			if r.URL.Query().Get("name") != "原图 +1.png" || string(body) != image || r.Header.Get("Content-Type") != "image/png" {
@@ -75,6 +83,7 @@ func TestChatProxy(t *testing.T) {
 	h := newChatHandler(testChatHost, nil, up.URL+"/cli/api")
 	for _, route := range []string{
 		"GET health", "GET agents", "GET projects", "GET chat/sessions", "GET projects/p/status",
+		"GET agents/models?provider=agent_1.dev-2", "GET projects/p/runtime/executions",
 		"GET projects/p/chat/sessions", "GET projects/p/chat/sessions/a-1", "GET projects/p/threads/a-1",
 		"GET projects/p/files", "GET projects/p/file?path=artifacts%2Fa.txt", "POST projects",
 		"POST projects/p/questions/q-1/answer", "POST projects/p/images?name=" + url.QueryEscape("原图 +1.png"),
@@ -123,6 +132,9 @@ func TestChatDenied(t *testing.T) {
 	h := newChatHandler(testChatHost, nil, up.URL+"/api")
 	for _, route := range []string{
 		"HEAD /api/projects", "OPTIONS /api/agents", "GET /api/skill", "GET /api/logs", "POST /api/daemon/drain",
+		"POST /api/agents/models?provider=codex", "HEAD /api/agents/models?provider=codex", "GET /api/agents/quota",
+		"POST /api/projects/p/runtime/executions", "HEAD /api/projects/p/runtime/executions",
+		"GET /api/projects/p/runtime/executions?provider=codex", "GET /api/projects/.p/runtime/executions",
 		"POST /api/imports", "GET /api/projects/p/runtime/env", "POST /api/projects/p/pause", "GET /api/projects/p/tasks",
 		"GET /api/projects/p/images", "GET /api/projects/p/chat", "POST /api/projects/p/files", "PUT /api/projects/p/file",
 		"POST /api/projects/p/questions/q/dismiss", "GET /cli/api/projects", "GET /api/health?path=admin",
@@ -135,6 +147,16 @@ func TestChatDenied(t *testing.T) {
 		method, target, _ := strings.Cut(route, " ")
 		if w := chatResult(h, chatRequest(method, target, "{}")); w.Code < 400 || w.Code >= 500 {
 			t.Error(route, w.Code)
+		}
+	}
+	for _, query := range []string{
+		"", "?provider", "?provider=", "?provider=a&provider=b", "?provider=a&x=b", "?name=codex",
+		"?provider=.hidden", "?provider=a%2Fb", "?provider=a+b", "?provider=" + strings.Repeat("x", 65),
+		"?provider=codex&x=%zz",
+	} {
+		r := chatRequest("GET", "/api/agents/models"+query, "")
+		if w := chatResult(h, r); w.Code != 400 {
+			t.Error(r.URL, w.Code)
 		}
 	}
 	for _, file := range []string{"goal.md", "memory/a", "inputs/a", "work/a", "artifacts/.env", "artifacts/sub/a", "artifacts/../a", "artifacts/\\a", "artifacts/" + strings.Repeat("x", 65)} {

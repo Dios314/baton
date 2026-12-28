@@ -48,6 +48,7 @@ func newChatHandler(host string, root *os.Root, base string) http.Handler {
 	})
 	for _, pattern := range []string{
 		"GET /api/health", "GET /api/agents", "GET /api/projects", "GET /api/chat/sessions",
+		"GET /api/agents/models", "GET /api/projects/{id}/runtime/executions",
 		"GET /api/projects/{id}/status", "GET /api/projects/{id}/chat/sessions",
 		"GET /api/projects/{id}/chat/sessions/{thread}", "GET /api/projects/{id}/threads/{thread}",
 		"GET /api/projects/{id}/files", "GET /api/projects/{id}/file", "GET /api/projects/{id}/images/{image}",
@@ -158,6 +159,8 @@ func chatQuery(r *http.Request) bool {
 		return false
 	}
 	switch r.Pattern {
+	case "GET /api/agents/models":
+		return len(q) == 1 && len(q["provider"]) == 1 && chatID.MatchString(q.Get("provider"))
 	case "GET /api/projects/{id}/file":
 		name, ok := strings.CutPrefix(q.Get("path"), "artifacts/")
 		return len(q) == 1 && len(q["path"]) == 1 && ok && chatID.MatchString(name)

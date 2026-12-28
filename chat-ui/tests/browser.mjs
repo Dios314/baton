@@ -259,6 +259,37 @@ try {
   await page.locator('.ant-select-item-option-content').filter({ hasText: 'Claude Code' }).first().click()
   await page.getByRole('heading', { name: '与 Claude Code 对话' }).waitFor()
   assert.equal(await chat.getAttribute('placeholder'), '发消息给 Claude Code…')
+  await page.route('**/api/agents/models?*', (route) =>
+    route.fulfill({
+      json: [
+        {
+          name: 'claude',
+          models: [
+            { id: 'test-model', label: 'Test Model', efforts: ['high'] },
+            { id: 'basic', efforts: [] },
+          ],
+          efforts: ['low'],
+        },
+      ],
+    }),
+  )
+  const choose = async (picker, label) => {
+    await page.locator('.' + picker + '-picker').click()
+    await page
+      .locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: label })
+      .first()
+      .click()
+  }
+  await choose('model', 'Test Model')
+  await choose('effort', '思考 · high')
+  await choose('model', 'basic')
+  assert.ok(!(await page.locator('.effort-picker').innerText()).includes('high'))
+  await page.locator('.effort-picker').click()
+  await byText('暂无可选强度').waitFor()
+  await page.keyboard.press('Escape')
+  await choose('model', 'Test Model')
+  await choose('effort', '思考 · high')
   await pick([csv])
   await button('移除 接口延迟.csv').click()
   assert.equal(await button('移除 接口延迟.csv').count(), 0)
@@ -267,6 +298,9 @@ try {
   await byText('已收到项目 ' + newID + ' 的消息。').waitFor()
   assert.equal(await page.locator('.reply strong').first().innerText(), 'Claude Code')
   assert.equal(await page.locator('.uploaded').count(), 0)
+  await page.reload()
+  await page.locator('.model-picker').filter({ hasText: 'test-model' }).waitFor()
+  await page.locator('.effort-picker').filter({ hasText: 'high' }).waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'PASS project/session isolation, history, files, artifacts, resume, mobile, questions and Markdown',

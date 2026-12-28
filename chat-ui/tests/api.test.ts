@@ -110,4 +110,6 @@ test('resuming preserves overrides, switching provider clears them, partial uplo
   assert.equal(requests[1].execution, undefined)
   await assert.rejects(submit('p', session, { ...draft, files: [new File(['hi'], 'a.txt')] }), /retry/)
   assert.equal(requests.length, 2)
+  await submit('p', session, { ...draft, execution: {} })
+  assert.deepEqual(requests[2].execution, {})
 })

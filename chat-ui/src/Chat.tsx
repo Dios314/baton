@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Files, PanelLeftOpen } from 'lucide-react'
 import {
   agentName,
+  draftExecution,
+  type Runtime,
   api,
   artifactsIn,
   busy,
@@ -132,7 +134,21 @@ export function Chat() {
   const empty = useMemo(() => fresh(current), [scope])
   const draft = drafts[scope] || empty
   const selection = draft.agent ?? session?.chat_agent ?? 'default'
-  const nextAgent = selection === 'default' ? project?.profile_agent || project?.agent : selection
+  const runtime = useQuery({
+    queryKey: ['chat', id, 'executions'],
+    queryFn: () => api<Runtime>(root + 'runtime/executions'),
+    enabled: !!id,
+    refetchInterval: 30000,
+    retry: false,
+  }).data
+  const execution = draftExecution(session, draft)
+  const profile = execution?.profile ? runtime?.items?.[execution.profile] : undefined
+  const inherited = profile?.provider || runtime?.agent.name || project?.profile_agent || project?.agent
+  const nextAgent = selection === 'default' ? inherited : selection
+  const defaults =
+    nextAgent === inherited
+      ? (profile ?? runtime?.agent)
+      : health.data?.agents.find((a) => a.name === nextAgent)
   function update(value: Draft) {
     setDrafts((prev) => ({ ...prev, [scope]: value }))
   }
@@ -296,6 +312,7 @@ export function Chat() {
               session={session}
               agents={health.data.agents}
               current={nextAgent}
+              defaults={defaults}
               selection={selection}
               draft={draft}
               update={update}

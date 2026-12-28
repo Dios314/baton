@@ -3,8 +3,20 @@ import { Alert, App, Button, Flex, Image, Select, Tooltip, Upload } from 'antd'
 import { Sender } from '@ant-design/x'
 import type { SenderRef } from '@ant-design/x/es/sender'
 import { ArrowUp, Paperclip, X, ChevronDown } from 'lucide-react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { agentName, isPicture, submit, type Draft, type Agent, type Project, type Session } from './api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  api,
+  draftExecution,
+  type Execution,
+  type Catalog,
+  agentName,
+  isPicture,
+  submit,
+  type Draft,
+  type Agent,
+  type Project,
+  type Session,
+} from './api'
 import { ChatFile } from './Files'
 import { AgentIcon } from './Icons'
 
@@ -47,6 +59,7 @@ export function Composer({
   project,
   agents,
   current,
+  defaults,
   selection,
   session,
   draft,
@@ -58,6 +71,7 @@ export function Composer({
   project: Project
   agents: Agent[]
   current?: string
+  defaults?: Execution
   selection: string
   session?: Session
   draft: Draft
@@ -192,7 +206,15 @@ export function Composer({
                 className="agent-picker"
                 suffixIcon={<ChevronDown size={13} />}
                 popupMatchSelectWidth={230}
-                onChange={(agent) => edit({ agent })}
+                onChange={(agent) => edit({ agent, execution: {} })}
+              />
+              <ExecutionPickers
+                key={current}
+                provider={current}
+                defaults={defaults}
+                value={draftExecution(session, draft) ?? {}}
+                change={(execution) => edit({ execution })}
+                disabled={blocked}
               />
             </Flex>
             <Flex align="center" gap={12}>
@@ -209,5 +231,81 @@ export function Composer({
         )}
       />
     </section>
+  )
+}
+
+function ExecutionPickers({
+  provider,
+  defaults,
+  value,
+  change,
+  disabled,
+}: {
+  provider?: string
+  defaults?: Execution
+  value: Execution
+  change: (x: Execution) => void
+  disabled: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const query = useQuery({
+    queryKey: ['models', provider],
+    queryFn: async () =>
+      (await api<Catalog[]>('agents/models?provider=' + encodeURIComponent(provider!))).find(
+        (a) => a.name === provider,
+      ) ?? null,
+    enabled: open && !!provider,
+    staleTime: 15000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const data = query.data
+  const models = data?.models ?? []
+  const modelID = value.model || defaults?.model || data?.model || models.find((m) => m.default)?.id
+  const selected = models.find((m) => m.id === modelID)
+  const efforts = selected?.efforts ?? data?.efforts ?? []
+  const inheritedEffort = !value.model || value.model === defaults?.model ? defaults?.effort : undefined
+  const common = {
+    variant: 'borderless' as const,
+    disabled: disabled || !provider,
+    onOpenChange: setOpen,
+    loading: query.isFetching,
+    suffixIcon: <ChevronDown size={13} />,
+  }
+  const hint = query.isFetching
+    ? '正在读取…'
+    : query.isError || !data
+      ? '读取失败，重新打开重试'
+      : undefined
+  return (
+    <>
+      <Select
+        {...common}
+        aria-label="选择模型"
+        className="model-picker"
+        popupMatchSelectWidth={260}
+        showSearch={{ optionFilterProp: ['label', 'value'] }}
+        value={value.model || ''}
+        options={[
+          { value: '', label: defaults?.model ? '默认 · ' + defaults.model : '默认模型' },
+          ...models.map((m) => ({ value: m.id, label: m.label || m.id })),
+          ...(!models.length ? [{ value: '-', label: hint || '暂无可选模型', disabled: true }] : []),
+        ]}
+        onChange={(model) => change({ profile: value.profile, model: model || undefined })}
+      />
+      <Select
+        {...common}
+        aria-label="选择思考强度"
+        className="effort-picker"
+        popupMatchSelectWidth={200}
+        value={value.effort || ''}
+        options={[
+          { value: '', label: inheritedEffort ? '默认思考 · ' + inheritedEffort : '默认思考强度' },
+          ...efforts.map((e) => ({ value: e, label: '思考 · ' + e })),
+          ...(!efforts.length ? [{ value: '-', label: hint || '暂无可选强度', disabled: true }] : []),
+        ]}
+        onChange={(effort) => change({ ...value, effort: effort || undefined })}
+      />
+    </>
   )
 }

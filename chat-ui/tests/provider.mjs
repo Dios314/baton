@@ -8,6 +8,10 @@ const { event } = JSON.parse(readFileSync('.alwayson/turn.json'))
 const cli = (...args) => execFileSync(process.env.BATON_CLI_PATH, args)
 const reply = (text) => cli('message', 'send', '--text', text)
 const text = event.payload.text || ''
+if (text === '第一条消息') {
+  assert.equal(process.argv[process.argv.indexOf('--model') + 1], 'test-model')
+  assert.equal(process.argv[process.argv.indexOf('--effort') + 1], 'high')
+}
 if (event.type === 'question.answered') {
   assert.equal(event.payload.answers[0].text, '每秒 50 次')
   reply('已更新验收标准。')

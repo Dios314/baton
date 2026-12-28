@@ -1,4 +1,10 @@
-export type Agent = { name: string; available: boolean }
+export type Execution = { model?: string; effort?: string; profile?: string }
+export type Agent = { name: string; available: boolean; model?: string; effort?: string }
+export type Runtime = { agent: Agent; items: Record<string, Execution & { provider: string }> }
+export type Catalog = Agent & {
+  models?: { id: string; label?: string; default?: boolean; efforts?: string[] | null }[] | null
+  efforts?: string[] | null
+}
 export type Project = {
   project_id: string
   title: string
@@ -17,7 +23,7 @@ export type Session = {
   agent?: string
   model?: string
   effort?: string
-  execution?: { model?: string; effort?: string; profile?: string }
+  execution?: Execution
 }
 export type Attachment = {
   name: string
@@ -147,7 +153,20 @@ export function splitAttachments(input: string): { text: string; files: Attachme
   }
   return { text: input, files: [] }
 }
-export type Draft = { text: string; files: File[]; agent?: string; key: string; thread: string }
+export type Draft = {
+  execution?: Execution
+  text: string
+  files: File[]
+  agent?: string
+  key: string
+  thread: string
+}
+export function draftExecution(session: Session | undefined, draft: Draft) {
+  return (
+    draft.execution ??
+    (!draft.agent || draft.agent === session?.chat_agent ? session?.execution : undefined)
+  )
+}
 export async function submit(project: string, session: Session | undefined, draft: Draft) {
   const root = projectPath(project)
   const images: string[] = []
@@ -170,7 +189,7 @@ export async function submit(project: string, session: Session | undefined, draf
     text: withAttachments(draft.text.trim(), docs),
     agent,
     images,
-    execution: agent === session?.chat_agent ? session?.execution : undefined,
+    execution: draftExecution(session, draft),
   })
 }
 
