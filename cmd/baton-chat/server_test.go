@@ -228,3 +228,65 @@ func TestChatStatic(t *testing.T) {
 		}
 	}
 }
+
+// Only a browser opening the HTML entry point can arrive from another site.
+func TestChatExternalLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("chat"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	h := newChatHandler(testChatHost, root, defaultAPI)
+	for _, tc := range []struct {
+		name, method, path, mode, dest string
+		want                           int
+	}{
+		{"project", "GET", "/?project=p&session=review", "navigate", "document", 200},
+		{"home", "GET", "/", "navigate", "document", 200},
+		{"iframe", "GET", "/", "navigate", "iframe", 403},
+		{"fetch", "GET", "/", "cors", "empty", 403},
+		{"missing-metadata", "GET", "/", "", "", 403},
+		{"api", "GET", "/api/projects", "navigate", "document", 403},
+		{"file", "GET", "/api/projects/p/attachments", "navigate", "document", 403},
+		{"script", "GET", "/assets/app.js", "navigate", "document", 403},
+		{"post", "POST", "/", "navigate", "document", 403},
+		{"foreign-origin", "GET", "/", "navigate", "document", 403},
+		{"foreign-host", "GET", "/", "navigate", "document", 403},
+		{"foreign-peer", "GET", "/", "navigate", "document", 403},
+		{"duplicate", "GET", "/", "navigate", "document", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := chatRequest(tc.method, tc.path, "")
+			r.Header.Del("Origin")
+			r.Header.Set("Referer", "https://external.example/")
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			if tc.mode != "" {
+				r.Header.Set("Sec-Fetch-Mode", tc.mode)
+			}
+			if tc.dest != "" {
+				r.Header.Set("Sec-Fetch-Dest", tc.dest)
+			}
+			switch tc.name {
+			case "foreign-origin":
+				r.Header.Set("Origin", "https://external.example")
+			case "foreign-host":
+				r.Host = "external.example"
+			case "foreign-peer":
+				r.RemoteAddr = "192.0.2.1:5050"
+			case "duplicate":
+				r.Header.Add("Sec-Fetch-Dest", "iframe")
+			}
+			w := chatResult(h, r)
+			if w.Code != tc.want {
+				t.Fatalf("got %d, want %d", w.Code, tc.want)
+			}
+			if tc.want == 200 && (w.Body.String() != "chat" || w.Header().Get("X-Frame-Options") != "DENY") {
+				t.Error("expected standalone chat page")
+			}
+		})
+	}
+}

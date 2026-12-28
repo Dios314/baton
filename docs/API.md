@@ -97,7 +97,7 @@ curl -fsS "$p/events" -H 'Content-Type: application/json' \
 
 ### 浏览器 Chat 的本机入口
 
-独立的 `baton-chat` 为 React 单页提供同源接口。默认地址为 `http://127.0.0.1:8790`，根页面可用 `/?project=p&session=review` 打开。只代理 Chat 所需的项目、会话、问题答复、图片与产物路由。请求必须使用实际监听地址，POST 需携带同源 Origin。原有守护进程的 API 和数据库结构保持不变。
+独立的 `baton-chat` 为 React 单页提供同源接口。默认地址为 `http://127.0.0.1:8790`，根页面可用 `/?project=p&session=review` 打开。只代理 Chat 所需的项目、会话、问题答复、图片与产物路由。可从其他网站点击链接在浏览器顶层打开首页。此例外只适用于带有浏览器导航标记的 GET /，不适用于 iframe、静态资源或 API。请求必须使用实际监听地址，POST 需携带同源 Origin。原有守护进程的 API 和数据库结构保持不变。
 
 以下两个接口仅由网页服务提供。图片沿用守护进程的 `images` 接口。
 

@@ -104,6 +104,14 @@ func chatOrigin(r *http.Request, host string) bool {
 	if (len(origins) > 0 || r.Method == "POST") && (len(origins) != 1 || origins[0] != expected) {
 		return false
 	}
+	// Allow external links to open the Chat page in a top-level document.
+	if r.Method == "GET" && r.URL.Path == "/" {
+		modes := r.Header.Values("Sec-Fetch-Mode")
+		dests := r.Header.Values("Sec-Fetch-Dest")
+		if len(modes) == 1 && modes[0] == "navigate" && len(dests) == 1 && dests[0] == "document" {
+			return true
+		}
+	}
 	for _, site := range r.Header.Values("Sec-Fetch-Site") {
 		if site != "same-origin" && !(site == "none" && r.Method == "GET") {
 			return false

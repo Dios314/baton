@@ -104,7 +104,17 @@ try {
     assert.equal(file.suggestedFilename(), name)
     return readFile(await file.path())
   }
-  await page.goto(url + '/?project=atlas&session=review')
+  // Exercise the cross-site navigation headers a pasted URL would omit.
+  const external = 'http://localhost/link'
+  await page.route(external, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<a href="${url}/?project=atlas&session=review">Open chat</a>`,
+    }),
+  )
+  await page.goto(external)
+  await page.getByRole('link', { name: 'Open chat' }).click()
+  assert.equal(new URL(page.url()).searchParams.get('session'), 'review')
   await byText('已收到项目 atlas 的消息。').waitFor()
   assert.equal(await page.locator('.timeline .artifact-card').count(), 0)
   await button('新建会话').click()
