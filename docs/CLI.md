@@ -260,7 +260,7 @@ baton script disable report check --version 1
 | 无文件，提供 `--goal TEXT` | 发送目标，首次触发时由 Agent 编写脚本。 |
 | 无文件和目标 | 从项目已有路径发布。`--path` 默认是 `artifacts/<name>.sh`。 |
 
-`--version N` 在发布时填写 `expected_version`，新建默认 0。更新和停用前用 `script get` 核对当前 `version`。有目标时默认开启自动修复，`--repair=false` 可关闭，`--repair` 可显式开启。仅在重复执行确实安全时传 `--retry-safe`。它设置服务端的 `retry_safe` 字段，不会让客户端重发。发布时的 `--timeout 30` 设置脚本执行时限为 30 秒。
+`--version N` 在发布时填写 `expected_version`，新建默认 0。更新和停用前用 `script get` 核对当前 `version`。有目标时默认开启自动修复，`--repair=false` 可关闭，`--repair` 可显式开启。仅在重复执行确实安全时传 `--retry-safe`。它设置服务端的 `retry_safe` 字段，不会让客户端重发。发布时的 `--timeout 30` 设置脚本执行时限为 30 秒。省略该参数时默认 1800 秒（30 分钟）。实际执行同时受守护进程单轮时限限制，默认 2 小时。
 
 `script versions` 按从新到旧的顺序列出历史。要回退，先用 `script version` 读取旧版本的 `content`，核对内容，再用 `script put --file` 和**当前**版本号重新发布，显式填写需要保留的目标、路径、超时和修复策略。仅含开发目标的版本还没有源码。停用会取消关联的定时器。
 
@@ -287,7 +287,7 @@ baton event wait report ev-123 --timeout 120
 | `consumed` | 用 `last_run_id` 获取运行。成功时输出完整运行 JSON 或原始标准输出。运行失败或 `exit_code` 非零时报告错误。 |
 | `failed`、`suppressed`、`waiting_human` | 停止等待并以非零退出。诊断包含事件 ID、状态以及可用的运行 ID 和错误说明。等待人工时用 `question list` 查问题。 |
 
-等待默认限时 300 秒，可用 `--timeout SECONDS` 指定正整数秒数。超时只结束本地等待，服务端任务可能仍在运行。用 `baton event wait PROJECT EVENT_ID` 继续查询。若没有收到有效回执，先用 `baton event list PROJECT` 核对。
+等待默认限时 600 秒（10 分钟），可用 `--timeout SECONDS` 指定正整数秒数。超时只结束本地等待，服务端任务可能仍在运行。用 `baton event wait PROJECT EVENT_ID` 继续查询。若没有收到有效回执，先用 `baton event list PROJECT` 核对。
 
 ## 事件、线程与问答
 

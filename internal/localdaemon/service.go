@@ -456,7 +456,7 @@ Description=Baton local daemon
 
 [Service]
 Environment=%s
-ExecStart=%s -addr %s -data %s -long-work -local-agent-data %s -session-timeout 20m
+ExecStart=%s -addr %s -data %s -long-work -local-agent-data %s
 Restart=on-failure
 RestartSec=3
 

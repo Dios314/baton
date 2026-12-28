@@ -560,6 +560,11 @@ func (m *model) buildTable(w, h int, reset bool) {
 		for _, f := range s.docs {
 			add(f.Path, f.Path, fmt.Sprint(f.Revision), fmt.Sprintf("%d B", f.Bytes))
 		}
+	case outbox:
+		titles = [3]string{"通知 / 线程", "投递状态", "本地时间"}
+		for _, msg := range s.messagesOut {
+			add(msg.ID, "#"+msg.Thread+"  ·  "+msg.Text, outboxState(msg.State), stamp(msg.At))
+		}
 	case runs:
 		titles = [3]string{"线程 / 执行器", "结果", "本地时间"}
 		for _, r := range s.runs {
@@ -602,4 +607,40 @@ func (m *model) buildTable(w, h int, reset bool) {
 			break
 		}
 	}
+}
+
+func outboxState(status string) string {
+	labels := map[string]string{"pending": "待投递", "sending": "投递中", "delivered": "已投递", "suppressed": "已抑制", "unknown": "待核实", "failed": "投递失败"}
+	if label, ok := labels[status]; ok {
+		return label
+	}
+	return one(status)
+}
+
+func outboxDetail(msg core.Message, width int) string {
+	var lines []string
+	add := func(label, value string) {
+		if value != "" {
+			lines = append(lines, fieldBlock(label, value, width))
+		}
+	}
+	add("投递状态", outboxState(msg.State))
+	add("通知时间", msg.At.Local().Format("2006-01-02 15:04:05"))
+	add("线程", msg.Thread)
+	add("类型", msg.Kind)
+	add("执行器", msg.Agent)
+	add("尝试次数", fmt.Sprint(msg.Attempts))
+	if msg.State == "pending" && msg.Ready > 0 {
+		add("下次投递", time.UnixMilli(msg.Ready).Local().Format("2006-01-02 15:04:05"))
+	}
+	add("回执", msg.Receipt)
+	if strings.HasPrefix(msg.Receipt, "local/") {
+		add("投递范围", "本地项目动态")
+	}
+	add("错误", msg.Error)
+	add("通知 ID", msg.ID)
+	add("事件 ID", msg.EventID)
+	add("问题 ID", msg.QuestionID)
+	add("内容", msg.Text)
+	return strings.Join(lines, "\n")
 }

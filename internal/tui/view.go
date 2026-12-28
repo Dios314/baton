@@ -24,6 +24,7 @@ var (
 const helpText = `导航
 
   1–6         对话、问题、跟进、文件、运行、长程任务
+  8           Outbox 项目通知，Enter 查看投递状态与回执
   0           回到仪表盘。仪表盘按 c 新对话，Enter 继续最近会话
   b           仪表盘绑定或解除当前项目的本机工作区
   h           历史会话，Tab 切换全部 / 当前项目，/ 搜索，空格详情，Enter 继续
@@ -233,7 +234,7 @@ func (m *model) body(w, h int) string {
 		if m.loc.page == work && m.data.longWork {
 			return "\n暂无长程任务。按 n 新建。"
 		}
-		empty := map[page]string{questions: "没有待答问题或历史答复。", timers: "还没有跟进安排。按 n 新建。", files: "暂无项目文件。", runs: "还没有执行记录。", work: "暂无长程任务。后端启用 -long-work 后，按 n 新建。"}
+		empty := map[page]string{questions: "没有待答问题或历史答复。", timers: "还没有跟进安排。按 n 新建。", files: "暂无项目文件。", runs: "还没有执行记录。", outbox: "Outbox · 暂无项目通知。", work: "暂无长程任务。后端启用 -long-work 后，按 n 新建。"}
 		return "\n" + ansi.Wrap(empty[m.loc.page], w, "")
 	}
 	if m.loc.page == timers && m.data.hasWakeups && m.data.wakeupTableWidth(w) < 72 {
@@ -278,11 +279,11 @@ func (m *model) nav(w int) string {
 		pg         page
 	}{
 		{"0", "首页", dashboard}, {"c", "Chat", chatView}, {"h", "会话", sessionList}, {"1", "对话", chat}, {"2", "问题", questions}, {"3", "跟进", timers},
-		{"4", "文件", files}, {"5", "运行", runs}, {"6", "长程", work}, {"7", "任务", tasks}, {"p", "项目", projects}, {"t", "线程", threads},
+		{"4", "文件", files}, {"5", "运行", runs}, {"6", "长程", work}, {"7", "任务", tasks}, {"8", "Outbox", outbox}, {"p", "项目", projects}, {"t", "线程", threads},
 	}
-	full, compact := 92, 66
+	full, compact := 106, 80
 	if m.data.hasTasks {
-		full, compact = 100, 72
+		full, compact = 114, 86
 	}
 	var items []string
 	for _, tab := range tabs {
@@ -474,6 +475,8 @@ func (m *model) hint() string {
 		return "n 添加跟进   Enter 详情   x 取消跟进"
 	case files:
 		return "↑↓ 选择   Enter 预览文件"
+	case outbox:
+		return "↑↓ 选择   Enter 通知详情与回执   r 刷新   最近 100 条"
 	case runs:
 		if i := m.grid.Cursor(); i >= 0 && i < len(m.data.runs) && m.data.runs[i].TaskID != "" {
 			if runNeedsRetry(m.data.runs[i]) {

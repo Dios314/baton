@@ -301,12 +301,15 @@ func TestConcurrentEnsure(t *testing.T) {
 	for _, want := range []string{
 		`ExecStart="` + filepath.Join(os.Getenv("HOME"), "batond") + `" -addr 127.0.0.1:8787`,
 		`-data "` + filepath.Join(os.Getenv("XDG_DATA_HOME"), "baton", "preview") + `" -long-work`,
-		`-local-agent-data "` + filepath.Join(os.Getenv("XDG_DATA_HOME"), "baton", "projects") + `" -session-timeout 20m`,
+		`-local-agent-data "` + filepath.Join(os.Getenv("XDG_DATA_HOME"), "baton", "projects") + `"`,
 		"Restart=on-failure", "WantedBy=default.target",
 	} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("missing %q in %s", want, b)
 		}
+	}
+	if strings.Contains(string(b), "-session-timeout") {
+		t.Error("generated unit must inherit the daemon's session timeout")
 	}
 	if strings.Contains(string(b), "do-not-copy") {
 		t.Fatal("credential persisted")

@@ -51,6 +51,8 @@ func (s *taskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			data = health
 		case "/api/projects":
 			data = []core.Status{dashStatus("p", "采购 QA", "active", 2, 0, "")}
+		case "/api/projects/p/outbox":
+			data = []core.Message{{ID: "m", Text: "已保存", Thread: "main", State: "delivered", Receipt: "local/m"}}
 		case "/api/projects/p/work":
 			data = []core.Work{{WorkSpec: core.WorkSpec{ID: "legacy", Goal: "历史任务"}}}
 		case "/api/projects/p/tasks":
@@ -117,6 +119,10 @@ func TestTasksCapabilityNavigation(t *testing.T) {
 	taskPress(t, m, keyRune('6'))
 	if m.loc.page != work || !strings.Contains(ansi.Strip(m.View().Content), "历史任务") {
 		t.Fatal("lost legacy work page")
+	}
+	taskPress(t, m, keySpecial(tea.KeyTab))
+	if m.loc.page != outbox || !slices.Equal(m.keys, []string{"m"}) {
+		t.Fatal("missing Outbox on host without Tasks")
 	}
 	pressKey(m, keySpecial(tea.KeyTab))
 	if m.loc.page != chat {

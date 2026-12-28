@@ -92,6 +92,7 @@ def test(folder):
         )
         assert ao("project", "list")[0]["project_id"] == "p"
         ao("script", "put", "p", "count", "--goal", "count", "--retry-safe")
+        assert ao("script", "get", "p", "count")["timeout_seconds"] == 1800
         run = ["script", "run", "p", "count", "--key", "a"]
         assert ao(*run, "--stdout", raw=True) == b"main\n"
         assert ao(*run, "--wait")["exit_code"] == 0
@@ -102,7 +103,8 @@ def test(folder):
             and runs[0]["script_sha256"] == runs[1]["script_sha256"]
         )
         assert b"409" in ao(*run, "--data", '{"different":1}', code=1)
-        ao("script", "put", "p", "echo", "--file", "-", data=b"cat\n")
+        ao("script", "put", "p", "echo", "--file", "-", "--timeout", "17", data=b"cat\n")
+        assert ao("script", "get", "p", "echo")["timeout_seconds"] == 17
         payload = b'{"id":9007199254740993,"text":"$HOME; $(do-not-run)"}'
         assert (
             ao(

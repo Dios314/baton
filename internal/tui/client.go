@@ -82,6 +82,7 @@ const (
 	sessionList
 	tasks
 	readyTasks
+	outbox
 )
 
 // chatThread remains the default thread for clients without session support.
@@ -125,6 +126,7 @@ type snapshot struct {
 	hasSubscriptions    bool
 	wakeups             []core.Wakeup
 	docs                []core.Document
+	messagesOut         []core.Message
 	runs                []core.Run
 	works               []core.Work
 	hasOverview         bool
@@ -341,6 +343,8 @@ func (c client) read(loc location) (snapshot, error) {
 		})
 	case files:
 		err = get("files", &s.docs)
+	case outbox:
+		err = get("outbox", &s.messagesOut)
 	case runs:
 		err = get("runs", &s.runs)
 	case work:

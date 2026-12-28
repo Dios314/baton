@@ -40,7 +40,7 @@ func run() error {
 	flag.String("web", "", "deprecated, ignored (API only)")
 	longWork := flag.Bool("long-work", false, "enable project task scheduling and legacy work")
 	provider := flag.String("agent", "demo", "default session provider: codex, claude, qodercli, codebuddy, agy or demo")
-	timeout := flag.Duration("session-timeout", 15*time.Minute, "maximum duration of an external CLI session")
+	timeout := flag.Duration("session-timeout", 2*time.Hour, "maximum duration of an external CLI session")
 	localData := flag.String("local-agent-data", "", "optional separate root for loopback-only CLI API under /cli, on a demo host")
 	localAgent := flag.String("local-agent", defaultLocalAgent, "default session provider for -local-agent-data projects: codex, claude, qodercli, codebuddy or agy")
 	flag.Parse()

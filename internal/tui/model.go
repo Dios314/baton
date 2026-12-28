@@ -655,6 +655,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if k == "8" {
+		return m, m.goTo(outbox)
+	}
 	if k == "7" {
 		if !m.data.hasTasks {
 			m.notice = tasksDisabled
@@ -741,6 +744,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.data.hasTasks {
 			order = append(order, tasks)
 		}
+		order = append(order, outbox)
 		at := slices.Index(order, m.loc.page)
 		if m.loc.page == readyTasks {
 			at = slices.Index(order, tasks)
@@ -959,6 +963,9 @@ func (m *model) choose(key string) tea.Cmd {
 	case timers:
 		t := m.data.timers[i]
 		m.show("定时跟进 · #"+t.Thread, func(width int) string { return timerDetail(t, width) })
+	case outbox:
+		msg := m.data.messagesOut[i]
+		m.show("Outbox · 通知详情", func(width int) string { return outboxDetail(msg, width) })
 	case runs:
 		run := m.data.runs[i]
 		m.show("运行记录 · #"+run.Thread, func(width int) string { return runDetail(run, width) })

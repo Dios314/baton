@@ -10,7 +10,7 @@ Baton 是单机多项目运行时，原名 Always-on Agent。Go 服务持续接�
 
 ## 让 Agent 按任务接力
 
-真实执行器启动时启用 `-long-work`，用 `baton health` 确认 `tasks` 为 true。打开 `baton`，按 `7` 查看任务，按 `n` 创建，也可按 `c` 让 Chat Agent 拆分目标和安排依赖。
+真实执行器启动时启用 `-long-work`，用 `baton health` 确认 `tasks` 为 true。打开 `baton`，按 `8` 打开 Outbox 查看当前项目最近 100 条通知，按 Enter 查看内容、投递状态与回执。按 `7` 查看任务，按 `n` 创建，也可按 `c` 让 Chat Agent 拆分目标和安排依赖。
 
 ```sh
 baton task add report --id extract --title '提取报价' --acceptance '保留币种和税率'
@@ -227,7 +227,7 @@ Chat 中按 `g` 只调整本会话。正在输入时用 `Ctrl+G` 可以保留草
 - 每轮单独启动 `codex exec --json` 或其他 CLI 的 `-p --output-format json`。会话 ID 仅用于追踪。程序不会请求恢复厂商聊天历史。
 - CLI 的临时工作目录包含受管项目材料和 `.alwayson/turn.json`。每轮最多提交 32 份改动，限 `memory/`、`work/`、`inputs/`、`artifacts/` 下的一级 UTF-8 文件，每份至多 2 MiB。禁止删除材料，修改 `AGENTS.md` 和 `goal.md` 请用 API。临时目录不会同步其他文件或整个 Git 仓库。
 - **特权模式**下 CLI 以服务用户身份运行，可直接使用原生文件、Shell 和网络工具。临时目录只用于交接材料，不提供权限隔离。项目内容可能发送给当前 CLI 的服务商。仅处理可信项目，勿在材料里保存密钥。
-- `-session-timeout` 默认 15 分钟，可设为 1 秒到 24 小时。启动后遇到超时、进程异常、暂停或结果无效，后端隔离事件。原生工具对外操作可能已生效，先核实外部结果，再手动重试。缺少指定程序时不会自动改用其他 CLI。
+- `-session-timeout` 默认 2 小时，可设为 1 秒到 24 小时。启动后遇到超时、进程异常、暂停或结果无效，后端隔离事件。原生工具对外操作可能已生效，先核实外部结果，再手动重试。缺少指定程序时不会自动改用其他 CLI。
 - 若 CLI 成功退出、材料校验通过，但检查点格式有误，后端单独保存失败草稿。按 `5` 查看运行详情，核实后在最新失败记录上按 `y` 重试。新会话会恢复这个事件的草稿，跳过之后被编辑或删除的文件。可先按 `g` 切换 CLI。中断、超时和不合规材料不会生成新草稿。
 - 使用旧协议时，分段任务可在 `.alwayson/progress.txt` 或 `.alwayson/done.txt` 写纯文本检查点，也可继续用 `.alwayson/result.json`，每轮只能写一种。声明完成时，后端仍会检查交付文件和必需文本。
 - 独立后端可用 `ALWAYSON_TOOL_URL` 配置 HTTP 连接器，按需用 `ALWAYSON_TOOL_KEY` 提供凭据。会话用 `baton operation execute KEY JSON` 调用。宿主发送稳定的 `Idempotency-Key`，要求对端去重并返回非空回执。未知结果需先核实并调用 `/operations/{op}/reconcile`。这套回执只覆盖连接器操作。

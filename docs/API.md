@@ -300,7 +300,7 @@ curl -sS "$p/file?path=artifacts/comparison.csv"
 
 - `build` 和 `repair` 会启动当前项目的 Agent。宿主要求交付单份脚本，执行 `bash -n`，再在单独的临时目录执行脚本的 `--self-test`。自测须在 10 秒内正常退出，只打印 `ALWAYSON_OK`。业务调用另开一次 `execute` 运行。开发、修复与执行沿用同一个事件 ID，分别记账。手动发布的脚本只做语法检查，不会在登记时试跑业务。
 - `execute` 使用 Bash 直接运行发布版本，工作目录与 Agent 一样包含受管项目材料和 `.alwayson/turn.json`。标准输入为当前事件 `payload` 的单行 JSON。可读取 `BATON_EVENT_ID`、`BATON_PROJECT_ID`、`BATON_SCRIPT_ID`、`BATON_THREAD_ID` 及其 `AO_*` 兼容名。Bash 执行阶段不提供 Agent 活动会话。脚本无需返回控制协议。标准输出按文本处理，非空时进入项目动态。成功退出并通过材料校验后才提交文件。直接改写入口文件不会改变发布版本，摘要不符会阻止运行。
-- 执行记录含 `phase`、`script_id`、`script_version`、`script_sha256` 和可用的 `exit_code`、`stdout`、`stderr`。输出和诊断分别最多保留 64 KiB、16 KiB，超过时标记 `truncated`。Bash 运行的模型用量为零。脚本执行默认超时 60 秒，范围 1–86400 秒，同时受宿主会话时限约束。
+- 执行记录含 `phase`、`script_id`、`script_version`、`script_sha256` 和可用的 `exit_code`、`stdout`、`stderr`。输出和诊断分别最多保留 64 KiB、16 KiB，超过时标记 `truncated`。Bash 运行的模型用量为零。脚本执行默认超时 1800 秒（30 分钟），范围 1–86400 秒，同时受宿主会话时限约束。
 - API 的 `auto_repair` 与 `retry_safe` 默认关闭。前者允许已知非零退出后将失败记录交给 Agent，每个事件最多自动修复一次。后者仅适用于可重复执行的业务。修复通过但未开启 `retry_safe` 时，事件标为失败，核实外部效果后再请求 `POST /events/{id}/retry`。修复或自测失败不覆盖发布版。暂停、异常中断、超时、执行后的材料冲突均不会自动重跑。外部系统去重可使用 `BATON_EVENT_ID`。
 - 可通过历史版本接口读取旧源码，再以最新的 `expected_version` 和旧内容重新发布。注册配置、历史版本、材料、事件和回执都随项目快照迁移。Bash、脚本依赖和 CLI 登录由目标宿主提供。
 

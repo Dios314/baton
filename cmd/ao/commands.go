@@ -89,14 +89,16 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
   script put PROJECT NAME [--file FILE] [--path PATH] [--goal TEXT]
       [--version N] [--repair[=false]] [--retry-safe] [--timeout SECONDS]
       有文件就发布，只有目标则首次触发时开发，否则从项目路径发布。有目标默认开启修复。
+      脚本执行超时默认为 1800 秒，--timeout 可设为 1 至 86400 秒。
   script disable PROJECT NAME --version N       停用脚本
   script run PROJECT NAME [--key KEY] [--data JSON] [--thread NAME]
       [--wait] [--stdout] [--timeout SECONDS]   触发一次，--stdout 等待并只写原始标准输出
+      指定 --wait 或 --stdout 时默认等待 600 秒。--timeout 只调整等待时间。
   event list PROJECT                            列出事件
   event send PROJECT JSON                        提交事件
   event get|retry PROJECT EVENT_ID               查看或手动重试
   event wait PROJECT EVENT_ID [--stdout] [--timeout SECONDS]
-      默认等待 300 秒。等待人工、失败、抑制或超时均停止等待，不重发。
+      默认等待 600 秒。等待人工、失败、抑制或超时均停止等待，不重发。
       同项目会话中 script run 和 timer add 默认使用 BATON_THREAD_ID，其他项目默认 main。
       不能等待本项目未完成的事件。请异步提交脚本，省略 --wait 和 --stdout。
   thread get PROJECT THREAD                      查看线程
@@ -512,7 +514,7 @@ func (c *client) addTimer(p, key string, args []string) error {
 func (c *client) runOrWait(p, id string, submit bool, args []string) error {
 	f := flags()
 	stdout := f.Bool("stdout", false, "")
-	timeout := f.Int64("timeout", 300, "")
+	timeout := f.Int64("timeout", 600, "")
 	var key, data, thread string
 	var wait bool
 	if submit {

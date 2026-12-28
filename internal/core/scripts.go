@@ -138,7 +138,7 @@ func (s *Store) PutScript(ctx context.Context, h ScriptHost, id string, in Scrip
 		d.Path = "artifacts/" + id + ".sh"
 	}
 	if d.Timeout == 0 {
-		d.Timeout = 60
+		d.Timeout = 1800
 	}
 	d.Goal = strings.TrimSpace(d.Goal)
 	if !d.validSpec() {
