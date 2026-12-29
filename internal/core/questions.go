@@ -270,7 +270,7 @@ func createQuestion(tx *sql.Tx, thread string, a Ask, now time.Time, chatAgent s
 	if err := saveQuestion(tx, q, now); err != nil {
 		return q, err
 	}
-	return q, queueMessage(tx, Message{ID: q.ID, Thread: thread, Kind: "question", QuestionID: q.ID, Text: a.Context, At: now})
+	return q, routeMessage(tx, Message{ID: q.ID, Thread: thread, Kind: "question", QuestionID: q.ID, Text: a.Context, At: now}, q.ChatAgent)
 }
 func maintainQuestions(tx *sql.Tx, now time.Time) error {
 	open, err := list[Question](tx, "question", "AND data->>'state'='open' AND (data->>'$.request.expires_at' IS NOT NULL OR (data->>'$.request.remind_at' IS NOT NULL AND data->>'reminded' IS NULL))")
@@ -283,7 +283,7 @@ func maintainQuestions(tx *sql.Tx, now time.Time) error {
 			q.State = "expired"
 		case !q.Reminded && q.Request.RemindAt != nil && !now.Before(*q.Request.RemindAt):
 			q.Reminded = true
-			if err = queueMessage(tx, Message{ID: q.ID + "-remind", Thread: q.Thread, QuestionID: q.ID, Kind: "reminder", Text: q.Request.Context, At: now}); err != nil {
+			if err = routeMessage(tx, Message{ID: q.ID + "-remind", Thread: q.Thread, QuestionID: q.ID, Kind: "reminder", Text: q.Request.Context, At: now}, q.ChatAgent); err != nil {
 				return err
 			}
 		default:

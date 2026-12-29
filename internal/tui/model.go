@@ -179,6 +179,10 @@ func (m *model) answerNext(thread string) location {
 }
 
 func (m *model) chatSend() tea.Cmd {
+	return m.chatSendTo("")
+}
+
+func (m *model) chatSendTo(steerRun string) tea.Cmd {
 	if m.data.status.Status == "frozen" {
 		m.images.hint = "项目已冻结"
 		return nil
@@ -202,18 +206,24 @@ func (m *model) chatSend() tea.Cmd {
 		}
 		return m.openHistory()
 	}
-	body := core.ChatInput{Thread: m.chatLoc().thread, Key: core.ID("chat"), Text: text}
+	body := core.ChatInput{Thread: m.chatLoc().thread, Key: core.ID("chat"), Text: text, SteerRun: steerRun}
 	body.Execution = m.selections[m.agentKey()]
 	body.Agent = body.Execution.Provider
 	body.Execution.Provider = ""
 	m.composing = false
 	m.input.Blur()
+	note := "已发送"
+	if steerRun != "" {
+		note = "已请求插话"
+	} else if m.activeChatRun() != "" {
+		note = "已提交，等待发送"
+	}
 	if len(m.images.files) > 0 {
 		post := imagePost{chat: body, files: m.images.files}
 		m.images.files = nil
-		return m.post("chat", post, m.chatLoc(), "已发送")
+		return m.post("chat", post, m.chatLoc(), note)
 	}
-	return m.post("chat", body, m.chatLoc(), "已发送")
+	return m.post("chat", body, m.chatLoc(), note)
 }
 func (m *model) send(op action) tea.Cmd {
 	if m.busy {
@@ -388,6 +398,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case result:
 		m.busy = false
 		if v.err != nil {
+			// Queue mutations have no idempotency key. Re-read the thread
+			// before offering actions on messages that may have moved on.
+			if _, ok := v.op.body.(chatQueueRequest); ok {
+				m.notice = "请核对消息队列 · " + one(v.err.Error())
+				return m, m.navigate(m.loc)
+			}
 			m.notice = "提交失败 · " + v.err.Error()
 			if strings.Contains(v.err.Error(), "-long-work") {
 				m.notice = "此服务未开启长程任务 · 启动后端时加 -long-work"

@@ -160,11 +160,26 @@ type reader interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
+// The original request fingerprint is private storage metadata. It survives
+// edits and restarts without becoming part of history, API responses or turns.
+type storedEntry struct {
+	*Entry
+	ChatInputHash string `json:"chat_input_hash,omitempty"`
+}
+
 // Preserve arbitrary JSON numbers (for example 64-bit IDs) through event
 // deduplication, cold reads and delivery to the script's standard input.
 func decodeRecord(data []byte, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
+	if e, ok := dst.(*Entry); ok {
+		record := storedEntry{Entry: e}
+		if err := decoder.Decode(&record); err != nil {
+			return err
+		}
+		e.chatInputHash = record.ChatInputHash
+		return nil
+	}
 	return decoder.Decode(dst)
 }
 
@@ -209,7 +224,11 @@ func put[T any](tx *sql.Tx, kind, id string, v T) error {
 // Preserve the typed cause at settlement, before only the localized error
 // message remains in the stored run.
 func putRecord[T any](tx *sql.Tx, kind, id string, v T, reason string) error {
-	b, err := json.Marshal(v)
+	value := any(v)
+	if e, ok := value.(Entry); ok && e.chatInputHash != "" {
+		value = storedEntry{&e, e.chatInputHash}
+	}
+	b, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}

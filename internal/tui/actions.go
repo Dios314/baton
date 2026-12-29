@@ -106,7 +106,12 @@ func (m *model) cursorActions() []cursorAction {
 		return []cursorAction{{"打开", "enter"}, {"多选", "space"}, {"确认", "ctrl+o"}, {"取消", "esc"}}
 	}
 	if m.composing {
-		add("发送", "enter")
+		if m.activeChatRun() != "" {
+			add("之后发送", "enter")
+			add("插话", "chat-steer")
+		} else {
+			add("发送", "enter")
+		}
 		if m.loc.page == chatView {
 			if m.data.tunable {
 				add("会话配置", "ctrl+g")
@@ -177,6 +182,12 @@ func (m *model) cursorActions() []cursorAction {
 	case chat, chatView:
 		add("写消息", "enter")
 		if m.loc.page == chatView {
+			if len(m.chatQueue()) > 0 {
+				add("撤回", "queue-cancel")
+				if m.activeChatRun() != "" {
+					add("立即发送", "queue-now")
+				}
+			}
 			add("新对话", "n")
 			add("会话配置", "g")
 			if m.rawChat {

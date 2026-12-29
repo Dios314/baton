@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/csv"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -166,6 +167,14 @@ func renderConversation(t core.Thread, width int, demo bool, render func(string,
 		kind := plainBody
 		if e.Type == "user.message" {
 			kind = userBody
+			switch {
+			case e.State == "consumed" && e.SteerRun != "" && e.SteerRun == e.LastRun:
+				who = "你 · 已插话"
+			case e.Source == "chat" && e.State == "cancelled":
+				who = "你 · 已撤回"
+			case e.Source == "chat" && e.State == "suppressed":
+				who = "你 · 未发送"
+			}
 		}
 		rows = append(rows, entry{e.Images, kind, e.At, who, text, style})
 	}
@@ -424,7 +433,19 @@ func (m *model) chatContent(width int) string {
 		return chatUnsupported(width)
 	}
 	t := m.data.thread
+	var queued string
+	if queue := m.chatQueue(); len(queue) > 0 {
+		queued = renderChatQueue(queue, t.ActiveChatRunID, width)
+		ids := make(map[string]bool, len(queue))
+		for _, e := range queue {
+			ids[e.ID] = true
+		}
+		t.Events = slices.DeleteFunc(slices.Clone(t.Events), func(e core.Entry) bool { return ids[e.ID] })
+	}
 	if len(t.Events)+len(t.Messages)+len(t.Questions)+len(m.data.works) == 0 {
+		if queued != "" {
+			return queued
+		}
 		return chatEmpty(width)
 	}
 	// Reuse only the messages on this screen. Periodic polling and
@@ -466,6 +487,9 @@ func (m *model) chatContent(width int) string {
 	content := renderConversation(t, width, false, withImages, m.data.works...)
 	if !m.rawChat {
 		m.chatCache = next
+	}
+	if queued != "" {
+		return content + "\n\n" + queued
 	}
 	return content
 }

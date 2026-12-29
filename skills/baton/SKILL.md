@@ -67,13 +67,24 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 
 用 `"$BATON_CLI_PATH" chat sessions "$BATON_PROJECT_ID"` 查看项目里的 Chat 会话，用 `chat session PROJECT THREAD` 查看上轮实际 Agent、模型及可选的原生会话 ID。恢复以项目 ID 和线程 ID 为准。只读历史使用 `chat resume PROJECT THREAD`，不会触发执行。接续发送需要明确授权、沿用原线程、每条新消息用新键、重试复用原键。管理会话内禁止递归派发 Chat。执行器按项目材料接力，交接需要的内容仍要保存进项目。
 
+经授权用 `chat send` 或 `chat resume` 发送时，默认排队。需要插话才从目标线程的 `chat history` 读取 `active_chat_run_id`，用 `--steer-run ID` 请求本轮接收。用 `event get PROJECT EVENT_ID` 核对，只有 `state` 为 `consumed` 且 `last_run_id` 等于该运行 ID 才算同轮送达。未送达时不要重复发送。
+
+要修改排队消息，先在 `chat_queue` 核对线程和事件。用 `chat queue PROJECT --thread THREAD --event EVENT_ID --action edit --text '完整文本'` 保留图片并替换全文，或用 `--action cancel` 取消。只有明确授权停止当前回复时，才用 `--action now --run ID` 指定该线程的当前运行并将消息置顶。操作失败先重查状态。
+
 ## 在 Chat 中管理项目
 
-仅当 `event.chat_agent` 非空时采用管理角色。普通讨论直接回复。先读 `management.recent_tasks`，用 `task list`、`task show` 和 `run list` 查实进展。经授权后将目标拆成可独立验证的项目任务。示例中的 ID 换成稳定业务 ID，同一请求重用原 ID，避免重复派发。
+仅当 `event.chat_agent` 非空时采用管理角色。普通讨论直接回复。先读 `management.recent_tasks`，用 `task list`、`task show` 和 `run list` 查实进展。
+
+仅在 Chat 管理会话中，较长操作后、每次派工前和最终回复前都要执行 `"$BATON_CLI_PATH" chat pull`。它用当前项目和运行 ID 领取本轮插话，返回事件数组。按顺序把每条 `payload.text` 作为用户补充，重新核对意图和授权，调整尚未执行的操作，在本轮一并回复。不要为这些补充另发一轮 Chat。返回 `[]` 时继续本轮，不等待或轮询。执行器不支持插话或错过本轮时，消息自动转为普通排队。不要提前处理 `chat_queue` 或历史中的待处理消息。
+
+经授权后将目标拆成可独立验证的项目任务。示例中的 ID 换成稳定业务 ID，同一请求重用原 ID，避免重复派发。
 
 ```sh
 "$BATON_CLI_PATH" task list
+"$BATON_CLI_PATH" chat pull
+# 核对补充后再派工
 "$BATON_CLI_PATH" task add --id quote --thread "$BATON_THREAD_ID" --title '汇总报价' --acceptance '写入 artifacts/summary.md，列出含税总价'
+"$BATON_CLI_PATH" chat pull
 "$BATON_CLI_PATH" task add --id review --title '核对税额' --depends quote
 ```
 
@@ -127,7 +138,7 @@ description: 在 Baton（接力）会话中核对当前事件，使用宿主 CLI
 
 ## 收尾
 
-提问或以下收尾命令成功即提交材料，立即结束，不再调用工具、写控制文件或后台执行。回执不明先查 `run get` 和 `outbox list`。
+提问或以下收尾命令成功即提交材料，立即结束，不再调用工具、写控制文件或后台执行。回执不明先查 `run get` 和 `outbox list`。Chat Agent 的回复、唤醒跟进、问题卡和问题提醒不进入 Outbox。问题卡可用 `question list` 核对，原会话用 `chat history PROJECT --thread THREAD` 核对。
 
 - 普通任务用 `"$BATON_CLI_PATH" message send --text '已核价'` 发项目内部消息，或 `"$BATON_CLI_PATH" run silent` 静默提交。也可直接回复文字。
 - 仅有 `work` 的旧分段会话，写入 `work.output` 后可直接结束。显式请求验收用 `"$BATON_CLI_PATH" work complete --summary '已核总价'`。旧脚本仍支持 `work checkpoint` 和 `work dispatch`。禁止重复派工。

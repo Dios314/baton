@@ -1,24 +1,29 @@
-import { type RefObject, useState, useRef, useEffect } from 'react'
-import { Alert, App, Button, Flex, Image, Select, Tooltip, Upload } from 'antd'
+import { type RefObject, useState, useEffect } from 'react'
+import { Alert, App, Button, Flex, Image, Segmented, Select, Tooltip, Upload } from 'antd'
 import { Sender } from '@ant-design/x'
 import type { SenderRef } from '@ant-design/x/es/sender'
 import { ArrowUp, Paperclip, X, ChevronDown } from 'lucide-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   api,
+  ChatSendError,
   draftExecution,
   type Execution,
   type Catalog,
   agentName,
   isPicture,
+  steerRestriction,
   submit,
+  threadKey,
   type Draft,
   type Agent,
   type Project,
   type Session,
+  type Thread,
 } from './api'
 import { ChatFile } from './Files'
 import { AgentIcon } from './Icons'
+import { Queue } from './Queue'
 
 export function fresh(thread?: string): Draft {
   return {
@@ -62,6 +67,7 @@ export function Composer({
   defaults,
   selection,
   session,
+  thread,
   draft,
   update,
   onSent,
@@ -74,6 +80,7 @@ export function Composer({
   defaults?: Execution
   selection: string
   session?: Session
+  thread?: Thread
   draft: Draft
   update: (draft: Draft) => void
   onSent: (draft: Draft) => void
@@ -83,22 +90,44 @@ export function Composer({
   const { message } = App.useApp()
   const query = useQueryClient()
   const [drag, setDrag] = useState(false)
-  const pending = useRef(false)
+  const id = project.project_id
+  const runId = thread?.active_chat_run_id
+  const restriction = session && steerRestriction(session, draft)
+  const mode = draft.retry
+    ? draft.retry.steer_run_id
+      ? 'steer'
+      : 'later'
+    : restriction
+      ? 'later'
+      : (draft.mode ?? 'steer')
+  const refresh = () =>
+    Promise.all([
+      query.invalidateQueries({ queryKey: threadKey(id, draft.thread) }),
+      query.invalidateQueries({ queryKey: ['chat', id, 'sessions'] }),
+      query.invalidateQueries({ queryKey: ['chat', id, 'files'] }),
+    ])
+  const mutationKey = ['send', id, draft.thread]
+  const sending = useIsMutating({ mutationKey }) > 0
   const mutation = useMutation({
-    mutationFn: (data: Draft) => submit(project.project_id, session, data),
-    onSuccess: async (_, sent) => {
-      await query.invalidateQueries({ queryKey: ['chat', project.project_id] })
+    mutationKey,
+    mutationFn: (request: { data: Draft; session?: Session; runId?: string }) =>
+      submit(id, request.session, request.data, request.runId),
+    onSuccess: async (_, { data: sent }) => {
+      await refresh()
       onSent(sent)
     },
-    onSettled: () => {
-      pending.current = false
+    onError: (error, { data: sent }) => {
+      if (error instanceof ChatSendError) {
+        update({ ...sent, retry: error.input })
+        void refresh()
+      }
     },
   })
-  const blocked = disabled || mutation.isPending
+  const blocked = disabled || sending
   const edit = (patch: Partial<Draft>) => {
-    if (pending.current) return
+    if (query.isMutating({ mutationKey })) return
     if (mutation.error) mutation.reset()
-    update({ ...draft, ...patch, key: crypto.randomUUID() })
+    update({ ...draft, ...patch, retry: undefined, key: crypto.randomUUID() })
   }
   function attach(list: File[]) {
     if (blocked) return
@@ -111,9 +140,8 @@ export function Composer({
   }
   const ready = !blocked && Boolean(draft.text.trim() || draft.files.length)
   const send = () => {
-    if (!ready || pending.current) return
-    pending.current = true
-    mutation.mutate(draft)
+    if (!ready || query.isMutating({ mutationKey })) return
+    mutation.mutate({ data: draft, session, runId })
   }
   const options = [
     { value: 'default', label: '跟随项目 · ' + agentName(project.profile_agent || project.agent) },
@@ -141,10 +169,26 @@ export function Composer({
         attach(Array.from(e.dataTransfer.files))
       }}
     >
-      {mutation.error && (
-        <Alert type="error" showIcon title={'发送失败，草稿已保留 · ' + mutation.error.message} />
+      {session && thread && (
+        <Queue
+          project={id}
+          id={session.thread_id}
+          thread={thread}
+          disabled={disabled}
+          refresh={refresh}
+        />
       )}
-      {project.status !== 'active' && <Alert type="warning" title="项目已暂停或冻结，暂时无法发送消息" />}
+      {!sending && (mutation.error || draft.retry) && (
+        <Alert
+          type="error"
+          showIcon
+          title={'发送失败，草稿已保留' + (mutation.error ? ' · ' + mutation.error.message : '')}
+          description={draft.retry && '直接重试将沿用原请求。修改草稿后会作为新消息发送。'}
+        />
+      )}
+      {project.status !== 'active' && (
+        <Alert type="warning" title="项目已暂停或冻结，暂时无法发送消息" />
+      )}
       <Sender
         ref={input}
         className="editor"
@@ -157,17 +201,42 @@ export function Composer({
         onSubmit={send}
         autoSize={{ minRows: 1, maxRows: 7 }}
         header={
-          !!draft.files.length && (
-            <div className="pending-files">
-              {draft.files.map((file, i) => (
-                <Pending
-                  key={file.name + i}
-                  file={file}
-                  remove={() => edit({ files: draft.files.filter((_, j) => j !== i) })}
+          <>
+            {runId && (
+              <div className="delivery">
+                <Segmented<'steer' | 'later'>
+                  aria-label="发送方式"
+                  size="small"
+                  value={mode}
+                  disabled={blocked}
+                  options={[
+                    { label: '插话', value: 'steer', disabled: !!restriction },
+                    { label: '之后发送', value: 'later' },
+                  ]}
+                  onChange={(mode) => edit({ mode })}
                 />
-              ))}
-            </div>
-          )
+                <span role="status">
+                  {draft.retry
+                    ? '重试将沿用原发送方式和目标'
+                    : restriction ||
+                      (mode === 'steer'
+                        ? '当前 Agent 会在安全点读取，来不及则自动排队'
+                        : '当前回复结束后，按队列顺序发送')}
+                </span>
+              </div>
+            )}
+            {!!draft.files.length && (
+              <div className="pending-files">
+                {draft.files.map((file, i) => (
+                  <Pending
+                    key={file.name + i}
+                    file={file}
+                    remove={() => edit({ files: draft.files.filter((_, j) => j !== i) })}
+                  />
+                ))}
+              </div>
+            )}
+          </>
         }
         footer={(_, { components: { SendButton } }) => (
           <Flex justify="space-between" align="center">
@@ -223,7 +292,7 @@ export function Composer({
                 className="submit"
                 aria-label="发送"
                 disabled={!ready}
-                loading={mutation.isPending}
+                loading={sending}
                 icon={<ArrowUp size={17} strokeWidth={2.3} />}
               />
             </Flex>

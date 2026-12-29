@@ -26,6 +26,7 @@ func TestChatSessionDiscovery(t *testing.T) {
 	if s := read[[]core.ChatSession](t, api+"/chat/sessions"); s == nil || len(s) != 0 {
 		t.Fatal(s)
 	}
+	var expected []core.ChatSession
 	for _, id := range []string{"a", "b"} {
 		req(t, "POST", api+"/projects", Create{ID: id, Title: id}, 200)
 		base := api + "/projects/" + id
@@ -35,6 +36,7 @@ func TestChatSessionDiscovery(t *testing.T) {
 		for {
 			s := read[core.ChatSession](t, base+"/chat/sessions/same")
 			if s.State == "ready" && s.Session != "" {
+				expected = append(expected, s)
 				break
 			}
 			if time.Now().After(end) {
@@ -48,7 +50,11 @@ func TestChatSessionDiscovery(t *testing.T) {
 	defer closeHost()
 	api = srv.URL + "/api"
 	sessions := read[[]core.ChatSession](t, api+"/chat/sessions")
-	if len(sessions) != 2 || sessions[0].ProjectID != "b" {
+	// The wall clock can move backwards between the two requests.
+	if expected[1].Updated.After(expected[0].Updated) {
+		expected[0], expected[1] = expected[1], expected[0]
+	}
+	if len(sessions) != 2 || sessions[0] != expected[0] || sessions[1] != expected[1] {
 		t.Fatal(sessions)
 	}
 	for _, s := range sessions {

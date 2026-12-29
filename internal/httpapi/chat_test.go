@@ -179,7 +179,7 @@ func TestChatHTTPRouteAndValidation(t *testing.T) {
 	if first.Thread != "chat" || first.Type != "user.message" || first.Source != "chat" || first.ChatAgent != "default" || first.Payload["text"] != "hello" {
 		t.Fatalf("unexpected entry %+v", first)
 	}
-	idle(t, base, 1)
+	idle(t, base, 0)
 	if tr := host.last(); tr.Event.ID != first.ID || tr.Event.ChatAgent != "default" {
 		t.Fatalf("host turn %+v", tr.Event)
 	}
@@ -210,7 +210,11 @@ func TestChatHTTPRouteAndValidation(t *testing.T) {
 	if second.ChatAgent != "claude" {
 		t.Fatalf("explicit agent %+v", second)
 	}
-	idle(t, base, 2)
+	idle(t, base, 0)
+	history := read[core.Thread](t, base+"/threads/chat")
+	if len(history.Messages) != 2 || history.Messages[0].EventID != second.ID || history.Messages[1].EventID != first.ID {
+		t.Fatal(history.Messages)
+	}
 	if tr := host.last(); tr.Event.ID != second.ID || tr.Agent != "claude" {
 		t.Fatalf("override turn agent=%s", tr.Agent)
 	}
@@ -235,7 +239,7 @@ func TestChatHTTPRouteAndValidation(t *testing.T) {
 	if plain.ChatAgent != "" || plain.Source == "chat" {
 		t.Fatalf("plain event got chat fields %+v", plain)
 	}
-	idle(t, base, 3)
+	idle(t, base, 1)
 	if tr := host.last(); tr.Event.ID != plain.ID || tr.Event.ChatAgent != "" || tr.Agent != "codex" {
 		t.Fatalf("plain turn %+v", tr.Event)
 	}

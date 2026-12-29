@@ -45,6 +45,8 @@ type chatSessionAcc struct {
 	turns   int
 	hasMsg  bool
 	open    bool
+	running bool
+	pending bool
 	last    chatEventRow
 	hasLast bool
 	run     chatRunRow
@@ -122,7 +124,8 @@ const chatEventFilter = `
 			AND coalesce(e.data->>'script_id','')=''
 			AND coalesce(e.data->>'task_id','')=''
 			AND coalesce(e.data->>'work_id','')=''
-			AND ((e.data->>'source'='chat' AND e.data->>'type'='user.message')
+			AND ((e.data->>'source'='chat' AND e.data->>'type'='user.message'
+			      AND NOT (e.data->>'state'='suppressed' AND e.data->>'last_run_id' IS NULL))
 			  OR (e.data->>'source'='question-service' AND e.data->>'type'='question.answered')
 			  OR (e.data->>'source'='scheduler' AND e.data->>'type'='wakeup.fired'))`
 
@@ -169,6 +172,10 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 			if !a.hasLast || chatEventAfter(ev, a.last) {
 				a.last, a.hasLast = ev, true
 			}
+			// A later message can wait behind a running turn, or be consumed
+			// by that turn ahead of an earlier, ordinary queued message.
+			a.running = a.running || ev.State == "claimed"
+			a.pending = a.pending || ev.State == "pending" && ev.Error == ""
 			if ev.Source == "chat" && ev.Type == "user.message" {
 				if !a.hasMsg {
 					a.hasMsg = true
@@ -262,8 +269,13 @@ func (s *Store) chatSessions(thread string) ([]ChatSession, error) {
 			State:     chatState(a.last.State, a.last.Error),
 			Agent:     a.last.Agent, Execution: a.last.Execution,
 		}
-		if a.open {
+		switch {
+		case a.open:
 			item.State = chatStateWait
+		case a.running:
+			item.State = chatStateRun
+		case a.pending:
+			item.State = chatStateQueued
 		}
 		if a.hasRun {
 			item.LastAgent = a.run.Agent

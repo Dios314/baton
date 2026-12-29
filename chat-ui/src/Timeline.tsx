@@ -84,6 +84,9 @@ function UserMessage({
             <Uploaded key={file.id + i} file={file} project={project} />
           ))}
           {text && <div className="user-text">{text}</div>}
+          {event.state === 'consumed' &&
+            event.steer_run_id &&
+            event.steer_run_id === event.last_run_id && <small className="delivered">插话已送达</small>}
         </div>
       }
     />
@@ -107,7 +110,7 @@ export function Timeline({
   const follow = useRef(true)
   const previousTop = useRef(0)
   const rows = timeline(thread)
-  const running = busy(session)
+  const running = thread.active_chat_run_id || busy(session)
   useLayoutEffect(() => {
     const scrollToEnd = () => {
       const el = scroll.current
@@ -185,10 +188,12 @@ export function Timeline({
         {running && (
           <Flex gap={12} align="center" className="working">
             <Spin size="small" />
-            {session.state === 'pending' ? '消息已排队' : 'Agent 正在处理…'}
+            {!thread.active_chat_run_id && session.state === 'pending'
+              ? '消息已排队'
+              : 'Agent 正在处理…'}
           </Flex>
         )}
-        {session.state === 'failed' && (
+        {!thread.active_chat_run_id && session.state === 'failed' && (
           <Alert
             showIcon
             type="error"

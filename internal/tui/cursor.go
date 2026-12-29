@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -190,6 +191,9 @@ func (t *terminal) View() tea.View {
 			title = "搜索会话"
 		case m.composing:
 			title = "编辑消息"
+			if m.activeChatRun() != "" {
+				title = "Enter 之后发送 · Tab 选择插话"
+			}
 		case m.live.cancel != nil:
 			title = "读取配置"
 		case m.retry != nil:
@@ -304,7 +308,17 @@ func (t *terminal) activate(r region, i int) (tea.Model, tea.Cmd) {
 			return t, t.goTo(page(key[0] - '1'))
 		}
 	}
-	if key == "plan" {
+	switch key {
+	case "chat-steer":
+		if run := t.activeChatRun(); run != "" && !t.images.reading {
+			return t, t.chatSendTo(run)
+		}
+		return t, nil
+	case "queue-cancel":
+		return t, t.chooseQueuedMessage("cancel")
+	case "queue-now":
+		return t, t.chooseQueuedMessage("now")
+	case "plan":
 		cmd := t.beginChat(t.loc.project)
 		t.input.SetValue("请在当前项目用 Baton 管理长程开发，拆分任务和依赖，设置验收，完成或阻塞时唤醒本会话汇报。目标是")
 		t.input.CursorEnd()
@@ -469,6 +483,21 @@ func (t *terminal) pointer(v tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 func (t *terminal) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m := t.model
 	switch ev := msg.(type) {
+	case loaded:
+		// A poll can insert or remove Chat actions while the cursor is on
+		// the bar. Keep the selected action, not its old column.
+		if t.focus == actionsRegion && m.loc.page == chatView && m.form == nil {
+			items := t.actions()
+			if t.index >= 0 && t.index < len(items) {
+				key := items[t.index].key
+				_, cmd := t.forward(ev)
+				t.index = slices.IndexFunc(t.actions(), func(a cursorAction) bool { return a.key == key })
+				if t.index < 0 {
+					t.focusBar(bodyRegion)
+				}
+				return t, cmd
+			}
+		}
 	case tea.MouseWheelMsg:
 		if ev.Button == tea.MouseWheelUp {
 			return t.Update(actionKey("up"))

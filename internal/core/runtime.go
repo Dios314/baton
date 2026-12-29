@@ -47,13 +47,15 @@ type Run struct {
 	Error         string     `json:"error,omitempty"`
 }
 type Thread struct {
-	ID         string      `json:"thread_id"`
-	State      string      `json:"state"`
-	Events     []Entry     `json:"events"`
-	Questions  []Question  `json:"questions"`
-	Timers     []Timer     `json:"timers"`
-	Messages   []Message   `json:"messages"`
-	Operations []Operation `json:"operations"`
+	ActiveChatRunID string      `json:"active_chat_run_id,omitempty"`
+	ChatQueue       []Entry     `json:"chat_queue,omitempty"`
+	ID              string      `json:"thread_id"`
+	State           string      `json:"state"`
+	Events          []Entry     `json:"events"`
+	Questions       []Question  `json:"questions"`
+	Timers          []Timer     `json:"timers"`
+	Messages        []Message   `json:"messages"`
+	Operations      []Operation `json:"operations"`
 }
 type Turn struct {
 	Task       *Task             `json:"task,omitempty"`
@@ -152,14 +154,42 @@ func (s *Store) cancelRun(id string) {
 }
 
 func (s *Store) Thread(id string) (t Thread, err error) {
+	// A claim or completion must not move an event between these reads.
+	err = s.transaction(func(tx *sql.Tx) error {
+		c, err := control(tx)
+		if err != nil {
+			return err
+		}
+		run, err := activeChat(tx, c, id, s.clock())
+		if err != nil {
+			return err
+		}
+		t, err = readThread(tx, id, threadHistoryFilter)
+		if err != nil {
+			return err
+		}
+		t.ActiveChatRunID = run.ID
+		t.ChatQueue, err = list[Entry](tx, "event", "AND data->>'thread_id'=? AND "+pendingChatFilter+" ORDER BY seq", id)
+		// Expiry may precede the scheduler's recovery transaction.
+		for i := range t.ChatQueue {
+			if t.ChatQueue[i].SteerRun != run.ID {
+				t.ChatQueue[i].SteerRun = ""
+			}
+		}
+		return err
+	})
+	return
+}
+
+func readThread(q reader, id, events string) (t Thread, err error) {
 	t.ID = id
 	t.State = "ready"
 	const filter = "AND data->>'thread_id'=? ORDER BY seq DESC"
-	t.Events, err = list[Entry](s.db, "event", filter+" LIMIT 30", id)
+	t.Events, err = list[Entry](q, "event", events+" "+filter+" LIMIT 30", id)
 	if err != nil {
 		return
 	}
-	t.Questions, err = list[Question](s.db, "question", filter, id)
+	t.Questions, err = list[Question](q, "question", filter, id)
 	if err != nil {
 		return
 	}
@@ -169,15 +199,15 @@ func (s *Store) Thread(id string) (t Thread, err error) {
 			break
 		}
 	}
-	t.Timers, err = list[Timer](s.db, "timer", filter, id)
+	t.Timers, err = list[Timer](q, "timer", filter, id)
 	if err != nil {
 		return
 	}
-	t.Operations, err = list[Operation](s.db, "operation", filter, id)
+	t.Operations, err = list[Operation](q, "operation", filter, id)
 	if err != nil {
 		return
 	}
-	t.Messages, err = list[Message](s.db, "message", filter+" LIMIT 30", id)
+	t.Messages, err = list[Message](q, "message", filter+" LIMIT 30", id)
 	return
 }
 func (s *Store) Runs() ([]Run, error)       { return list[Run](s.db, "run", "ORDER BY seq DESC LIMIT 100") }
@@ -185,19 +215,12 @@ func (s *Store) Run(id string) (Run, error) { return get[Run](s.db, "run", id) }
 func (s *Store) hydrate(p Project, e Event) (Turn, error) {
 	turn := Turn{Now: s.clock(), Project: p, Event: e, Context: map[string]string{}}
 	var err error
-	turn.Thread, err = s.Thread(e.Thread)
+	// Never hydrate a turn from the client queue. Even after claim, a later
+	// input can arrive before we assemble this snapshot.
+	turn.Thread, err = readThread(s.db, e.Thread, "AND data->>'state'='consumed'")
 	if err != nil {
 		return turn, err
 	}
-	// A later event can have arrived after claim. Do not treat pending input as
-	// part of this run, even if it belongs to the same thread.
-	history := []Entry{}
-	for _, entry := range turn.Thread.Events {
-		if entry.State == "consumed" {
-			history = append(history, entry)
-		}
-	}
-	turn.Thread.Events = history
 	turn.Files, err = s.Files()
 	if err != nil {
 		return turn, err
@@ -283,7 +306,7 @@ func openProject(dir string, imported bool) (*Store, error) {
 		if e = recoverRecords[Operation](tx, "operation", "started", "unknown"); e != nil {
 			return e
 		}
-		return recoverRecords[Message](tx, "message", "sending", "pending")
+		return recoverMessages(tx)
 	})
 	if err == nil {
 		err = s.render()
@@ -302,6 +325,10 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	return interruptRun(tx, c, run, now, false)
+}
+
+func interruptRun(tx *sql.Tx, c *Control, run Run, now time.Time, stopChat bool) error {
 	e, err := get[Entry](tx, "event", run.EventID)
 	if err != nil {
 		return err
@@ -310,7 +337,12 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 	run.End = &now
 	e.State = "pending"
 	e.Ready = 0
-	if e.TaskID != "" {
+	if stopChat {
+		// A deliberate replacement is terminal, even for an external run.
+		run.Error = "chat reply stopped by user"
+		e.State = "suppressed"
+		err = put(tx, "event", e.ID, e)
+	} else if e.TaskID != "" {
 		run.Error = "task session interrupted"
 		err = abandonTask(tx, e, run.Error, now, taskFailure{})
 	} else if run.External {
@@ -323,6 +355,9 @@ func interrupt(tx *sql.Tx, c *Control, now time.Time) error {
 		err = put(tx, "event", e.ID, e)
 	}
 	if err != nil {
+		return err
+	}
+	if err = settleChat(tx, run, e, false); err != nil {
 		return err
 	}
 	if err = put(tx, "run", run.ID, run); err != nil {
@@ -517,6 +552,7 @@ func (s *Store) claimFor(provider string, lease time.Duration, choices []AgentIn
 			c.Owner = ID("run")
 			c.Until = now.Add(lease).UnixMilli()
 			e.State = "claimed"
+			e.SteerRun = "" // Standalone claims can never be same-run deliveries.
 			e.LastRun = c.Owner
 			e.Attempts++
 			p = c.Project
@@ -629,7 +665,7 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 			}
 			run.QuestionID = question.ID
 		case "send":
-			if err = queueMessage(tx, Message{ID: "msg-" + e.ID, Agent: run.Agent, EventID: e.ID, Thread: e.Thread, Text: out.Message, Kind: "message", At: now}); err != nil {
+			if err = saveReply(tx, e, run.Agent, out.Message, now); err != nil {
 				return err
 			}
 		}
@@ -648,6 +684,9 @@ func (s *Store) finish(t *Tools, e Entry, out Output) error {
 		e.State = "consumed"
 		e.Error = ""
 		e.DraftRun = ""
+		if err = settleChat(tx, run, e, true); err != nil {
+			return err
+		}
 		if e.ScriptID != "" {
 			if err = finishScript(tx, &run, t.docs, &e, question, now); err != nil {
 				return err
@@ -727,6 +766,9 @@ func (s *Store) fail(ctx context.Context, agent Agent, t *Tools, e Entry, cause 
 			err = put(tx, "event", e.ID, e)
 		}
 		if err != nil {
+			return err
+		}
+		if err = settleChat(tx, run, e, false); err != nil {
 			return err
 		}
 		if err = putRecord(tx, "run", run.ID, run, logFailureReason(cause)); err != nil {

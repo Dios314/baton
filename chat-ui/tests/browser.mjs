@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { chromium } from 'playwright'
+import { checkQueue } from './queue.mjs'
 
 const folder = await mkdtemp(resolve(tmpdir(), 'baton-chat-'))
 const provider = resolve(folder, 'test-provider.mjs')
@@ -301,9 +302,10 @@ try {
   await page.reload()
   await page.locator('.model-picker').filter({ hasText: 'test-model' }).waitFor()
   await page.locator('.effort-picker').filter({ hasText: 'high' }).waitFor()
+  await checkQueue(page, url, { button, chat, choose, pick, send, shot, csv, image })
   assert.deepEqual(errors, [])
   console.log(
-    'PASS project/session isolation, history, files, artifacts, resume, mobile, questions and Markdown',
+    'PASS project/session isolation, history, files, artifacts, resume, mobile, questions, Markdown and queue',
   )
 } catch (e) {
   console.error('browser errors', errors)

@@ -197,6 +197,8 @@ func (m *model) body(w, h int) string {
 			switch {
 			case s.Status != "active":
 				status = gold.Render(state(s.Status))
+			case m.activeChatRun() != "":
+				status = aqua.Render("● 回复中")
 			case s.Owner != "":
 				status = aqua.Render("● 执行中")
 			case s.Waiting > 0:

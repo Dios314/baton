@@ -210,6 +210,22 @@ func (s *Service) Handler(_ string) http.Handler {
 			}
 			return p.ChatWithDefault(in, host.Agents(), s.agent.Name())
 		})
+		route("POST", "chat/pull", func(r *http.Request, p *core.Store) (any, error) {
+			in, err := decode[struct {
+				RunID string `json:"run_id"`
+			}](r)
+			if err != nil {
+				return nil, err
+			}
+			return p.PullChat(in.RunID)
+		})
+		route("POST", "chat/queue", func(r *http.Request, p *core.Store) (any, error) {
+			in, err := decode[core.ChatQueueInput](r)
+			if err != nil {
+				return nil, err
+			}
+			return p.UpdateChatQueue(in)
+		})
 	}
 	route("GET", "status", func(_ *http.Request, p *core.Store) (any, error) { return p.Status() })
 	route("GET", "context", func(r *http.Request, p *core.Store) (any, error) {

@@ -32,6 +32,7 @@ func chatResult(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
 
 func TestChatProxy(t *testing.T) {
 	const image = "\x89PNG\x00\xff"
+	const edit = `{"thread_id":"chat","event_id":"ev-2","action":"edit","text":"改后全文"}`
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, k := range []string{"Cookie", "Authorization", "Origin", "X-Forwarded-Host", "X-Forwarded-For"} {
 			if r.Header.Get(k) != "" {
@@ -65,6 +66,11 @@ func TestChatProxy(t *testing.T) {
 			w.WriteHeader(409)
 			io.Copy(w, r.Body)
 			return
+		case "/cli/api/projects/p/chat/queue":
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != edit || r.Header.Get("Idempotency-Key") != "" {
+				t.Error("changed queue request", string(body), err)
+			}
 		case "/cli/api/projects/p/file":
 			if r.URL.Query().Get("path") != "artifacts/a.txt" {
 				t.Error(r.URL)
@@ -87,7 +93,7 @@ func TestChatProxy(t *testing.T) {
 		"GET projects/p/chat/sessions", "GET projects/p/chat/sessions/a-1", "GET projects/p/threads/a-1",
 		"GET projects/p/files", "GET projects/p/file?path=artifacts%2Fa.txt", "POST projects",
 		"POST projects/p/questions/q-1/answer", "POST projects/p/images?name=" + url.QueryEscape("原图 +1.png"),
-		"GET projects/p/images/img", "POST projects/p/chat",
+		"GET projects/p/images/img", "POST projects/p/chat", "POST projects/p/chat/queue",
 	} {
 		method, target, _ := strings.Cut(route, " ")
 		p, _, _ := strings.Cut(target, "?")
@@ -97,6 +103,9 @@ func TestChatProxy(t *testing.T) {
 		}
 		if p == "projects/p/images" {
 			body, kind = image, "image/png"
+		}
+		if p == "projects/p/chat/queue" {
+			body = edit
 		}
 		r := chatRequest(method, "/api/"+target, body)
 		r.Header.Set("Content-Type", kind)
@@ -137,6 +146,8 @@ func TestChatDenied(t *testing.T) {
 		"GET /api/projects/p/runtime/executions?provider=codex", "GET /api/projects/.p/runtime/executions",
 		"POST /api/imports", "GET /api/projects/p/runtime/env", "POST /api/projects/p/pause", "GET /api/projects/p/tasks",
 		"GET /api/projects/p/images", "GET /api/projects/p/chat", "POST /api/projects/p/files", "PUT /api/projects/p/file",
+		"GET /api/projects/p/chat/queue", "POST /api/projects/p/chat/queue?run_id=r",
+		"GET /api/projects/p/chat/pull", "POST /api/projects/p/chat/pull",
 		"POST /api/projects/p/questions/q/dismiss", "GET /cli/api/projects", "GET /api/health?path=admin",
 		"GET /api//projects", "GET /api/projects/../health", "GET /api/projects/%2e%2e/status",
 		"GET /api/projects/p/threads/a%2Fb", "GET /api/projects/p%5Cx/status", "GET http://127.0.0.1:8790/api/health",
@@ -171,6 +182,7 @@ func TestChatDenied(t *testing.T) {
 	}{
 		{"projects", "text/plain", "{}", 415}, {"projects", "application/json", "{}{}", 400},
 		{"projects/p/chat", "application/json", strings.Repeat("a", jsonLimit+1), 413},
+		{"projects/p/chat/queue", "text/plain", "{}", 415},
 		{"projects/p/images?name=a", "image/png", strings.Repeat("a", binaryLimit+1), 413},
 	} {
 		r := chatRequest("POST", "/api/"+tc.path, tc.body)
@@ -204,10 +216,16 @@ func TestChatOrigin(t *testing.T) {
 			}
 		}
 	}
-	r := chatRequest("POST", "/api/projects/p/attachments", "x")
-	r.Header.Del("Origin")
-	if w := chatResult(h, r); w.Code != 403 {
-		t.Error(w.Code)
+	for _, path := range []string{"/api/projects/p/attachments", "/api/projects/p/chat/queue"} {
+		r := chatRequest("POST", path, "{}")
+		r.Header.Del("Origin")
+		if w := chatResult(h, r); w.Code != 403 {
+			t.Error(path, w.Code)
+		}
+		r.Header.Set("Origin", "http://127.0.0.1:9999")
+		if w := chatResult(h, r); w.Code != 403 {
+			t.Error(path, w.Code)
+		}
 	}
 }
 

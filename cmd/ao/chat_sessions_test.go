@@ -202,7 +202,7 @@ func TestChatSessionHelp(t *testing.T) {
 	if got.code != 0 || got.diag != "" {
 		t.Fatalf("help %+v", got)
 	}
-	for _, want := range []string{"chat sessions", "chat session", "chat resume"} {
+	for _, want := range []string{"chat sessions", "chat session", "chat resume", "--steer-run ID", "chat pull", "chat queue", "edit|cancel|now"} {
 		if !strings.Contains(got.out, want) {
 			t.Fatalf("help missing %q", want)
 		}

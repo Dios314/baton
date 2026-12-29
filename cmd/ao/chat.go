@@ -50,11 +50,29 @@ func (c *client) chatSend(args []string) error {
 	return c.sendToChat(project, "", rest)
 }
 
+func (c *client) chatText(text, file string) (string, error) {
+	if text != "" && file != "" {
+		return "", errUsage
+	}
+	if file != "" {
+		b, err := c.readText(file, fileLimit)
+		if err != nil {
+			return "", err
+		}
+		text = string(b)
+	}
+	if text != "" && strings.TrimSpace(text) == "" {
+		return "", errUsage
+	}
+	return text, nil
+}
+
 // Parse and stage text and attachments once, including on resume.
 func (c *client) sendToChat(project, resume string, rest []string) error {
 	f := flags()
-	text := f.String("text", "", "")
+	input := f.String("text", "", "")
 	file := f.String("file", "", "")
+	steerRun := f.String("steer-run", "", "")
 	agent := f.String("agent", "", "")
 	profile := f.String("profile", "", "")
 	model := f.String("model", "", "")
@@ -72,18 +90,12 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 	}
 	profileSet, agentSet := specified(f, "profile"), specified(f, "agent")
 	modelSet, effortSet := specified(f, "model"), specified(f, "effort")
-	if *text != "" && *file != "" {
-		return errUsage
+	if *steerRun != "" && !validToken(*steerRun) {
+		return fmt.Errorf("--steer-run 需要有效的运行 ID，%w", errUsage)
 	}
-	if *file != "" {
-		b, err := c.readText(*file, fileLimit)
-		if err != nil {
-			return err
-		}
-		*text = string(b)
-	}
-	if *text != "" && strings.TrimSpace(*text) == "" {
-		return errUsage
+	text, err := c.chatText(*input, *file)
+	if err != nil {
+		return err
 	}
 	if !idPattern.MatchString(*thread) {
 		return errUsage
@@ -91,7 +103,7 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 	if len(refs) > maxChatImages {
 		return fmt.Errorf("一次最多发送 %d 张图片，%w", maxChatImages, errUsage)
 	}
-	if *text == "" && len(refs) == 0 && (resume == "" || len(rest) > 0) {
+	if text == "" && len(refs) == 0 && (resume == "" || len(rest) > 0) {
 		return errUsage
 	}
 
@@ -175,7 +187,10 @@ func (c *client) sendToChat(project, resume string, rest []string) error {
 	if *key == "" {
 		*key = rand.Text()
 	}
-	body := object{"thread_id": *thread, "key": *key, "text": *text}
+	body := object{"thread_id": *thread, "key": *key, "text": text}
+	if *steerRun != "" {
+		body["steer_run_id"] = *steerRun
+	}
 	if *agent != "" {
 		body["agent"] = *agent
 	}
@@ -200,6 +215,71 @@ func (c *client) chatHistory(args []string) error {
 		return errUsage
 	}
 	return c.send("GET", "/projects/"+project+"/threads/"+*thread, nil)
+}
+
+func (c *client) chatPull(args []string) error {
+	project, _, _, rest, err := target(args)
+	if err != nil {
+		return err
+	}
+	f := flags()
+	run := f.String("run", taskSessionRun(project), "")
+	if err := parse(f, rest); err != nil {
+		return err
+	}
+	if !validToken(*run) {
+		return fmt.Errorf("需要同项目的 BATON_RUN_ID 或 --run ID，%w", errUsage)
+	}
+	return c.send("POST", "/projects/"+project+"/chat/pull", object{"run_id": *run})
+}
+
+func (c *client) chatQueue(args []string) error {
+	project, _, _, rest, err := target(args)
+	if err != nil {
+		return err
+	}
+	f := flags()
+	thread := f.String("thread", "", "")
+	event := f.String("event", "", "")
+	action := f.String("action", "", "")
+	input := f.String("text", "", "")
+	file := f.String("file", "", "")
+	// Stopping a reply requires the exact run observed by the caller.
+	run := f.String("run", "", "")
+	if err := parse(f, rest); err != nil {
+		return err
+	}
+	if !validToken(*thread) || !validToken(*event) {
+		return fmt.Errorf("需要有效的 --thread 和 --event，%w", errUsage)
+	}
+	if *action != "edit" && (*input != "" || *file != "") {
+		return fmt.Errorf("只有 edit 接受 --text 或 --file，%w", errUsage)
+	}
+	if *action != "now" && *run != "" {
+		return fmt.Errorf("只有 now 接受 --run，%w", errUsage)
+	}
+	body := object{"thread_id": *thread, "event_id": *event, "action": *action}
+	switch *action {
+	case "edit":
+		text, err := c.chatText(*input, *file)
+		if err != nil {
+			return err
+		}
+		if text == "" {
+			return fmt.Errorf("edit 需要用 --text 或 --file 提供完整文本，%w", errUsage)
+		}
+		body["text"] = text
+	case "now":
+		if !validToken(*run) {
+			return fmt.Errorf("now 需要用 --run 指定当前运行 ID，%w", errUsage)
+		}
+		body["run_id"] = *run
+	case "cancel":
+		// Only the thread and event identify the queued message.
+	default:
+		return fmt.Errorf("--action 需要 edit、cancel 或 now，%w", errUsage)
+	}
+	return c.send("POST", "/projects/"+project+"/chat/queue", body)
 }
 
 func artifactPath(path string) bool {

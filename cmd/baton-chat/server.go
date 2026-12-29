@@ -52,8 +52,8 @@ func newChatHandler(host string, root *os.Root, base string) http.Handler {
 		"GET /api/projects/{id}/status", "GET /api/projects/{id}/chat/sessions",
 		"GET /api/projects/{id}/chat/sessions/{thread}", "GET /api/projects/{id}/threads/{thread}",
 		"GET /api/projects/{id}/files", "GET /api/projects/{id}/file", "GET /api/projects/{id}/images/{image}",
-		"POST /api/projects", "POST /api/projects/{id}/chat", "POST /api/projects/{id}/questions/{qid}/answer",
-		"POST /api/projects/{id}/images",
+		"POST /api/projects", "POST /api/projects/{id}/chat", "POST /api/projects/{id}/chat/queue",
+		"POST /api/projects/{id}/questions/{qid}/answer", "POST /api/projects/{id}/images",
 	} {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			proxyChat(w, r, base, client)

@@ -35,7 +35,21 @@ def fixture():
         m = turn["management"]
         assert m["developer"] == "codebuddy" and m["long_work"]
         assert cli("context")["management"] == m
-    if "work" in turn:
+    if ev["thread_id"] == "queue-test":
+        text = ev["payload"]["text"]
+        if text in ("long", "stop", "skip"):
+            # Tell the caller the session is bound before it starts steering.
+            (Path.home() / text).touch()
+            until = time.monotonic() + 8
+            while not (Path.home() / "read-now").exists():
+                assert time.monotonic() < until
+                time.sleep(0.02)
+            if text == "long":
+                additions = cli("chat", "pull")
+                assert [x["payload"]["text"] for x in additions] == ["correction"], additions
+                text += "+" + additions[0]["payload"]["text"]
+        cli("message", "send", "--text", text)
+    elif "work" in turn:
         assert "management" not in turn
         assert name == "codebuddy" and "chat_agent" not in ev
         assert turn["work"]["thread_id"] == "chat"
@@ -108,6 +122,7 @@ def verify(call):
     call(*send, "--agent", "claude", "--text", "ask")
     settle(6, "ask")
     q, = call("question", "list", "p", "--state", "open")
+    assert not call("outbox", "list", "p"), "Chat messages and questions must stay in Chat"
     call("question", "answer", "p", q["question_id"], "--text", "blue")
     assert settle(7, "send")["agent"] == "claude"
     call(*send, "--agent", "codex", "--text", "dispatch")
@@ -132,6 +147,62 @@ def verify(call):
     print("PASS: 5 Chat adapters, history, resume, one dispatch, dev delivery")
 
 
+def verify_queue(call, root):
+    def send(text, *args):
+        return call("chat", "send", "p", "--agent", "codex", "--thread", "queue-test",
+                    "--key", "queue-" + text, "--text", text, *args)
+
+    def history():
+        return call("thread", "get", "p", "queue-test")
+
+    def active(text):
+        send(text)
+        until = time.monotonic() + 6
+        while not (root / text).exists():
+            assert time.monotonic() < until
+            time.sleep(0.02)
+        return history()["active_chat_run_id"]
+
+    def change(entry, action, **fields):
+        args = ["chat", "queue", "p", "--thread", "queue-test", "--event", entry["event_id"],
+                "--action", action]
+        if "text" in fields:
+            args.extend(["--text", fields["text"]])
+        if "run_id" in fields:
+            args.extend(["--run", fields["run_id"]])
+        call(*args)
+
+    def wait(entry):
+        return call("event", "wait", "p", entry["event_id"], "--timeout", "8")
+
+    current = active("long")
+    later = send("later")
+    correction = send("correction", "--steer-run", current)
+    assert send("correction", "--steer-run", current)["event_id"] == correction["event_id"]
+    change(send("drop"), "cancel")
+    change(later, "edit", text="edited")
+    assert len(history()["chat_queue"]) == 2
+    (root / "read-now").touch()
+    wait(later)
+    assert call("event", "get", "p", correction["event_id"])["last_run_id"] == current
+    assert [m["text"] for m in history()["messages"]] == ["edited", "long+correction"]
+    (root / "read-now").unlink()
+    current = active("stop")
+    first, urgent = send("first"), send("urgent")
+    change(urgent, "now", run_id=current)
+    wait(first)
+    assert call("run", "get", "p", current)["state"] == "interrupted"
+    assert [m["text"] for m in history()["messages"]][:2] == ["first", "urgent"]
+    current = active("skip")
+    missed = send("fallback", "--steer-run", current)
+    (root / "read-now").touch()
+    assert wait(missed)["run_id"] != current
+    assert [m["text"] for m in history()["messages"]][:2] == ["fallback", "skip"]
+    assert not history().get("chat_queue")
+    assert not any(m["thread_id"] == "queue-test" for m in call("outbox", "list", "p"))
+    print("PASS: same-run steering, edit, cancel, send now, queue order and Outbox isolation")
+
+
 def main(root):
     program = root / "provider"
     command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), "--fixture"])
@@ -146,7 +217,10 @@ def main(root):
         try:
             first = p.stderr.readline()
             api = re.search(r"http://127\.0\.0\.1:\d+", first)[0] + "/api"
-            verify(lambda *args, **kwargs: cli("--api", api, *args, env=env, **kwargs))
+            def call(*args, **kwargs):
+                return cli("--api", api, *args, env=env, **kwargs)
+            verify(call)
+            verify_queue(call, root)
         finally:
             p.terminate()
             p.wait(timeout=8)

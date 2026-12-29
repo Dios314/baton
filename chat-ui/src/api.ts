@@ -33,7 +33,11 @@ export type Attachment = {
   encoding: 'utf8' | 'base64'
 }
 export type Artifact = { path: string; bytes: number; source: string; sha256: string; revision: number }
-type Entry = {
+export type Entry = {
+  project_id?: string
+  thread_id?: string
+  chat_agent?: string
+  execution?: Execution
   type: string
   source: string
   event_id: string
@@ -41,6 +45,8 @@ type Entry = {
   state: string
   error?: string
   last_run_id?: string
+  steer_run_id?: string
+  attempts?: number
   payload: { text?: string }
   images?: { id: string; name: string; bytes: number }[]
 }
@@ -73,6 +79,9 @@ type Message = {
   kind: string
 }
 export type Thread = {
+  thread_id?: string
+  active_chat_run_id?: string
+  chat_queue?: Entry[] | null
   events?: Entry[] | null
   messages?: Message[] | null
   questions?: Question[] | null
@@ -106,6 +115,22 @@ export const post = <T>(path: string, body: unknown) =>
     body: JSON.stringify(body),
   })
 export const projectPath = (id: string) => `projects/${encodeURIComponent(id)}/`
+export const threadKey = (project: string, thread: string) => ['chat', project, 'thread', thread]
+function belongs(e: Entry, project: string, id: string) {
+  return (!e.thread_id || e.thread_id === id) && (!e.project_id || e.project_id === project)
+}
+export async function getThread(project: string, id: string, signal: AbortSignal) {
+  const thread = await api<Thread>(projectPath(project) + 'threads/' + encodeURIComponent(id), {
+    signal,
+  })
+  if (thread.thread_id && thread.thread_id !== id) throw Error('返回的会话不匹配，请刷新')
+  const matches = (e: Entry) => belongs(e, project, id)
+  return {
+    ...thread,
+    events: thread.events?.filter(matches),
+    chat_queue: thread.chat_queue?.filter(matches),
+  }
+}
 export const isPicture = (file: File) => /^image\/(png|jpeg|gif|webp)$/.test(file.type)
 export const fileURL = (project: string, attachment: Attachment) =>
   '/api/' +
@@ -153,6 +178,15 @@ export function splitAttachments(input: string): { text: string; files: Attachme
   }
   return { text: input, files: [] }
 }
+type ChatInput = {
+  thread_id: string
+  key: string
+  text: string
+  agent: string
+  images: string[]
+  execution?: Execution
+  steer_run_id?: string
+}
 export type Draft = {
   execution?: Execution
   text: string
@@ -160,14 +194,46 @@ export type Draft = {
   agent?: string
   key: string
   thread: string
+  mode?: 'steer' | 'later'
+  retry?: ChatInput
+}
+// The session summary follows the latest message, which can already be queued
+// for a different model. Use the claimed event's selection while it is visible.
+export function activeSession(session: Session | undefined, thread?: Thread) {
+  if (!session || !thread?.active_chat_run_id) return session
+  const event = thread.events?.find(
+    (e) => e.state === 'claimed' && e.last_run_id === thread.active_chat_run_id,
+  )
+  return event?.chat_agent
+    ? { ...session, chat_agent: event.chat_agent, execution: event.execution }
+    : session
 }
 export function draftExecution(session: Session | undefined, draft: Draft) {
+  if (draft.retry) return draft.retry.execution
   return (
     draft.execution ??
     (!draft.agent || draft.agent === session?.chat_agent ? session?.execution : undefined)
   )
 }
-export async function submit(project: string, session: Session | undefined, draft: Draft) {
+export function steerRestriction(session: Session, draft: Draft) {
+  if (draft.files.length || splitAttachments(draft.text).files.length)
+    return '含附件的消息将在当前回复结束后发送'
+  const execution = draftExecution(session, draft)
+  if (
+    (draft.agent ?? session.chat_agent) !== session.chat_agent ||
+    execution?.model !== session.execution?.model ||
+    execution?.profile !== session.execution?.profile ||
+    execution?.effort !== session.execution?.effort
+  )
+    return '切换 Agent、模型或思考强度后，消息将在当前回复结束后发送'
+}
+
+async function prepareChat(
+  project: string,
+  session: Session | undefined,
+  draft: Draft,
+  runId?: string,
+): Promise<ChatInput> {
   const root = projectPath(project)
   const images: string[] = []
   const docs: Attachment[] = []
@@ -183,21 +249,111 @@ export async function submit(project: string, session: Session | undefined, draf
     else docs.push(stored)
   }
   const agent = draft.agent ?? session?.chat_agent ?? 'default'
-  return post<Entry>(root + 'chat', {
+  return {
     thread_id: draft.thread,
     key: draft.key,
     text: withAttachments(draft.text.trim(), docs),
     agent,
     images,
     execution: draftExecution(session, draft),
+    steer_run_id:
+      runId && session && draft.mode !== 'later' && !steerRestriction(session, draft)
+        ? runId
+        : undefined,
+  }
+}
+
+// A failed POST may already have been accepted. Keep its complete body, even
+// if polling changes the current run or session defaults before the retry.
+export class ChatSendError extends Error {
+  input: ChatInput
+  constructor(input: ChatInput, cause: unknown) {
+    super(cause instanceof Error ? cause.message : '发送失败', { cause })
+    this.input = input
+  }
+}
+export async function submit(
+  project: string,
+  session: Session | undefined,
+  draft: Draft,
+  runId?: string,
+) {
+  if (session && (session.thread_id !== draft.thread || session.project_id !== project))
+    throw Error('会话已切换，请重新发送')
+  const input = draft.retry ?? (await prepareChat(project, session, draft, runId))
+  if (input.thread_id !== draft.thread || input.key !== draft.key) throw Error('请核对重试消息')
+  try {
+    return await post<Entry>(projectPath(project) + 'chat', input)
+  } catch (error) {
+    throw new ChatSendError(input, error)
+  }
+}
+
+const isChat = (e: Entry) => e.type === 'user.message' && e.source === 'chat'
+export const editable = (e: Entry) => isChat(e) && e.state === 'pending' && !e.last_run_id && !e.attempts
+export function chatQueue(thread?: Thread) {
+  // The queue also contains entries outside the 30-event history window.
+  // Keep the server order, but never offer actions on an already claimed event.
+  const entries = new Map<string, Entry>()
+  const history = new Map(thread?.events?.map((e) => [e.event_id, e]))
+  for (const event of thread?.chat_queue ?? []) {
+    const current = history.get(event.event_id)
+    if (!event.event_id || !isChat(event) || event.state !== 'pending') continue
+    if (current && (!isChat(current) || current.state !== 'pending')) continue
+    entries.set(event.event_id, current && !editable(current) ? current : event)
+  }
+  return [...entries.values()]
+}
+
+export type QueueAction =
+  { action: 'edit'; text: string } | { action: 'now'; run_id: string } | { action: 'cancel' }
+
+export function updateQueue(
+  project: string,
+  id: string,
+  thread: Thread | undefined,
+  event: Entry,
+  change: QueueAction,
+) {
+  const current = chatQueue(thread).find((e) => e.event_id === event.event_id)
+  if (
+    !current ||
+    (thread?.thread_id && thread.thread_id !== id) ||
+    !belongs(current, project, id) ||
+    !belongs(event, project, id) ||
+    !editable(current) ||
+    !editable(event) ||
+    current.payload.text !== event.payload.text
+  )
+    throw Error('排队消息已变更或开始处理，请核对后重试')
+  if (change.action === 'now' && (!change.run_id || change.run_id !== thread?.active_chat_run_id))
+    throw Error('当前回复已结束或切换，请重新确认')
+  if (change.action === 'edit') {
+    const { files } = splitAttachments(current.payload.text || '')
+    if (!change.text.trim() && !files.length && !current.images?.length) throw Error('消息不能为空')
+    // Images stay on the event. File references are part of the text itself.
+    change = { action: 'edit', text: withAttachments(change.text, files) }
+  }
+  return post<Entry>(projectPath(project) + 'chat/queue', {
+    thread_id: id,
+    event_id: current.event_id,
+    ...change,
   })
 }
 
 export function timeline(thread?: Thread) {
   const events = thread?.events ?? []
+  const queued = new Set(chatQueue(thread).map((e) => e.event_id))
   const rows = [
     ...events
-      .filter((e) => e.type === 'user.message' && e.source === 'chat')
+      .filter(
+        (e) =>
+          isChat(e) &&
+          !queued.has(e.event_id) &&
+          e.state !== 'cancelled' &&
+          e.state !== 'suppressed' &&
+          e.state !== 'withdrawn',
+      )
       .map((event) => ({ type: 'user' as const, at: event.occurred_at, key: event.event_id, event })),
     ...(thread?.messages ?? [])
       .filter((m) => m.kind === 'message')

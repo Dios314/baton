@@ -5,19 +5,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Files, PanelLeftOpen } from 'lucide-react'
 import {
   agentName,
+  activeSession,
   draftExecution,
   type Runtime,
   api,
   artifactsIn,
   busy,
+  getThread,
   projectPath,
+  threadKey,
   titleOf,
   type Agent,
   type Artifact,
   type Draft,
   type Project,
   type Session,
-  type Thread,
 } from './api'
 import { AgentIcon } from './Icons'
 import { Sidebar } from './Sidebar'
@@ -98,18 +100,22 @@ export function Chat() {
     refetchInterval: (q) => (q.state.data?.some(busy) ? 1200 : 6500),
   })
   const current = route.session ?? sessions.data?.[0]?.thread_id
-  const session = sessions.data?.find((s) => s.thread_id === current)
+  const summary = sessions.data?.find((s) => s.thread_id === current)
   const thread = useQuery({
-    queryKey: ['chat', id, 'thread', current],
-    queryFn: () => api<Thread>(root + 'threads/' + encodeURIComponent(current!)),
-    enabled: !!session,
-    refetchInterval: busy(session) ? 1200 : 9000,
+    queryKey: threadKey(id, current || ''),
+    queryFn: ({ signal }) => getThread(id, current!, signal),
+    enabled: !!summary,
+    refetchInterval: (q) =>
+      q.state.data?.active_chat_run_id || q.state.data?.chat_queue?.length || busy(summary)
+        ? 1200
+        : 9000,
   })
+  const session = activeSession(summary, thread.data)
   const docs = useQuery({
     queryKey: ['chat', id, 'files'],
     queryFn: () => api<Artifact[]>(root + 'files'),
     enabled: !!id,
-    refetchInterval: busy(session) ? 2000 : 15000,
+    refetchInterval: thread.data?.active_chat_run_id || busy(session) ? 2000 : 15000,
   })
   const files = (docs.data || [])
     .filter((f) => f.path.startsWith('artifacts/'))
@@ -133,7 +139,7 @@ export function Chat() {
   const scope = id + '/' + (current || '')
   const empty = useMemo(() => fresh(current), [scope])
   const draft = drafts[scope] || empty
-  const selection = draft.agent ?? session?.chat_agent ?? 'default'
+  const selection = draft.retry?.agent ?? draft.agent ?? session?.chat_agent ?? 'default'
   const runtime = useQuery({
     queryKey: ['chat', id, 'executions'],
     queryFn: () => api<Runtime>(root + 'runtime/executions'),
@@ -150,7 +156,10 @@ export function Chat() {
       ? (profile ?? runtime?.agent)
       : health.data?.agents.find((a) => a.name === nextAgent)
   function update(value: Draft) {
-    setDrafts((prev) => ({ ...prev, [scope]: value }))
+    setDrafts((prev) => {
+      if (value.retry && prev[scope]?.key !== value.key) return prev
+      return { ...prev, [scope]: value }
+    })
   }
   function sent(value: Draft) {
     setDrafts((prev) => {
@@ -159,7 +168,7 @@ export function Chat() {
       return next
     })
     const active = readLocation()
-    if (active.project === id && !active.session && !current) navigate(id, value.thread, true)
+    if (active.project === id && active.session === '' && !current) navigate(id, value.thread, true)
   }
   const error = health.error || projects.error || sessions.error || thread.error
   const refresh = () => void client.invalidateQueries({ queryKey: ['chat', id] })
@@ -168,7 +177,9 @@ export function Chat() {
       key={id}
       projects={list}
       project={project}
-      sessions={sessions.data || []}
+      sessions={(sessions.data || []).map((s) =>
+        s.thread_id === current && thread.data?.active_chat_run_id ? { ...s, state: 'running' } : s,
+      )}
       active={current}
       loading={sessions.isLoading}
       choose={(p) => navigate(p)}
@@ -300,7 +311,7 @@ export function Chat() {
               <Welcome
                 agent={nextAgent}
                 choose={(text) => {
-                  update({ ...draft, text, key: crypto.randomUUID() })
+                  update({ ...draft, text, retry: undefined, key: crypto.randomUUID() })
                   input.current?.focus()
                 }}
               />
@@ -310,6 +321,7 @@ export function Chat() {
               input={input}
               project={project}
               session={session}
+              thread={thread.data}
               agents={health.data.agents}
               current={nextAgent}
               defaults={defaults}

@@ -308,8 +308,8 @@ RESULT
 	if _, err := s.Step(t.Context(), h, nil); err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := s.Messages()
-	if err != nil || len(msgs) != 1 || msgs[0].Text != "done" {
-		t.Fatal(msgs, err)
+	th, err := s.Thread("chat")
+	if err != nil || len(th.Messages) != 1 || th.Messages[0].Text != "done" || th.Messages[0].State != "delivered" {
+		t.Fatal(th.Messages, err)
 	}
 }

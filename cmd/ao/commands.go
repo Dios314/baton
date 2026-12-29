@@ -132,15 +132,20 @@ const help = `用法  baton [--api URL] 命令  （Baton 接力，兼容 ao）
                                                 调整任务执行配置（--inherit 清除覆盖）
   work cancel PROJECT WORK_ID                    取消长程工作
   chat send [PROJECT] (--text TEXT | --file FILE | --image FILE | --image-id ID ...)
-      [--agent NAME] [--profile NAME] [--model NAME] [--effort NAME] [--thread NAME] [--key KEY]
+      [--agent NAME] [--profile NAME] [--model NAME] [--effort NAME] [--thread NAME] [--key KEY] [--steer-run ID]
                                                 发送 Chat 消息（最多 4 张图，异步入队，默认 chat，key 自动生成）
-  chat history [PROJECT] [--thread NAME]         查看 Chat 线程历史（默认 chat）
+  chat history [PROJECT] [--thread NAME]         查看线程历史、当前管理运行和待处理队列（默认 chat）
   chat sessions [PROJECT]                        列出 Chat 会话（无参数优先当前项目，否则全局）
   chat session [PROJECT] THREAD                  查看 Chat 会话摘要（core.ChatSession JSON）
   chat resume [PROJECT] THREAD [--text TEXT | --file FILE | --image FILE | --image-id ID ...]
-      [--agent NAME] [--profile NAME] [--model NAME] [--effort NAME] [--thread NAME] [--key KEY]
+      [--agent NAME] [--profile NAME] [--model NAME] [--effort NAME] [--thread NAME] [--key KEY] [--steer-run ID]
                                                 恢复会话，发送时沿用 chat_agent 及 execution，以位置参数 THREAD 为准
                                                 无文本或图片时只查看该线程历史
+      send 和 resume 默认排队之后发送。--steer-run 指定同线程当前管理运行，尝试插话，未接收则排队。
+  chat pull [PROJECT] [--run ID]                仅管理 Chat 领取本轮插话，默认使用同项目 BATON_RUN_ID
+  chat queue [PROJECT] --thread NAME --event ID --action edit|cancel|now
+      edit 用 --text TEXT 或 --file FILE 替换全文，保留图片。cancel 取消排队。
+      now 必须指定 --run ID，停止当前回复并将消息置顶。仅能操作同线程尚未领取的消息。
   image upload PROJECT FILE                      上传 PNG/JPEG/GIF/WebP 图片（普通文件，最多 8 MiB）
   image list PROJECT                             列出项目图片
   image download PROJECT ID --out FILE           下载原图（独占创建，校验摘要，最多 8 MiB）
@@ -210,6 +215,10 @@ func (c *client) command(args []string) error {
 			return c.ask(args[2:])
 		case "chat send":
 			return c.chatSend(args[2:])
+		case "chat pull":
+			return c.chatPull(args[2:])
+		case "chat queue":
+			return c.chatQueue(args[2:])
 		case "chat history":
 			return c.chatHistory(args[2:])
 		case "chat sessions":

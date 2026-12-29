@@ -34,8 +34,50 @@ func queueMessage(tx *sql.Tx, m Message) error {
 	m.State = "pending"
 	return put(tx, "message", m.ID, m)
 }
+
+func saveReply(tx *sql.Tx, e Entry, agent, text string, now time.Time) error {
+	m := Message{ID: "msg-" + e.ID, Agent: agent, EventID: e.ID, Thread: e.Thread, Text: text, Kind: "message", At: now}
+	return routeMessage(tx, m, chatChoice(e))
+}
+
+// A management conversation is its own destination. Keep its history
+// without scheduling delivery, even for wakeups and question reminders.
+func routeMessage(tx *sql.Tx, m Message, chatAgent string) error {
+	if chatAgent == "" {
+		return queueMessage(tx, m)
+	}
+	m.State = "delivered"
+	return put(tx, "message", m.ID, m)
+}
+
+// Resolve pre-upgrade messages by their origin. A task notification can
+// share the same thread and must still be delivered.
+const chatMessageSQL = `(EXISTS (
+    SELECT 1 FROM records e
+    WHERE e.kind='event' AND e.id=records.data->>'event_id'
+      AND records.data->>'kind'='message'` + chatEventFilter + `)
+    OR EXISTS (
+    SELECT 1 FROM records q
+    WHERE q.kind='question' AND q.id=records.data->>'question_id'
+      AND records.data->>'kind' IN ('question','reminder')
+      AND coalesce(q.data->>'chat_agent','')<>''
+    ))`
+
+func recoverMessages(tx *sql.Tx) error {
+	if err := recoverRecords[Message](tx, "message", "sending", "pending"); err != nil {
+		return err
+	}
+	// Retire old queued replies locally, preserving prior attempts and receipts.
+	rows, err := tx.Query(`UPDATE records SET data=json_set(data,'$.state','delivered')
+		WHERE kind='message' AND data->>'state'='pending' AND ` + chatMessageSQL + ` RETURNING id,data`)
+	if err != nil {
+		return err
+	}
+	return logRestoredRows[Message](tx, rows, "message", "pending")
+}
+
 func (s *Store) Messages() ([]Message, error) {
-	return list[Message](s.db, "message", "ORDER BY seq DESC LIMIT 100")
+	return list[Message](s.db, "message", "AND NOT "+chatMessageSQL+" ORDER BY seq DESC LIMIT 100")
 }
 func validMessage(tx *sql.Tx, m Message, now time.Time) (bool, error) {
 	if m.QuestionID != "" {
@@ -64,7 +106,8 @@ func (s *Store) Deliver(ctx context.Context, sink Sink) (bool, error) {
 		if err != nil || c.Status != "active" {
 			return err
 		}
-		items, err := list[Message](tx, "message", "AND data->>'state'='pending' AND data->>'ready_ms'<=? ORDER BY seq LIMIT 1", s.clock().UnixMilli())
+		items, err := list[Message](tx, "message", `AND data->>'state'='pending' AND data->>'ready_ms'<=?
+			AND NOT `+chatMessageSQL+` ORDER BY seq LIMIT 1`, s.clock().UnixMilli())
 		if err != nil || len(items) == 0 {
 			return err
 		}

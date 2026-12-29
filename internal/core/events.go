@@ -26,6 +26,8 @@ type Event struct {
 	Payload   map[string]any `json:"payload"`
 }
 type Entry struct {
+	chatInputHash  string
+	SteerRun       string `json:"steer_run_id,omitempty"`
 	TaskID         string `json:"task_id,omitempty"`
 	LastRun        string `json:"last_run_id,omitempty"`
 	RepairRun      string `json:"repair_run_id,omitempty"`
@@ -41,6 +43,11 @@ type Entry struct {
 }
 
 func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
+	return enqueueEntry(tx, Entry{Event: e}, now)
+}
+
+func enqueueEntry(tx *sql.Tx, entry Entry, now time.Time) (Entry, error) {
+	e := &entry.Event
 	if !identifier.MatchString(e.Thread) || e.Key == "" || e.Source == "" || e.Type == "" || e.Payload == nil {
 		return Entry{}, invalid("thread_id, source, source_event_id, type and payload required")
 	}
@@ -56,7 +63,9 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	}
 	if len(prior) > 0 {
 		a := prior[0]
-		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || a.Execution != e.Execution || e.Thread != a.Thread || fingerprint(a.Payload) != fingerprint(e.Payload) || fingerprint(a.Images) != fingerprint(e.Images) || (!e.At.IsZero() && !e.At.Equal(a.At)) {
+		if a.ScriptID != e.ScriptID || a.Type != e.Type || a.ChatAgent != e.ChatAgent || a.Execution != e.Execution ||
+			e.Thread != a.Thread || a.inputHash() != entry.inputHash() || fingerprint(a.Images) != fingerprint(e.Images) ||
+			(!e.At.IsZero() && !e.At.Equal(a.At)) {
 			return Entry{}, ErrConflict
 		}
 		return a, logDuplicate(tx, "event", a.ID, a)
@@ -84,7 +93,7 @@ func enqueue(tx *sql.Tx, e Event, now time.Time) (Entry, error) {
 	if e.At.IsZero() {
 		e.At = now
 	}
-	entry := Entry{Event: e, State: "pending"}
+	entry.State = "pending"
 	if err = put(tx, "event", e.ID, entry); err != nil {
 		return entry, err
 	}
@@ -174,6 +183,7 @@ func (s *Store) management(developer string) (*Management, error) {
 }
 
 type ChatInput struct {
+	SteerRun  string    `json:"steer_run_id,omitempty"`
 	Execution Execution `json:"execution,omitzero"`
 	Images    []string  `json:"images,omitempty"`
 	Thread    string    `json:"thread_id,omitempty"`
@@ -238,7 +248,15 @@ func (s *Store) ChatWithDefault(in ChatInput, choices []AgentInfo, fallback stri
 		if c.Status == "frozen" {
 			return ErrPaused
 		}
-		if in.Execution != (Execution{}) {
+		now := s.clock()
+		var target Run
+		if in.SteerRun != "" && in.SteerRun == c.Owner && steerText(in.Text, len(ids)) {
+			target, e = activeChat(tx, c, in.Thread, now)
+			if e != nil {
+				return e
+			}
+		}
+		if in.Execution != (Execution{}) || target.ID != "" {
 			cfg, err := loadRuntime(tx)
 			if err != nil {
 				return err
@@ -250,8 +268,12 @@ func (s *Store) ChatWithDefault(in ChatInput, choices []AgentInfo, fallback stri
 			if agent != "default" {
 				x.Provider = agent
 			}
-			if _, err = cfg.executionPlan(fallback, choices, x); err != nil {
+			plan, err := cfg.executionPlan(fallback, choices, x)
+			if err != nil && in.Execution != (Execution{}) {
 				return err
+			}
+			if err != nil || !sameChatPlan(target, plan) {
+				target = Run{}
 			}
 		}
 		var images []Image
@@ -265,7 +287,14 @@ func (s *Store) ChatWithDefault(in ChatInput, choices []AgentInfo, fallback stri
 			}
 			images = append(images, img)
 		}
-		entry, e = enqueue(tx, Event{ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message", Payload: map[string]any{"text": in.Text}, ChatAgent: agent, Execution: in.Execution, Images: images}, s.clock())
+		entry = Entry{SteerRun: target.ID, Event: Event{
+			ProjectID: c.ID, Thread: in.Thread, Source: "chat", Key: in.Key, Type: "user.message",
+			Payload: map[string]any{"text": in.Text}, ChatAgent: agent, Execution: in.Execution, Images: images,
+		}}
+		if in.SteerRun != "" {
+			entry.chatInputHash = fingerprint([]any{entry.Payload, in.SteerRun})
+		}
+		entry, e = enqueueEntry(tx, entry, now)
 		return e
 	})
 	if err == nil {

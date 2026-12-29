@@ -499,8 +499,11 @@ func wakeBindTarget(tx *sql.Tx, c Control, w *Wakeup, now time.Time) error {
 		}
 	case "chat":
 		if w.SourceRunID == "" {
+			// A steering input shares its owner's run and is not itself
+			// the source event of that run. Bind to a standalone message.
 			events, err := list[Entry](tx, "event", `AND data->>'thread_id'=? AND data->>'source'='chat'
-				AND data->>'type'='user.message' ORDER BY seq DESC LIMIT 1`, w.Thread)
+				AND data->>'type'='user.message' AND data->>'steer_run_id' IS NULL
+				AND data->>'state'!='suppressed' ORDER BY seq DESC LIMIT 1`, w.Thread)
 			if err != nil {
 				return err
 			}
